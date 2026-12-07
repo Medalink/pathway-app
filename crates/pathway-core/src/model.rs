@@ -1,0 +1,538 @@
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Deserializer, Serialize};
+
+fn double_option<'de, D, T>(deserializer: D) -> std::result::Result<Option<Option<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UploadGroups {
+    pub sessions: bool,
+    pub areas: bool,
+    pub levels: bool,
+    pub deaths: bool,
+    pub rewards: bool,
+    pub builds: bool,
+}
+
+impl Default for UploadGroups {
+    fn default() -> Self {
+        Self {
+            sessions: true,
+            areas: true,
+            levels: true,
+            deaths: true,
+            rewards: true,
+            builds: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UploadConfig {
+    pub enabled: bool,
+    pub server: String,
+    pub groups: UploadGroups,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    pub game_dir: Option<String>,
+    pub docs_dir: Option<String>,
+    pub pob_dir: Option<String>,
+    pub data_dir: String,
+    pub watch: bool,
+    pub clipboard_grade: bool,
+    pub track: Option<String>,
+    pub upload: UploadConfig,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            game_dir: None,
+            docs_dir: None,
+            pob_dir: None,
+            data_dir: String::new(),
+            watch: true,
+            clipboard_grade: true,
+            track: None,
+            upload: UploadConfig::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsPatch {
+    #[serde(default, deserialize_with = "double_option")]
+    pub game_dir: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub docs_dir: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub pob_dir: Option<Option<String>>,
+    pub watch: Option<bool>,
+    pub clipboard_grade: Option<bool>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub track: Option<Option<String>>,
+    pub upload: Option<UploadConfig>,
+}
+
+impl Settings {
+    pub fn apply(&mut self, patch: SettingsPatch) {
+        if let Some(value) = patch.game_dir {
+            self.game_dir = value.filter(|text| !text.trim().is_empty());
+        }
+        if let Some(value) = patch.docs_dir {
+            self.docs_dir = value.filter(|text| !text.trim().is_empty());
+        }
+        if let Some(value) = patch.pob_dir {
+            self.pob_dir = value.filter(|text| !text.trim().is_empty());
+        }
+        if let Some(value) = patch.watch {
+            self.watch = value;
+        }
+        if let Some(value) = patch.clipboard_grade {
+            self.clipboard_grade = value;
+        }
+        if let Some(value) = patch.track {
+            self.track = value.filter(|text| matches!(text.as_str(), "beta" | "release"));
+        }
+        if let Some(value) = patch.upload {
+            self.upload = value;
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HealthInfo {
+    pub client_log_found: bool,
+    pub client_log_path: Option<String>,
+    pub dialogue_to_chat_on: bool,
+    pub config_ini_found: bool,
+    pub build_count: u32,
+    pub pob_count: u32,
+    pub art_pack_count: u32,
+    pub watching: bool,
+    pub last_read_ts_ms: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ChatCommandKind {
+    Kills,
+    Deaths,
+    Played,
+    Remaining,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum LogEventKind {
+    SessionStart,
+    PatchVersion {
+        version: String,
+    },
+    AreaEntered {
+        level: u8,
+        area_id: String,
+        seed: u64,
+    },
+    SceneChanged {
+        name: String,
+    },
+    LoadingScreen {
+        name: String,
+        secs: f64,
+    },
+    BuildLoaded {
+        file_name: String,
+    },
+    FilterLoaded {
+        id: String,
+        ok: bool,
+    },
+    WindowFocus {
+        focused: bool,
+    },
+    LevelUp {
+        name: String,
+        class: String,
+        level: u8,
+    },
+    Death {
+        name: String,
+    },
+    PassiveAllocated {
+        id: String,
+        name: String,
+    },
+    PassiveUnallocated {
+        id: String,
+        name: String,
+    },
+    PointsReceived {
+        count: u32,
+        points: String,
+    },
+    RewardReceived {
+        bonus: String,
+    },
+    ChatCommandReply {
+        command: ChatCommandKind,
+        value: String,
+    },
+    NpcDialogue {
+        speaker: String,
+        snippet: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogEvent {
+    pub ts_ms: i64,
+    pub ts: String,
+    pub kind: LogEventKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnmatchedLine {
+    pub ts_ms: i64,
+    pub ts: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum VettingEntry {
+    Signal {
+        key: String,
+        ts_ms: i64,
+        sample: Option<String>,
+    },
+    Unmatched {
+        ts_ms: i64,
+        ts: String,
+        text: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LevelSource {
+    Log,
+    Manual,
+    Default,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LevelTime {
+    pub level: u8,
+    pub secs: u64,
+    pub deaths: u32,
+    pub done: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentLogLine {
+    pub ts: String,
+    pub kind: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunState {
+    pub has_real_events: bool,
+    pub patch: Option<String>,
+    pub character_name: Option<String>,
+    pub character_class: Option<String>,
+    pub level: u8,
+    pub level_source: LevelSource,
+    pub area_id: Option<String>,
+    pub area_name: Option<String>,
+    pub area_level: Option<u8>,
+    pub visited_areas: Vec<String>,
+    pub in_town: bool,
+    pub xp_per_hour: u64,
+    pub ttl_secs: Option<u64>,
+    pub projected_xp_in_level: u64,
+    pub xp_needed_in_level: u64,
+    pub safe_range_min: u8,
+    pub safe_range_max: u8,
+    pub xp_penalty_pct: u8,
+    pub session_secs: u64,
+    pub area_secs: u64,
+    pub load_secs: f64,
+    pub deaths: u32,
+    pub level_times: Vec<LevelTime>,
+    pub build_loaded_name: Option<String>,
+    pub filter_loaded_id: Option<String>,
+    pub filter_loaded_ok: Option<bool>,
+    pub rewards_earned: Vec<String>,
+    pub allocated_passive_ids: Vec<String>,
+    pub recent_log: Vec<RecentLogLine>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BuildFormat {
+    Build,
+    Pob2,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BuildSummary {
+    pub id: String,
+    pub path: String,
+    pub name: String,
+    pub author: String,
+    pub format: BuildFormat,
+    pub ascendancy: String,
+    pub skill_count: u32,
+    pub item_count: u32,
+    pub passive_count: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StepKind {
+    Skill,
+    Item,
+    Passive,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SupportGemRef {
+    pub name: String,
+    pub art_key: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BuildStep {
+    pub id: String,
+    pub kind: StepKind,
+    pub label: String,
+    pub level: u8,
+    pub title: String,
+    pub sub: String,
+    pub art_key: Option<String>,
+    pub supports: Vec<SupportGemRef>,
+    pub mods: Vec<String>,
+    pub passive_id: Option<String>,
+    pub auto_ticked: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveBuild {
+    pub id: String,
+    pub name: String,
+    pub author: String,
+    pub format: BuildFormat,
+    pub ascendancy: String,
+    pub ascendancy_art_key: Option<String>,
+    pub steps: Vec<BuildStep>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProgressState {
+    #[serde(alias = "selectedBuildPath")]
+    pub selected_build_id: Option<String>,
+    pub ticked_step_ids: Vec<String>,
+    pub atlas_counts: BTreeMap<String, u32>,
+    pub manual_level_override: Option<u8>,
+    pub manual_level_set_ms: Option<i64>,
+    pub recent_keys: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WidgetPlacement {
+    pub enabled: bool,
+    pub x: f64,
+    pub y: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct OverlayConfig {
+    pub visible: bool,
+    pub edit_mode: bool,
+    pub opacity: u8,
+    pub snap_grid: bool,
+    pub widgets: BTreeMap<String, WidgetPlacement>,
+}
+
+impl Default for OverlayConfig {
+    fn default() -> Self {
+        let placements = [
+            ("where", 2.0, 4.0),
+            ("xp", 2.0, 14.0),
+            ("donow", 2.0, 24.0),
+            ("next", 78.0, 4.0),
+            ("item", 76.0, 16.0),
+        ];
+        let widgets = placements
+            .into_iter()
+            .map(|(id, x, y)| {
+                (
+                    id.to_owned(),
+                    WidgetPlacement {
+                        enabled: true,
+                        x,
+                        y,
+                        width: None,
+                    },
+                )
+            })
+            .collect();
+        Self {
+            visible: false,
+            edit_mode: false,
+            opacity: 92,
+            snap_grid: true,
+            widgets,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ItemRarity {
+    Normal,
+    Magic,
+    Rare,
+    Unique,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ItemVerdict {
+    Upgrade,
+    Sidegrade,
+    Keep,
+    #[serde(rename = "Low match")]
+    LowMatch,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModMatch {
+    pub target: String,
+    pub actual: String,
+    pub matched: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemGrade {
+    pub name: String,
+    pub base: String,
+    pub item_class: String,
+    pub rarity: ItemRarity,
+    pub item_level: Option<u8>,
+    pub slot: String,
+    pub score_pct: u8,
+    pub verdict: ItemVerdict,
+    pub matched_mods: Vec<ModMatch>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VettingSignal {
+    pub key: String,
+    pub label: String,
+    pub count: u32,
+    pub sample: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VettingReport {
+    pub patch: Option<String>,
+    pub signals: Vec<VettingSignal>,
+    pub unmatched_system_lines: Vec<UnmatchedLine>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdaterStatus {
+    pub version: String,
+    pub is_dev: bool,
+    pub track: String,
+    pub checking: bool,
+    pub installing: bool,
+    pub offer_version: Option<String>,
+    pub offer_notes: String,
+    pub latest_feed_version: Option<String>,
+    pub error: Option<String>,
+}
+
+impl UpdaterStatus {
+    pub fn baseline(track: Option<&str>) -> Self {
+        let version = crate::VERSION.to_owned();
+        Self {
+            is_dev: version == "0.0.0-dev",
+            version,
+            track: track.unwrap_or("beta").to_owned(),
+            checking: false,
+            installing: false,
+            offer_version: None,
+            offer_notes: String::new(),
+            latest_feed_version: None,
+            error: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscoveredPaths {
+    pub game_dir: Option<PathBuf>,
+    pub client_log: Option<PathBuf>,
+    pub docs_dir: Option<PathBuf>,
+    pub config_ini: Option<PathBuf>,
+    pub pob_dir: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppSnapshot {
+    pub settings: Settings,
+    pub health: HealthInfo,
+    pub run: RunState,
+    pub builds: Vec<BuildSummary>,
+    pub active_build: Option<ActiveBuild>,
+    pub progress: ProgressState,
+    pub overlay: OverlayConfig,
+    pub last_graded_item: Option<ItemGrade>,
+    pub vetting: VettingReport,
+    pub updater: UpdaterStatus,
+}

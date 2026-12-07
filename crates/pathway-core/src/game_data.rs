@@ -1,0 +1,253 @@
+use std::collections::{BTreeMap, HashMap};
+use std::sync::OnceLock;
+
+use serde::{Deserialize, Serialize};
+
+const EMBEDDED_JSON: &str = include_str!("../data/poe2_data.json");
+const MAX_CHARACTER_LEVEL: u8 = 100;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AtlasTree {
+    pub id: String,
+    pub name: String,
+    pub notables: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Part {
+    pub name: String,
+    pub note: String,
+    pub from: u8,
+    pub to: u8,
+    #[serde(alias = "art_key")]
+    pub art_key: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Stop {
+    pub id: String,
+    pub kind: String,
+    pub name: String,
+    pub level: u8,
+    pub group: String,
+    #[serde(alias = "art_key")]
+    pub art_key: Option<String>,
+    pub waypoint: bool,
+    pub reward: Option<String>,
+    pub boss: Option<String>,
+    pub trial: bool,
+    pub quest: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Area {
+    pub name: String,
+    pub level: u8,
+    pub is_town: bool,
+    pub is_hideout: bool,
+    pub is_map: bool,
+    pub art_key: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Gem {
+    pub id: String,
+    pub name: String,
+    pub min_level: u8,
+    pub kind: String,
+    pub art_key: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Passive {
+    pub name: String,
+    pub graph_id: u32,
+    pub notable: bool,
+    pub keystone: bool,
+    pub ascendancy: Option<String>,
+    pub art_key: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct BaseItem {
+    pub item_class: String,
+    pub art_key: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct GameData {
+    pub patch: String,
+    pub xp: Vec<u64>,
+    pub towns: BTreeMap<String, String>,
+    pub hideout: String,
+    pub atlas_from: u8,
+    pub atlas: Vec<AtlasTree>,
+    pub parts: Vec<Part>,
+    pub stops: Vec<Stop>,
+    pub areas: BTreeMap<String, Area>,
+    pub gems: BTreeMap<String, Gem>,
+    pub passives: BTreeMap<String, Passive>,
+    pub ascendancies: BTreeMap<String, String>,
+    pub base_items: BTreeMap<String, BaseItem>,
+    #[serde(skip)]
+    pub passive_by_graph_id: HashMap<u32, String>,
+    #[serde(skip)]
+    pub gem_by_name_lower: HashMap<String, String>,
+    #[serde(skip)]
+    gem_by_normalized_id: HashMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameDataView {
+    pub patch: String,
+    pub xp: Vec<u64>,
+    pub towns: BTreeMap<String, String>,
+    pub hideout: String,
+    pub atlas_from: u8,
+    pub atlas: Vec<AtlasTree>,
+    pub parts: Vec<Part>,
+    pub stops: Vec<Stop>,
+}
+
+static EMBEDDED: OnceLock<GameData> = OnceLock::new();
+
+fn normalize_gem_id(id: &str) -> String {
+    id.to_ascii_lowercase().replace("/gems/", "/gem/")
+}
+
+impl GameData {
+    pub fn get() -> &'static GameData {
+        EMBEDDED.get_or_init(|| Self::parse(EMBEDDED_JSON))
+    }
+
+    fn parse(raw: &str) -> Self {
+        serde_json::from_str::<Self>(raw)
+            .map(Self::with_indices)
+            .unwrap_or_default()
+    }
+
+    fn with_indices(mut self) -> Self {
+        for (id, passive) in &self.passives {
+            let wanted = match self.passive_by_graph_id.get(&passive.graph_id) {
+                None => true,
+                Some(existing) => {
+                    let existing_is_plain = self
+                        .passives
+                        .get(existing)
+                        .is_some_and(|entry| !entry.notable && !entry.keystone);
+                    existing_is_plain && (passive.notable || passive.keystone)
+                }
+            };
+            if wanted {
+                self.passive_by_graph_id
+                    .insert(passive.graph_id, id.clone());
+            }
+        }
+        for (id, gem) in &self.gems {
+            self.gem_by_name_lower
+                .entry(gem.name.to_lowercase())
+                .or_insert_with(|| id.clone());
+            self.gem_by_normalized_id
+                .entry(normalize_gem_id(id))
+                .or_insert_with(|| id.clone());
+        }
+        self
+    }
+
+    pub fn view(&self) -> GameDataView {
+        GameDataView {
+            patch: self.patch.clone(),
+            xp: self.xp.clone(),
+            towns: self.towns.clone(),
+            hideout: self.hideout.clone(),
+            atlas_from: self.atlas_from,
+            atlas: self.atlas.clone(),
+            parts: self.parts.clone(),
+            stops: self.stops.clone(),
+        }
+    }
+
+    pub fn xp_to_next(&self, level: u8) -> u64 {
+        if level == 0 || level >= MAX_CHARACTER_LEVEL {
+            return 0;
+        }
+        let index = usize::from(level);
+        match (self.xp.get(index), self.xp.get(index - 1)) {
+            (Some(upper), Some(lower)) => upper.saturating_sub(*lower),
+            _ => 0,
+        }
+    }
+
+    pub fn area(&self, id: &str) -> Option<&Area> {
+        self.areas.get(id)
+    }
+
+    pub fn is_safe_area(&self, id: &str) -> bool {
+        self.areas
+            .get(id)
+            .is_some_and(|area| area.is_town || area.is_hideout)
+    }
+
+    pub fn gem_by_id(&self, id: &str) -> Option<&Gem> {
+        self.gems.get(id).or_else(|| {
+            self.gem_by_normalized_id
+                .get(&normalize_gem_id(id))
+                .and_then(|key| self.gems.get(key))
+        })
+    }
+
+    pub fn gem_by_name(&self, name: &str) -> Option<&Gem> {
+        self.gem_by_name_lower
+            .get(&name.trim().to_lowercase())
+            .and_then(|key| self.gems.get(key))
+    }
+
+    pub fn passive_by_graph(&self, graph_id: u32) -> Option<(&str, &Passive)> {
+        let key = self.passive_by_graph_id.get(&graph_id)?;
+        self.passives
+            .get(key)
+            .map(|passive| (key.as_str(), passive))
+    }
+
+    pub fn ascendancy_id_for_name(&self, display_name: &str) -> Option<&str> {
+        self.ascendancies
+            .iter()
+            .find(|(_, name)| name.eq_ignore_ascii_case(display_name.trim()))
+            .map(|(id, _)| id.as_str())
+    }
+
+    pub fn ascendancy_art_key(&self, ascendancy_id: &str) -> Option<String> {
+        self.passives
+            .get(&format!("Ascendancy{ascendancy_id}Start"))
+            .and_then(|passive| passive.art_key.clone())
+    }
+}
+
+pub fn xp_needed(level: u8) -> u64 {
+    GameData::get().xp_to_next(level)
+}
+
+pub fn safe_band(level: u8) -> (u8, u8) {
+    let band = 3 + level / 16;
+    (
+        level.saturating_sub(band).max(1),
+        level.saturating_add(band),
+    )
+}
+
+pub fn xp_penalty_pct(char_level: u8, area_level: u8) -> u8 {
+    let safe = f64::from(3 + char_level / 16);
+    let gap = f64::from(char_level.abs_diff(area_level));
+    let effective = (gap - safe).max(0.0);
+    let penalty = effective * effective * effective.sqrt();
+    let base = f64::from(char_level) + 5.0;
+    let ratio = base / (base + penalty);
+    let multiplier = ratio * ratio.sqrt();
+    let percent = (multiplier * 100.0).round().clamp(0.0, 100.0);
+    percent as u8
+}

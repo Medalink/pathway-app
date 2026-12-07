@@ -1,0 +1,859 @@
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+use roxmltree::{Document, Node};
+use serde::Deserialize;
+
+use crate::error::{Error, Result};
+use crate::game_data::{GameData, Gem};
+use crate::model::{
+    ActiveBuild, BuildFormat, BuildStep, BuildSummary, RunState, StepKind, SupportGemRef,
+};
+
+const MAX_WALK_DEPTH: u8 = 2;
+const MAX_PASSIVE_PLAN_LEVEL: u8 = 80;
+const ASCENDANCY_POINT_LEVELS: [u8; 8] = [20, 20, 30, 30, 45, 45, 60, 60];
+const BUILD_PLANNER_FOLDER: &str = "BuildPlanner";
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct RawBuild {
+    author: Option<String>,
+    ascendancy: Option<String>,
+    name: Option<String>,
+    inventory_slots: Vec<RawSlot>,
+    passives: Vec<RawPassive>,
+    skills: Vec<RawSkill>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct RawSlot {
+    additional_text: Option<String>,
+    inventory_id: Option<String>,
+    level_interval: Vec<u32>,
+    unique_name: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct RawPassive {
+    id: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct RawSkill {
+    id: String,
+    level_interval: Vec<u32>,
+    support_skills: Vec<RawSupport>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct RawSupport {
+    id: String,
+}
+
+struct ItemDraft {
+    label: String,
+    title: String,
+    sub: String,
+    art_key: Option<String>,
+    mods: Vec<String>,
+    level: u8,
+}
+
+pub struct LoadedBuild {
+    pub summary: BuildSummary,
+    pub active: ActiveBuild,
+}
+
+struct CatalogEntry {
+    stamp: (u64, i64),
+    summary: BuildSummary,
+    active: ActiveBuild,
+}
+
+#[derive(Default)]
+pub struct BuildCatalog {
+    entries: HashMap<PathBuf, CatalogEntry>,
+}
+
+impl BuildCatalog {
+    pub fn refresh(
+        &mut self,
+        game: &GameData,
+        docs_dir: Option<&Path>,
+        pob_dir: Option<&Path>,
+    ) -> Vec<BuildSummary> {
+        let files = discover_build_files(docs_dir, pob_dir);
+        let present: HashSet<&PathBuf> = files.iter().collect();
+        self.entries.retain(|path, _| present.contains(path));
+        for path in &files {
+            let stamp = file_stamp(path);
+            if self
+                .entries
+                .get(path)
+                .is_some_and(|entry| entry.stamp == stamp)
+            {
+                continue;
+            }
+            match load_build(game, path) {
+                Ok(loaded) => {
+                    self.entries.insert(
+                        path.clone(),
+                        CatalogEntry {
+                            stamp,
+                            summary: loaded.summary,
+                            active: loaded.active,
+                        },
+                    );
+                }
+                Err(_) => {
+                    self.entries.remove(path);
+                }
+            }
+        }
+        let mut summaries: Vec<BuildSummary> = self
+            .entries
+            .values()
+            .map(|entry| entry.summary.clone())
+            .collect();
+        summaries.sort_by(|left, right| {
+            left.name
+                .to_lowercase()
+                .cmp(&right.name.to_lowercase())
+                .then_with(|| left.path.cmp(&right.path))
+        });
+        summaries
+    }
+
+    pub fn active(&self, build_id: &str) -> Option<ActiveBuild> {
+        self.entries
+            .values()
+            .find(|entry| entry.summary.id == build_id)
+            .map(|entry| entry.active.clone())
+    }
+}
+
+pub fn scan_builds(
+    game: &GameData,
+    docs_dir: Option<&Path>,
+    pob_dir: Option<&Path>,
+) -> Vec<BuildSummary> {
+    BuildCatalog::default().refresh(game, docs_dir, pob_dir)
+}
+
+fn file_stamp(path: &Path) -> (u64, i64) {
+    let Ok(meta) = fs::metadata(path) else {
+        return (0, 0);
+    };
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
+        .unwrap_or(0);
+    (meta.len(), modified)
+}
+
+fn has_extension(path: &Path, wanted: &str) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(wanted))
+}
+
+fn collect_xml_files(dir: &Path, depth: u8, out: &mut Vec<PathBuf>) {
+    let Ok(read) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<PathBuf> = read
+        .filter_map(|entry| entry.ok().map(|e| e.path()))
+        .collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            if depth < MAX_WALK_DEPTH {
+                collect_xml_files(&path, depth + 1, out);
+            }
+        } else if has_extension(&path, "xml") {
+            out.push(path);
+        }
+    }
+}
+
+fn discover_build_files(docs_dir: Option<&Path>, pob_dir: Option<&Path>) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    if let Some(docs) = docs_dir {
+        let planner = docs.join(BUILD_PLANNER_FOLDER);
+        if let Ok(read) = fs::read_dir(planner) {
+            let mut found: Vec<PathBuf> = read
+                .filter_map(|entry| entry.ok().map(|e| e.path()))
+                .filter(|path| path.is_file() && has_extension(path, "build"))
+                .collect();
+            found.sort();
+            files.extend(found);
+        }
+    }
+    if let Some(pob) = pob_dir {
+        collect_xml_files(pob, 0, &mut files);
+    }
+    files
+}
+
+fn fnv1a(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+pub fn build_id(path: &Path) -> String {
+    let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let normalized = canonical
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_lowercase();
+    format!("{:016x}", fnv1a(&normalized))
+}
+
+fn read_text(path: &Path) -> Result<String> {
+    let bytes =
+        fs::read(path).map_err(|err| Error::io(format!("reading {}", path.display()), err))?;
+    let text = String::from_utf8_lossy(&bytes);
+    Ok(text.trim_start_matches('\u{feff}').to_owned())
+}
+
+pub fn load_build(game: &GameData, path: &Path) -> Result<LoadedBuild> {
+    let text = read_text(path)?;
+    let id = build_id(path);
+    let fallback_name = path
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let path_text = path.to_string_lossy().into_owned();
+    let loaded = if has_extension(path, "xml") {
+        load_pob(game, &text, id, path_text, fallback_name)?
+    } else {
+        load_planner(game, &text, id, path_text, fallback_name)?
+    };
+    Ok(loaded)
+}
+
+fn humanize_gem_id(id: &str) -> String {
+    let tail = id.rsplit('/').next().unwrap_or(id);
+    let tail = tail
+        .strip_prefix("SkillGem")
+        .or_else(|| tail.strip_prefix("SupportGem"))
+        .unwrap_or(tail);
+    let mut out = String::new();
+    for (index, ch) in tail.chars().enumerate() {
+        if index > 0 && ch.is_uppercase() {
+            out.push(' ');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn clamp_level(value: u32) -> u8 {
+    u8::try_from(value.clamp(1, 100)).unwrap_or(100)
+}
+
+fn passive_plan_level(index: usize, total: usize, cap: u32) -> u8 {
+    if total <= 1 {
+        return 1;
+    }
+    let span = u64::from(cap.saturating_sub(1));
+    let level = 1 + (index as u64 * span) / (total as u64 - 1);
+    clamp_level(u32::try_from(level).unwrap_or(cap))
+}
+
+fn gem_ref(game: &GameData, id: Option<&str>, name: Option<&str>) -> SupportGemRef {
+    let gem: Option<&Gem> = id
+        .and_then(|gem_id| game.gem_by_id(gem_id))
+        .or_else(|| name.and_then(|gem_name| game.gem_by_name(gem_name)));
+    match gem {
+        Some(found) => SupportGemRef {
+            name: found.name.clone(),
+            art_key: found.art_key.clone(),
+        },
+        None => SupportGemRef {
+            name: name
+                .map(str::to_owned)
+                .unwrap_or_else(|| humanize_gem_id(id.unwrap_or_default())),
+            art_key: None,
+        },
+    }
+}
+
+fn skill_step(
+    game: &GameData,
+    index: usize,
+    gem_id: Option<&str>,
+    gem_name: Option<&str>,
+    planned_level: u32,
+    supports: Vec<SupportGemRef>,
+) -> BuildStep {
+    let gem = gem_id
+        .and_then(|id| game.gem_by_id(id))
+        .or_else(|| gem_name.and_then(|name| game.gem_by_name(name)));
+    let min_level = gem.map_or(1, |found| u32::from(found.min_level));
+    let reference = gem_ref(game, gem_id, gem_name);
+    let level = clamp_level(planned_level.max(min_level));
+    BuildStep {
+        id: format!("skill-{index}"),
+        kind: StepKind::Skill,
+        label: "Skill".to_owned(),
+        level,
+        title: reference.name,
+        sub: if min_level > 1 {
+            format!("Level {min_level} gem")
+        } else {
+            String::new()
+        },
+        art_key: reference.art_key,
+        supports,
+        mods: Vec::new(),
+        passive_id: None,
+        auto_ticked: false,
+    }
+}
+
+fn item_step(game: &GameData, index: usize, draft: ItemDraft) -> BuildStep {
+    let base = game.base_items.get(&draft.title);
+    BuildStep {
+        id: format!("item-{index}"),
+        kind: StepKind::Item,
+        label: draft.label,
+        level: draft.level,
+        title: draft.title,
+        sub: if draft.sub.is_empty() {
+            base.map(|item| item.item_class.clone()).unwrap_or_default()
+        } else {
+            draft.sub
+        },
+        art_key: draft
+            .art_key
+            .or_else(|| base.and_then(|item| item.art_key.clone())),
+        supports: Vec::new(),
+        mods: draft.mods,
+        passive_id: None,
+        auto_ticked: false,
+    }
+}
+
+struct PassivePlan<'a> {
+    game: &'a GameData,
+    total: usize,
+    cap: u32,
+    ascendancy_taken: usize,
+}
+
+impl PassivePlan<'_> {
+    fn step(&mut self, index: usize, passive_id: &str) -> Option<BuildStep> {
+        let passive = self.game.passives.get(passive_id)?;
+        let is_ascendancy = passive.ascendancy.is_some();
+        if !(passive.notable || passive.keystone) || passive_id.ends_with("Start") {
+            return None;
+        }
+        let (label, level, sub) = if is_ascendancy {
+            let slot = self.ascendancy_taken;
+            self.ascendancy_taken += 1;
+            let level = ASCENDANCY_POINT_LEVELS
+                .get(slot)
+                .copied()
+                .unwrap_or(MAX_PASSIVE_PLAN_LEVEL);
+            let sub = passive
+                .ascendancy
+                .as_deref()
+                .and_then(|id| self.game.ascendancies.get(id))
+                .cloned()
+                .unwrap_or_default();
+            ("Ascendancy", level, sub)
+        } else {
+            let label = if passive.keystone {
+                "Keystone"
+            } else {
+                "Notable"
+            };
+            (
+                label,
+                passive_plan_level(index, self.total, self.cap),
+                String::new(),
+            )
+        };
+        Some(BuildStep {
+            id: format!("passive-{index}"),
+            kind: StepKind::Passive,
+            label: label.to_owned(),
+            level,
+            title: passive.name.clone(),
+            sub,
+            art_key: passive.art_key.clone(),
+            supports: Vec::new(),
+            mods: Vec::new(),
+            passive_id: Some(passive_id.to_owned()),
+            auto_ticked: false,
+        })
+    }
+}
+
+fn passive_steps(game: &GameData, ids: &[String], cap: u32) -> Vec<BuildStep> {
+    let mut plan = PassivePlan {
+        game,
+        total: ids.len(),
+        cap,
+        ascendancy_taken: 0,
+    };
+    ids.iter()
+        .enumerate()
+        .filter_map(|(index, id)| plan.step(index, id))
+        .collect()
+}
+
+fn order_steps(steps: &mut [BuildStep]) {
+    let rank = |kind: StepKind| match kind {
+        StepKind::Skill => 0_u8,
+        StepKind::Item => 1,
+        StepKind::Passive => 2,
+    };
+    steps.sort_by_key(|step| (step.level, rank(step.kind)));
+}
+
+fn strip_numbering(line: &str) -> &str {
+    let trimmed = line.trim();
+    match trimmed.split_once(". ") {
+        Some((number, rest))
+            if !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            rest.trim()
+        }
+        _ => trimmed,
+    }
+}
+
+fn first_interval_level(interval: &[u32]) -> u32 {
+    interval.first().copied().unwrap_or(1)
+}
+
+fn load_planner(
+    game: &GameData,
+    text: &str,
+    id: String,
+    path: String,
+    fallback_name: String,
+) -> Result<LoadedBuild> {
+    let raw: RawBuild =
+        serde_json::from_str(text).map_err(|err| Error::json(format!("parsing {path}"), err))?;
+    if raw.skills.is_empty() && raw.passives.is_empty() && raw.inventory_slots.is_empty() {
+        return Err(Error::message(format!(
+            "{path} is not a Build Planner file"
+        )));
+    }
+    let mut steps = Vec::new();
+    for (index, skill) in raw.skills.iter().enumerate() {
+        let supports = skill
+            .support_skills
+            .iter()
+            .map(|support| gem_ref(game, Some(&support.id), None))
+            .collect();
+        steps.push(skill_step(
+            game,
+            index,
+            Some(&skill.id),
+            None,
+            first_interval_level(&skill.level_interval),
+            supports,
+        ));
+    }
+    for (index, slot) in raw.inventory_slots.iter().enumerate() {
+        let mut lines = slot
+            .additional_text
+            .as_deref()
+            .unwrap_or_default()
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty());
+        let first_line = lines.next().map(str::to_owned);
+        let mods: Vec<String> = lines.map(|line| strip_numbering(line).to_owned()).collect();
+        let (title, sub) = match (&slot.unique_name, first_line) {
+            (Some(unique), _) => (unique.clone(), "Unique".to_owned()),
+            (None, Some(line)) => (line, String::new()),
+            (None, None) => continue,
+        };
+        steps.push(item_step(
+            game,
+            index,
+            ItemDraft {
+                label: slot
+                    .inventory_id
+                    .clone()
+                    .unwrap_or_else(|| "Item".to_owned()),
+                title,
+                sub,
+                art_key: None,
+                mods,
+                level: clamp_level(first_interval_level(&slot.level_interval)),
+            },
+        ));
+    }
+    let mut seen = HashSet::new();
+    let passive_ids: Vec<String> = raw
+        .passives
+        .iter()
+        .filter(|passive| !passive.id.is_empty() && seen.insert(passive.id.clone()))
+        .map(|passive| passive.id.clone())
+        .collect();
+    steps.extend(passive_steps(
+        game,
+        &passive_ids,
+        u32::from(MAX_PASSIVE_PLAN_LEVEL),
+    ));
+    order_steps(&mut steps);
+
+    let ascendancy_id = raw.ascendancy.clone().unwrap_or_default();
+    let ascendancy = game
+        .ascendancies
+        .get(&ascendancy_id)
+        .cloned()
+        .unwrap_or_else(|| ascendancy_id.clone());
+    let name = raw
+        .name
+        .clone()
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or(fallback_name);
+    let author = raw.author.clone().unwrap_or_default();
+    Ok(LoadedBuild {
+        summary: BuildSummary {
+            id: id.clone(),
+            path,
+            name: name.clone(),
+            author: author.clone(),
+            format: BuildFormat::Build,
+            ascendancy: ascendancy.clone(),
+            skill_count: raw.skills.len() as u32,
+            item_count: raw.inventory_slots.len() as u32,
+            passive_count: passive_ids.len() as u32,
+        },
+        active: ActiveBuild {
+            id,
+            name,
+            author,
+            format: BuildFormat::Build,
+            ascendancy,
+            ascendancy_art_key: game.ascendancy_art_key(&ascendancy_id),
+            steps,
+        },
+    })
+}
+
+fn attr<'a>(node: Node<'a, '_>, name: &str) -> Option<&'a str> {
+    node.attribute(name)
+}
+
+fn child<'a, 'input>(node: Node<'a, 'input>, name: &str) -> Option<Node<'a, 'input>> {
+    node.children().find(|child| child.has_tag_name(name))
+}
+
+fn pob_item_text(item: Node<'_, '_>) -> String {
+    item.children()
+        .filter(Node::is_text)
+        .filter_map(|node| node.text())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn strip_braced_prefixes(line: &str) -> &str {
+    let mut rest = line.trim();
+    while rest.starts_with('{') {
+        match rest.split_once('}') {
+            Some((_, tail)) => rest = tail.trim_start(),
+            None => break,
+        }
+    }
+    rest
+}
+
+struct PobItem {
+    title: String,
+    sub: String,
+    level: u8,
+    mods: Vec<String>,
+}
+
+fn parse_pob_item(text: &str) -> Option<PobItem> {
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let rarity_index = lines.iter().position(|line| line.starts_with("Rarity:"))?;
+    let rarity = lines[rarity_index]
+        .strip_prefix("Rarity:")?
+        .trim()
+        .to_uppercase();
+    let name = *lines.get(rarity_index + 1)?;
+    let second = lines.get(rarity_index + 2).copied();
+    let named_rarity = matches!(rarity.as_str(), "UNIQUE" | "RARE");
+    let base = match (named_rarity, second) {
+        (true, Some(line)) if !line.contains(": ") && line != "--------" => line,
+        _ => name,
+    };
+    let title = if rarity == "UNIQUE" { name } else { base };
+    let level = lines
+        .iter()
+        .find_map(|line| line.strip_prefix("LevelReq:"))
+        .and_then(|value| value.trim().parse::<u32>().ok())
+        .map_or(1, clamp_level);
+    let implicit_index = lines
+        .iter()
+        .position(|line| line.starts_with("Implicits:"))
+        .map_or(lines.len(), |index| index + 1);
+    let mods = lines
+        .iter()
+        .skip(implicit_index)
+        .map(|line| strip_braced_prefixes(line))
+        .filter(|line| !line.is_empty() && *line != "Corrupted" && !line.starts_with('<'))
+        .map(str::to_owned)
+        .collect();
+    let sub = if rarity == "UNIQUE" {
+        "Unique".to_owned()
+    } else {
+        base.to_owned()
+    };
+    Some(PobItem {
+        title: title.to_owned(),
+        sub: if rarity == "UNIQUE" || rarity == "RARE" {
+            sub
+        } else {
+            String::new()
+        },
+        level,
+        mods,
+    })
+}
+
+fn active_spec<'a, 'input>(root: Node<'a, 'input>) -> Option<Node<'a, 'input>> {
+    let tree = child(root, "Tree")?;
+    let wanted: usize = attr(tree, "activeSpec")
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(1);
+    let specs: Vec<Node<'a, 'input>> = tree
+        .children()
+        .filter(|node| node.has_tag_name("Spec"))
+        .collect();
+    specs
+        .get(wanted.saturating_sub(1))
+        .or_else(|| specs.first())
+        .copied()
+}
+
+fn pob_skill_steps(game: &GameData, root: Node<'_, '_>) -> Vec<BuildStep> {
+    let Some(skills) = child(root, "Skills") else {
+        return Vec::new();
+    };
+    let wanted = attr(skills, "activeSkillSet");
+    let set = skills
+        .children()
+        .filter(|node| node.has_tag_name("SkillSet"))
+        .find(|node| wanted.is_none_or(|id| attr(*node, "id") == Some(id)))
+        .unwrap_or(skills);
+    let mut steps = Vec::new();
+    for group in set.children().filter(|node| node.has_tag_name("Skill")) {
+        if attr(group, "enabled") == Some("false") {
+            continue;
+        }
+        let gems: Vec<(Option<&str>, Option<&str>)> = group
+            .children()
+            .filter(|node| node.has_tag_name("Gem") && attr(*node, "enabled") != Some("false"))
+            .map(|node| (attr(node, "gemId"), attr(node, "nameSpec")))
+            .collect();
+        let is_support = |gem: &(Option<&str>, Option<&str>)| -> bool {
+            let found = gem
+                .0
+                .and_then(|id| game.gem_by_id(id))
+                .or_else(|| gem.1.and_then(|name| game.gem_by_name(name)));
+            match found {
+                Some(known) => known.kind == "support",
+                None => gem.0.is_some_and(|id| id.contains("SupportGem")),
+            }
+        };
+        let supports: Vec<SupportGemRef> = gems
+            .iter()
+            .filter(|gem| is_support(gem))
+            .map(|gem| gem_ref(game, gem.0, gem.1))
+            .collect();
+        for gem in gems.iter().filter(|gem| !is_support(gem)) {
+            steps.push(skill_step(
+                game,
+                steps.len(),
+                gem.0,
+                gem.1,
+                1,
+                supports.clone(),
+            ));
+        }
+    }
+    steps
+}
+
+fn compact_slot_label(name: &str) -> String {
+    name.chars().filter(|ch| !ch.is_whitespace()).collect()
+}
+
+fn pob_item_steps(game: &GameData, root: Node<'_, '_>) -> Vec<BuildStep> {
+    let Some(items) = child(root, "Items") else {
+        return Vec::new();
+    };
+    let mut by_id: HashMap<&str, Node<'_, '_>> = HashMap::new();
+    for item in items.children().filter(|node| node.has_tag_name("Item")) {
+        if let Some(id) = attr(item, "id") {
+            by_id.insert(id, item);
+        }
+    }
+    let wanted = attr(items, "activeItemSet");
+    let set = items
+        .children()
+        .filter(|node| node.has_tag_name("ItemSet"))
+        .find(|node| wanted.is_none_or(|id| attr(*node, "id") == Some(id)));
+    let Some(set) = set else {
+        return Vec::new();
+    };
+    let mut steps = Vec::new();
+    for slot in set.children().filter(|node| node.has_tag_name("Slot")) {
+        let (Some(name), Some(item_id)) = (attr(slot, "name"), attr(slot, "itemId")) else {
+            continue;
+        };
+        if item_id == "0" {
+            continue;
+        }
+        let Some(item) = by_id.get(item_id) else {
+            continue;
+        };
+        let Some(parsed) = parse_pob_item(&pob_item_text(*item)) else {
+            continue;
+        };
+        steps.push(item_step(
+            game,
+            steps.len(),
+            ItemDraft {
+                label: compact_slot_label(name),
+                title: parsed.title,
+                sub: parsed.sub,
+                art_key: None,
+                mods: parsed.mods,
+                level: parsed.level,
+            },
+        ));
+    }
+    steps
+}
+
+fn load_pob(
+    game: &GameData,
+    text: &str,
+    id: String,
+    path: String,
+    fallback_name: String,
+) -> Result<LoadedBuild> {
+    let doc =
+        Document::parse(text).map_err(|err| Error::message(format!("parsing {path}: {err}")))?;
+    let root = doc.root_element();
+    if !root.has_tag_name("PathOfBuilding2") {
+        return Err(Error::message(format!(
+            "{path} is not a Path of Building 2 file"
+        )));
+    }
+    let build_node = child(root, "Build");
+    let build_level: u32 = build_node
+        .and_then(|node| attr(node, "level"))
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(u32::from(MAX_PASSIVE_PLAN_LEVEL));
+    let plan_cap = build_level.clamp(2, u32::from(MAX_PASSIVE_PLAN_LEVEL));
+    let spec = active_spec(root);
+    let ascendancy_id = spec
+        .and_then(|node| attr(node, "ascendancyInternalId"))
+        .filter(|value| *value != "nil")
+        .unwrap_or_default()
+        .to_owned();
+    let ascendancy = build_node
+        .and_then(|node| attr(node, "ascendClassName"))
+        .filter(|value| !value.is_empty() && *value != "None")
+        .map(str::to_owned)
+        .or_else(|| game.ascendancies.get(&ascendancy_id).cloned())
+        .unwrap_or_default();
+    let art_id = if ascendancy_id.is_empty() {
+        game.ascendancy_id_for_name(&ascendancy)
+            .unwrap_or_default()
+            .to_owned()
+    } else {
+        ascendancy_id
+    };
+
+    let mut seen = HashSet::new();
+    let mut graph_ids = 0_u32;
+    let mut passive_ids = Vec::new();
+    for graph_id in spec
+        .and_then(|node| attr(node, "nodes"))
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|value| value.trim().parse::<u32>().ok())
+    {
+        if !seen.insert(graph_id) {
+            continue;
+        }
+        graph_ids += 1;
+        if let Some((passive_id, _)) = game.passive_by_graph(graph_id) {
+            passive_ids.push(passive_id.to_owned());
+        }
+    }
+
+    let mut steps = pob_skill_steps(game, root);
+    let skill_count = steps.len() as u32;
+    let item_steps = pob_item_steps(game, root);
+    let item_count = item_steps.len() as u32;
+    steps.extend(item_steps);
+    steps.extend(passive_steps(game, &passive_ids, plan_cap));
+    order_steps(&mut steps);
+
+    let name = fallback_name;
+    Ok(LoadedBuild {
+        summary: BuildSummary {
+            id: id.clone(),
+            path,
+            name: name.clone(),
+            author: String::new(),
+            format: BuildFormat::Pob2,
+            ascendancy: ascendancy.clone(),
+            skill_count,
+            item_count,
+            passive_count: graph_ids,
+        },
+        active: ActiveBuild {
+            id,
+            name,
+            author: String::new(),
+            format: BuildFormat::Pob2,
+            ascendancy,
+            ascendancy_art_key: game.ascendancy_art_key(&art_id),
+            steps,
+        },
+    })
+}
+
+pub fn apply_auto_ticks(build: &mut ActiveBuild, run: &RunState) {
+    let allocated: HashSet<&str> = run
+        .allocated_passive_ids
+        .iter()
+        .map(String::as_str)
+        .collect();
+    for step in &mut build.steps {
+        step.auto_ticked = step
+            .passive_id
+            .as_deref()
+            .is_some_and(|passive| allocated.contains(passive));
+    }
+}

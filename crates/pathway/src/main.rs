@@ -1,5 +1,180 @@
-use std::io::{self, Write};
+use std::collections::HashMap;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
-fn main() {
-    let _ = writeln!(io::stdout(), "pathway {}", pathway_core::VERSION);
+use pathway_core::model::SettingsPatch;
+use pathway_core::{Error, Workspace};
+
+const USAGE: &str = "usage:
+  pathway version
+  pathway scan --game <dir> [--docs <dir>] [--pob <dir>] [--build <id|name>] --out <dir>
+  pathway status --out <dir>
+  pathway parse-item --out <dir>   (item text on stdin)
+  pathway export-vetting --out <dir>";
+
+enum CliError {
+    Usage(String),
+    Runtime(String),
+}
+
+impl From<Error> for CliError {
+    fn from(err: Error) -> Self {
+        Self::Runtime(err.to_string())
+    }
+}
+
+impl From<io::Error> for CliError {
+    fn from(err: io::Error) -> Self {
+        Self::Runtime(err.to_string())
+    }
+}
+
+impl From<serde_json::Error> for CliError {
+    fn from(err: serde_json::Error) -> Self {
+        Self::Runtime(err.to_string())
+    }
+}
+
+type CliResult = Result<(), CliError>;
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match run(&args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(CliError::Usage(message)) => {
+            report(&format!("pathway: {message}\n{USAGE}"));
+            ExitCode::from(2)
+        }
+        Err(CliError::Runtime(message)) => {
+            report(&format!("pathway: {message}"));
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn report(message: &str) {
+    let mut stderr = io::stderr();
+    let _ = writeln!(stderr, "{message}");
+}
+
+fn emit(text: &str) -> CliResult {
+    let mut stdout = io::stdout();
+    writeln!(stdout, "{text}")?;
+    Ok(())
+}
+
+fn emit_json(value: &serde_json::Value) -> CliResult {
+    emit(&serde_json::to_string_pretty(value)?)
+}
+
+fn run(args: &[String]) -> CliResult {
+    let Some((command, rest)) = args.split_first() else {
+        return Err(CliError::Usage("missing command".to_owned()));
+    };
+    match command.as_str() {
+        "version" => {
+            parse_flags(rest, &[])?;
+            emit(&format!("pathway {}", pathway_core::VERSION))
+        }
+        "scan" => scan(rest),
+        "status" => status(rest),
+        "parse-item" => parse_item(rest),
+        "export-vetting" => export_vetting(rest),
+        other => Err(CliError::Usage(format!("unknown command {other}"))),
+    }
+}
+
+fn parse_flags(args: &[String], allowed: &[&str]) -> Result<HashMap<String, String>, CliError> {
+    let mut flags = HashMap::new();
+    let mut iter = args.iter();
+    while let Some(flag) = iter.next() {
+        if !allowed.contains(&flag.as_str()) {
+            return Err(CliError::Usage(format!("unexpected argument {flag}")));
+        }
+        let Some(value) = iter.next() else {
+            return Err(CliError::Usage(format!("{flag} needs a value")));
+        };
+        flags.insert(flag.clone(), value.clone());
+    }
+    Ok(flags)
+}
+
+fn required(flags: &HashMap<String, String>, name: &str) -> Result<String, CliError> {
+    flags
+        .get(name)
+        .cloned()
+        .ok_or_else(|| CliError::Usage(format!("{name} is required")))
+}
+
+fn absolute(path: &str) -> PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| Path::new(path).to_path_buf())
+}
+
+fn absolute_text(path: &str) -> String {
+    absolute(path).to_string_lossy().into_owned()
+}
+
+fn open_workspace(flags: &HashMap<String, String>) -> Result<Workspace, CliError> {
+    let out = required(flags, "--out")?;
+    Ok(Workspace::open(absolute(&out))?)
+}
+
+fn scan(args: &[String]) -> CliResult {
+    let flags = parse_flags(args, &["--game", "--docs", "--pob", "--build", "--out"])?;
+    let game = required(&flags, "--game")?;
+    let workspace = open_workspace(&flags)?;
+    let patch = SettingsPatch {
+        game_dir: Some(Some(absolute_text(&game))),
+        docs_dir: flags.get("--docs").map(|dir| Some(absolute_text(dir))),
+        pob_dir: flags.get("--pob").map(|dir| Some(absolute_text(dir))),
+        ..SettingsPatch::default()
+    };
+    let settings = workspace.update_settings(patch)?;
+    let ingest = workspace.ingest_now()?;
+    let builds = workspace.refresh_builds()?;
+    let selected = workspace.load_progress()?.selected_build_id;
+    let pick = match flags.get("--build") {
+        Some(wanted) => builds
+            .iter()
+            .find(|build| build.id == *wanted || build.name.eq_ignore_ascii_case(wanted)),
+        None if selected.is_none() => builds.first(),
+        None => None,
+    };
+    if let Some(build) = pick.filter(|build| selected.as_deref() != Some(build.id.as_str())) {
+        workspace.select_build(&build.id)?;
+    }
+    emit_json(&serde_json::json!({
+        "settings": settings,
+        "ingest": ingest,
+        "builds": builds,
+        "selectedBuildId": workspace.load_progress()?.selected_build_id,
+    }))
+}
+
+fn status(args: &[String]) -> CliResult {
+    let flags = parse_flags(args, &["--out"])?;
+    let workspace = open_workspace(&flags)?;
+    workspace.ingest_now()?;
+    emit_json(&serde_json::to_value(workspace.load_snapshot()?)?)
+}
+
+fn parse_item(args: &[String]) -> CliResult {
+    let flags = parse_flags(args, &["--out"])?;
+    let workspace = open_workspace(&flags)?;
+    let mut raw = String::new();
+    io::stdin().read_to_string(&mut raw)?;
+    match workspace.grade_item_text(&raw)? {
+        Some(grade) => emit_json(&serde_json::to_value(grade)?),
+        None => Err(CliError::Runtime(
+            "stdin is not a gradeable Path of Exile 2 item".to_owned(),
+        )),
+    }
+}
+
+fn export_vetting(args: &[String]) -> CliResult {
+    let flags = parse_flags(args, &["--out"])?;
+    let workspace = open_workspace(&flags)?;
+    let path = workspace.export_vetting_report()?;
+    emit(&path.to_string_lossy())
 }

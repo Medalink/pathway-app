@@ -1,1 +1,17 @@
+pub mod builds;
+pub mod discover;
+pub mod error;
+pub mod game_data;
+pub mod grader;
+pub mod model;
+pub mod parser;
+pub mod reducer;
+pub mod store;
+pub mod tail;
+mod workspace;
+
+pub use error::{Error, Result};
+pub use game_data::GameData;
+pub use workspace::{Workspace, client_log_path};
+
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
