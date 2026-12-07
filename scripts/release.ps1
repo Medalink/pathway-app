@@ -409,10 +409,9 @@ try {
         Pop-Location
         $env:CARGO_TARGET_DIR = $previousTarget
     }
-    $found = if (Test-Path -LiteralPath $bundleDir) {
-        @(Get-ChildItem -LiteralPath $bundleDir -Filter "*_$($plan.Version)_x64-setup.exe" -File)
-    }
-    else { @() }
+    $found = @(if (Test-Path -LiteralPath $bundleDir) {
+            Get-ChildItem -LiteralPath $bundleDir -Filter "*_$($plan.Version)_x64-setup.exe" -File
+        })
     if ($found.Count -ne 1) { throw "The build did not produce one installer for $($plan.Version) in $bundleDir." }
     $plan.InstallerName = $found[0].Name
     if (-not $TestConfig -and $plan.InstallerName -ne "Pathway_$($plan.Version)_x64-setup.exe") { throw "The installer is named $($plan.InstallerName), not Pathway_$($plan.Version)_x64-setup.exe." }
