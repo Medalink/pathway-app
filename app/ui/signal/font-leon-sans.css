@@ -1,0 +1,17 @@
+/* Leon Sans, cut to the 400-500 range Signal uses (the full 100-900 file is 3x the size). */
+@font-face {
+  font-family: "Leon Sans";
+  font-style: normal;
+  font-weight: 400 500;
+  font-display: swap;
+  src: url("./fonts/leon-sans.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Leon Sans Fallback";
+  src: local("Arial"), local("ArialMT"), local("Liberation Sans"), local("Arimo");
+  size-adjust: 105.8769%;
+  ascent-override: 103.8942%;
+  descent-override: 26.6347%;
+  line-gap-override: 0%;
+}

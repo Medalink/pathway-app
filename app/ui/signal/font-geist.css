@@ -1,0 +1,16 @@
+@font-face {
+  font-family: "Geist";
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: swap;
+  src: url("./fonts/geist-sans.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Geist Fallback";
+  src: local("Arial"), local("ArialMT"), local("Liberation Sans"), local("Arimo");
+  size-adjust: 102.5122%;
+  ascent-override: 98.0372%;
+  descent-override: 28.7771%;
+  line-gap-override: 0%;
+}

@@ -1,0 +1,212 @@
+# Pathway IPC and Data Contract
+
+Single source of truth for types shared across `crates/pathway-core`, `app/src/`, and `app/ui/`. All JSON payloads over Tauri IPC use `camelCase` field names unless noted as raw file schemas.
+
+## On-disk layout (`<data>` directory)
+
+Isolated under `PATHWAY_HOME` when set, next to the exe when portable (`settings.json` beside exe), otherwise `%APPDATA%\app.pathway.desktop\settings.json` and `Documents\Pathway\out\`.
+
+Each actor owns its own file (no mixed writes):
+
+- `settings.json`: `Settings` (game dir, docs dir, pob2 dir, data dir, watch on/off, clipboard grading on/off, update track, window placement, `upload` config).
+- `tail-state.json`: `TailState` (`logPath`, `byteOffset`, `fileLen`, `lastLineTs`, `lastLineText`).
+- `journal.jsonl`: Append-only newline-delimited `LogEvent` records (privacy-clean: never stores global/trade/whisper/guild/party chat or server IPs).
+- `vetting.jsonl`: Append-only `VettingEntry` records (matched gameplay signal categories + sanitized unmatched `: ` system lines for beta testing on new patches).
+- `progress.json`: `ProgressState` (`selectedBuildPath`, `tickedStepIds`, `atlasCounts`, `manualLevelOverride`, `recentKeys`).
+- `overlay.json`: `OverlayConfig` (`visible`, `editMode`, `opacity`, `snapGrid`, `widgets` map of `id -> { enabled, x, y, width }`).
+- `art/`: Optional user-supplied offline art pack (`.webp` / `.png`, never read from game bundles by the app).
+
+## Game data (`GameData` embedded in `pathway-core`)
+
+`get_game_data() -> GameDataView` returns:
+- `patch: string`
+- `xp: number[]` (100 entries, index 0 = level 1 cumulative XP)
+- `towns: Record<string, string>`
+- `hideout: string`
+- `atlasFrom: number` (65)
+- `atlas: { id, name, notables }[]`
+- `parts: { name, note, from, to, artKey? }[]`
+- `stops: { id, kind, name, level, group, artKey?, waypoint, reward?, boss?, trial, quest: string[] }[]`
+
+## Snapshot (`AppSnapshot`, returned by `app_state` and emitted on `pathway:state`)
+
+```json
+{
+  "settings": {
+    "gameDir": "string | null",
+    "docsDir": "string | null",
+    "pobDir": "string | null",
+    "dataDir": "string",
+    "watch": true,
+    "clipboardGrade": true,
+    "track": "beta | release | null",
+    "upload": {
+      "enabled": false,
+      "server": "",
+      "groups": { "sessions": true, "areas": true, "levels": true, "deaths": true, "rewards": true, "builds": false }
+    }
+  },
+  "health": {
+    "clientLogFound": true,
+    "clientLogPath": "string | null",
+    "dialogueToChatOn": true,
+    "configIniFound": true,
+    "buildCount": 2,
+    "pobCount": 5,
+    "artPackCount": 0,
+    "watching": true,
+    "lastReadTsMs": 0
+  },
+  "run": {
+    "hasRealEvents": true,
+    "patch": "0.5.5h",
+    "characterName": "string | null",
+    "characterClass": "string | null",
+    "level": 11,
+    "levelSource": "log | manual | default",
+    "areaId": "G1_12",
+    "areaName": "Freythorn",
+    "areaLevel": 11,
+    "visitedAreas": ["G1_1", "G1_2"],
+    "inTown": false,
+    "xpPerHour": 53200,
+    "ttlSecs": 2130,
+    "projectedXpInLevel": 12400,
+    "xpNeededInLevel": 31516,
+    "safeRangeMin": 8,
+    "safeRangeMax": 14,
+    "xpPenaltyPct": 100,
+    "sessionSecs": 11040,
+    "areaSecs": 185,
+    "loadSecs": 34.2,
+    "deaths": 0,
+    "levelTimes": [{ "level": 1, "secs": 420, "deaths": 0, "done": true }],
+    "buildLoadedName": "string | null",
+    "filterLoadedId": "string | null",
+    "filterLoadedOk": true,
+    "rewardsEarned": ["+10% Cold Resistance"],
+    "allocatedPassiveIds": ["energy_shield15"],
+    "recentLog": [{ "ts": "19:04:18", "kind": "area", "text": "Generating level 11 area \"G1_12\"" }]
+  },
+  "builds": [
+    { "id": "path-hash", "path": "string", "name": "string", "author": "string", "format": "build | pob2", "ascendancy": "string", "skillCount": 11, "itemCount": 13, "passiveCount": 104 }
+  ],
+  "activeBuild": {
+    "id": "string",
+    "name": "string",
+    "author": "string",
+    "format": "build | pob2",
+    "ascendancy": "string",
+    "ascendancyArtKey": "string | null",
+    "steps": [
+      {
+        "id": "skill-0",
+        "kind": "skill | item | passive",
+        "label": "Skill | Weapon1 | Notable | Keystone | Ascendancy",
+        "level": 1,
+        "title": "string",
+        "sub": "string",
+        "artKey": "string | null",
+        "supports": [{ "name": "string", "artKey": "string | null" }],
+        "mods": ["string"],
+        "passiveId": "string | null",
+        "autoTicked": false
+      }
+    ]
+  },
+  "progress": {
+    "selectedBuildId": "string | null",
+    "tickedStepIds": ["string"],
+    "atlasCounts": { "Generic": 0 },
+    "manualLevelOverride": null,
+    "recentKeys": ["string"]
+  },
+  "overlay": {
+    "visible": false,
+    "editMode": false,
+    "opacity": 92,
+    "snapGrid": true,
+    "widgets": {
+      "where": { "enabled": true, "x": 2, "y": 4 },
+      "xp": { "enabled": true, "x": 2, "y": 14 },
+      "donow": { "enabled": true, "x": 2, "y": 24 },
+      "next": { "enabled": true, "x": 78, "y": 4 },
+      "item": { "enabled": true, "x": 76, "y": 16 }
+    }
+  },
+  "lastGradedItem": {
+    "name": "string",
+    "base": "string",
+    "itemClass": "string",
+    "rarity": "Normal | Magic | Rare | Unique",
+    "itemLevel": 12,
+    "slot": "Weapon1",
+    "scorePct": 84,
+    "verdict": "Upgrade | Sidegrade | Keep | Low match",
+    "matchedMods": [{ "target": "string", "actual": "string", "matched": true }]
+  },
+  "vetting": {
+    "signals": [
+      { "key": "session_start", "label": "Log file opening", "count": 1, "sample": "string | null" },
+      { "key": "patch_version", "label": "Patch version", "count": 1, "sample": "0.5.5h" },
+      { "key": "area_entered", "label": "Area generation", "count": 4, "sample": "string | null" },
+      { "key": "scene_changed", "label": "Scene name", "count": 4, "sample": "string | null" },
+      { "key": "loading_screen", "label": "Loading duration", "count": 4, "sample": "string | null" },
+      { "key": "level_up", "label": "Character level-up", "count": 0, "sample": null },
+      { "key": "death", "label": "Character slain", "count": 0, "sample": null },
+      { "key": "passive_allocated", "label": "Passive allocation", "count": 0, "sample": null },
+      { "key": "points_received", "label": "Skill or Atlas points", "count": 0, "sample": null },
+      { "key": "reward_received", "label": "Permanent reward", "count": 0, "sample": null },
+      { "key": "npc_dialogue", "label": "NPC dialogue", "count": 0, "sample": null },
+      { "key": "chat_command", "label": "/played, /deaths, /kills", "count": 0, "sample": null },
+      { "key": "build_loaded", "label": "BuildPlanner load", "count": 1, "sample": "string | null" },
+      { "key": "filter_loaded", "label": "Item Filter reload", "count": 1, "sample": "string | null" },
+      { "key": "window_focus", "label": "Window focus", "count": 2, "sample": "string | null" }
+    ],
+    "unmatchedSystemLines": [{ "ts": "19:04:18", "text": "string" }]
+  },
+  "updater": {
+    "version": "0.0.0-dev",
+    "isDev": true,
+    "track": "beta",
+    "checking": false,
+    "installing": false,
+    "offerVersion": null,
+    "offerNotes": "",
+    "latestFeedVersion": null,
+    "error": null
+  }
+}
+```
+
+## Tauri Commands
+
+- `get_game_data() -> GameDataView`
+- `app_state() -> AppSnapshot`
+- `discover_paths() -> DiscoveredPaths`
+- `set_settings(patch: SettingsPatch) -> AppSnapshot`
+- `ingest_now() -> AppSnapshot`
+- `select_build(build_id: String) -> AppSnapshot`
+- `tick_step(step_id: String, on: bool) -> AppSnapshot`
+- `tick_all_due() -> AppSnapshot`
+- `set_atlas(tree_id: String, delta: i32) -> AppSnapshot`
+- `set_manual_level(level: Option<u8>) -> AppSnapshot`
+- `reset_progress() -> AppSnapshot`
+- `grade_item_text(raw: String) -> Option<ItemGrade>`
+- `grade_clipboard() -> Option<ItemGrade>`
+- `set_overlay_config(config: OverlayConfig) -> OverlayConfig`
+- `set_overlay_visible(visible: bool) -> OverlayConfig`
+- `set_overlay_edit_mode(edit_mode: bool) -> OverlayConfig`
+- `export_vetting_report() -> String` (writes sanitized report JSON into `<data>/vetting-report.json` and returns path)
+- `read_local_art(key: String) -> Option<String>` (returns base64 data URL for validated filename in `<data>/art/`)
+- `update_info() -> UpdaterStatus`
+- `update_check() -> UpdaterStatus`
+- `update_set_track(track: String) -> UpdaterStatus`
+- `update_install() -> Result<(), String>`
+
+## Tauri Events
+
+- `pathway:state`: emits `AppSnapshot` whenever live tailing, settings, progress, or builds change.
+- `pathway:overlay`: emits `OverlayConfig` whenever overlay settings or edit mode change.
+- `pathway:item-graded`: emits `ItemGrade` whenever clipboard grading parses a valid PoE2 item.
+- `pathway:updater`: emits `UpdaterStatus` whenever update check/install status changes.
