@@ -1,11 +1,20 @@
-// A small Chrome DevTools client for the app under test. The app starts only through hidden-desktop.ps1, which runs
-// it on a Windows desktop of its own, so no window appears on the desktop in use.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 
+export const EXIT_WINDOW_ON_ACTIVE_DESKTOP = 3;
+
 const LAUNCHER = path.join(import.meta.dirname, "hidden-desktop.ps1");
+const LAUNCH_ATTEMPTS = 2;
+const RETRY_PAUSE_MS = 2500;
+
+class LauncherError extends Error {
+  constructor(message, launcherExit) {
+    super(message);
+    this.launcherExit = launcherExit;
+  }
+}
 
 const freePort = () =>
   new Promise((resolve) => {
@@ -122,25 +131,16 @@ async function connect(port, wanted, giveUpAfter, fail) {
   return { evaluate, until, screenshot, problems, detach: () => socket.close() };
 }
 
-/**
- * Starts `exe` on a desktop of its own with `home` as its PATHWAY_HOME and `env` added to its environment, and returns
- * the main page's handle: `evaluate(expression)`, `until(expression, what, ms)`, `screenshot(file)`, `problems`
- * (console errors, uncaught exceptions and failed requests), `attach(urlPattern)` (the handle of another window's
- * page, such as the overlay), `close()`, `pid` and `exitCode()` (the launcher's, null while it runs; 3 means a window
- * of the app was found on the desktop in use). `close()` sends the window the message a click on its close button
- * sends and returns the launcher's exit code, or null when the app had not ended after 10 s and the launcher was
- * killed. An error thrown while starting carries the launcher's exit code as `launcherExit`.
- * A start where the launcher ended with a non-zero exit before a page showed is tried once more after a pause.
- */
 export async function launch(options) {
   let last = null;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    if (attempt) await pause(2500);
+  for (let attempt = 0; attempt < LAUNCH_ATTEMPTS; attempt++) {
+    if (attempt) await pause(RETRY_PAUSE_MS);
     try {
       return await start(options);
     } catch (error) {
       last = error;
-      if (error.launcherExit === undefined || error.launcherExit === null || error.launcherExit === 3) throw error;
+      const retryable = error instanceof LauncherError && error.launcherExit !== null && error.launcherExit !== EXIT_WINDOW_ON_ACTIVE_DESKTOP;
+      if (!retryable) throw error;
     }
   }
   throw last;
@@ -168,7 +168,7 @@ async function start({ exe, home, env = {} }) {
       resolve(exitCode);
     });
   });
-  const startFailed = (message) => Object.assign(new Error(`${message} (launcher exit code ${exitCode})${stderr ? `: ${stderr.trim()}` : ""}`), { launcherExit: exitCode });
+  const startFailed = (message) => new LauncherError(`${message} (launcher exit code ${exitCode})${stderr ? `: ${stderr.trim()}` : ""}`, exitCode);
   launcher.stderr.on("data", (d) => (stderr += d));
   const killLauncher = () => {
     if (exitCode === null) launcher.kill();

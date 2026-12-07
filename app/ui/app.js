@@ -698,6 +698,9 @@ function renderSettings() {
   status("st-dialogue-health", health.dialogueToChatOn, "output_all_dialogue_to_chat is on", "output_all_dialogue_to_chat is off");
   status("st-pob-health", health.pobCount > 0, `${health.pobCount} PoB2 builds found`, "No PoB2 builds found");
   status("st-data-health", true, health.artPackCount ? `${health.artPackCount} local art files` : "No local art pack", "");
+  const pinned = snap.progress?.pinnedCharacter ?? null;
+  status("st-char-status", Boolean(pinned), `Locked to ${pinned}`, "Waiting for first level-up");
+  $("st-unpin").disabled = !pinned;
   $("st-watch").checked = Boolean(settings.watch);
   $("st-clip").checked = Boolean(settings.clipboardGrade);
   const upload = settings.upload;
@@ -929,7 +932,7 @@ function bindVetting() {
 }
 
 function bindSettings() {
-  for (const id of ["st-game", "st-docs", "st-pob", "st-data", "sy-server"]) $(id).addEventListener("input", () => dirtyInputs.add(id));
+  for (const id of ["st-game", "st-docs", "st-pob", "sy-server"]) $(id).addEventListener("input", () => dirtyInputs.add(id));
   const patchSettings = async (patch) => applySnapshot(await call("set_settings", { patch }));
   const upload = () => ({ ...snap.settings.upload, groups: { ...snap.settings.upload.groups } });
 
@@ -950,13 +953,16 @@ function bindSettings() {
   $("st-save").addEventListener("click", async () => {
     const value = (id) => $(id).value.trim() || null;
     const patch = { gameDir: value("st-game"), docsDir: value("st-docs"), pobDir: value("st-pob") };
-    if (value("st-data")) patch.dataDir = value("st-data");
-    for (const id of ["st-game", "st-docs", "st-pob", "st-data"]) dirtyInputs.delete(id);
+    for (const id of ["st-game", "st-docs", "st-pob"]) dirtyInputs.delete(id);
     await patchSettings(patch);
     toast("Paths saved", { tone: "success" });
   });
   $("st-watch").addEventListener("change", (event) => patchSettings({ watch: event.target.checked }));
   $("st-clip").addEventListener("change", (event) => patchSettings({ clipboardGrade: event.target.checked }));
+  $("st-unpin").addEventListener("click", async () => {
+    applySnapshot(await call("set_pinned_character", { name: null }));
+    toast("Character lock cleared. The next level-up sets the tracked character.");
+  });
 
   let armed = 0;
   $("st-reset").addEventListener("click", async (event) => {

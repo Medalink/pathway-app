@@ -15,6 +15,10 @@ use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 const MAIN_LABEL: &str = "main";
 
+fn best_effort<T, E>(outcome: Result<T, E>) {
+    drop(outcome);
+}
+
 fn discover_first_run(workspace: &Workspace) {
     if home::is_isolated() {
         return;
@@ -33,7 +37,7 @@ fn discover_first_run(workspace: &Workspace) {
         pob_dir: found.pob_dir.map(path_text),
         ..SettingsPatch::default()
     };
-    let _ = workspace.update_settings(patch);
+    best_effort(workspace.update_settings(patch));
 }
 
 fn open_main_window(app: &AppHandle) -> tauri::Result<()> {
@@ -92,6 +96,7 @@ fn main() {
             commands::tick_all_due,
             commands::set_atlas,
             commands::set_manual_level,
+            commands::set_pinned_character,
             commands::reset_progress,
             commands::grade_item_text,
             commands::grade_clipboard,
@@ -108,8 +113,13 @@ fn main() {
         .on_window_event(on_window_event)
         .setup(|app| {
             open_main_window(app.handle())?;
-            let overlay_config = app.state::<Workspace>().load_overlay().unwrap_or_default();
-            let _ = overlay::apply(app.handle(), &overlay_config);
+            let workspace = app.state::<Workspace>();
+            let mut overlay_config = workspace.load_overlay().unwrap_or_default();
+            if overlay_config.edit_mode {
+                overlay_config.edit_mode = false;
+                best_effort(workspace.set_overlay_edit_mode(false));
+            }
+            best_effort(overlay::apply(app.handle(), &overlay_config));
             watch::start(app.handle().clone());
             clipboard::start(app.handle().clone());
             updater::spawn(app.handle().clone());

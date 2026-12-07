@@ -143,7 +143,7 @@
           </section>
           <section class="sd-region" aria-labelledby="vt-export">
             <header class="sd-region-head"><h2 class="sd-region-title" id="vt-export">Vetting report</h2></header>
-            <p class="sd-field-hint">Writes the signal counts and sanitized unmatched lines to a file in your data folder. Chat lines and server addresses are never included.</p>
+            <p class="sd-field-hint">Writes the signal counts and unmatched system lines to a file in your data folder. Chat channels and instance server lines are excluded; review the file before sharing.</p>
             <div class="sd-actions"><button class="sd-btn sd-btn-primary" type="button" id="vt-export-btn">Export Vetting Report</button></div>
             <p class="sd-meta" id="vt-export-path"></p>
           </section>
@@ -168,14 +168,18 @@
               <div class="sd-field"><label class="sd-field-label" for="st-game">Game folder</label><input class="sd-input" id="st-game" type="text" autocomplete="off" spellcheck="false"><span class="sd-status" id="st-game-health" data-tone="pending"></span></div>
               <div class="sd-field"><label class="sd-field-label" for="st-docs">Documents folder</label><input class="sd-input" id="st-docs" type="text" autocomplete="off" spellcheck="false"><span class="sd-status" id="st-docs-health" data-tone="pending"></span><span class="sd-status" id="st-dialogue-health" data-tone="pending"></span></div>
               <div class="sd-field"><label class="sd-field-label" for="st-pob">PoB2 builds folder</label><input class="sd-input" id="st-pob" type="text" autocomplete="off" spellcheck="false"><span class="sd-status" id="st-pob-health" data-tone="pending"></span></div>
-              <div class="sd-field"><label class="sd-field-label" for="st-data">Data folder</label><input class="sd-input" id="st-data" type="text" autocomplete="off" spellcheck="false"><span class="sd-status" id="st-data-health" data-tone="pending"></span></div>
+              <div class="sd-field"><label class="sd-field-label" for="st-data">Data folder</label><input class="sd-input" id="st-data" type="text" readonly><span class="sd-status" id="st-data-health" data-tone="pending"></span></div>
               <div class="sd-actions">
                 <button class="sd-btn" type="button" id="st-discover">Auto-detect folders</button>
                 <button class="sd-btn sd-btn-primary" type="button" id="st-save">Save paths</button>
               </div>
               <label class="sd-check"><input type="checkbox" role="switch" id="st-watch"> Watch Client.txt live</label>
               <label class="sd-check"><input type="checkbox" role="switch" id="st-clip"> Grade Ctrl+C items automatically</label>
-              <div class="sd-actions"><button class="sd-btn" type="button" id="st-reset">Reset local progress</button></div>
+              <div class="sd-field"><span class="sd-field-label">Tracked character</span><span class="sd-status" id="st-char-status" data-tone="pending">Waiting for first level-up</span></div>
+              <div class="sd-actions">
+                <button class="sd-btn" type="button" id="st-unpin" disabled>Switch character</button>
+                <button class="sd-btn" type="button" id="st-reset">Reset local progress</button>
+              </div>
             </div>
           </section>
           <div class="sd-regions">

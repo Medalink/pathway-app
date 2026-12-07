@@ -1,40 +1,12 @@
 #Requires -Version 7
 <#
 .SYNOPSIS
-Builds, signs and publishes the Pathway Windows installer to GitHub releases on Medalink/pathway-app.
-
+Builds, signs and publishes the Pathway Windows installer to Medalink/pathway-app.
 .DESCRIPTION
-  release.ps1 -Lane beta [-AppSha <40-hex>] [-Version x.y.z]
-                                              build remote main as <next>-beta and publish a prerelease;
-                                              <next> is the highest x.y.z of any tag plus one patch (0.0.1 -> 0.0.2),
-                                              or 0.0.1 when there is no version tag yet; -Version sets <next>;
-                                              it stops if <next> already has a beta; -AppSha builds that commit
-                                              (an ancestor of main) instead of main
-  release.ps1 -Lane release [-From v0.0.1-beta]
-                                              rebuild the SAME commit as that beta (default: the newest beta
-                                              for the next version) at <x> and publish the latest release v<x>
-  -DryRun                                     build and sign into <Root>\<version>; publish nothing
-
-Versions come from tags only; no committed file holds one. The exported source has its `0.0.0-dev` placeholder
-replaced with the version in the root Cargo.toml and in Cargo.lock, and the version is passed to tauri with --config.
-
-Machine-specific settings are never in this public repository. Each comes from its parameter, then its environment
-variable, then `release.local.json` in the repository root (ignored by git):
-
-  parameter       environment variable     release.local.json key
-  -Root           PATHWAY_RELEASE_ROOT     scratch      (working copies and output; required)
-  -SignCommand    PATHWAY_SIGN_COMMAND     signCommand  (sign-command.json: {cmd, args with one %1})
-  -TargetDir      PATHWAY_TARGET_DIR       targetDir    (cargo target folder; default <Root>\target-release)
-  -UpdaterKey     PATHWAY_UPDATER_KEY      updaterKey   (private minisign key of the updater; required)
-  -ToolCache      (none)                   toolCache    (folder %LOCALAPPDATA%\tauri must be a junction to)
-
-The installer is signed with Azure Artifact Signing through the cached `az login`. Nothing is published unless it
-verifies as Valid with a timestamp, both before upload and again after downloading it. After the Authenticode
-signature the installer is signed with the updater key (minisign) and `latest.json` lists it. The fixed
-`beta-channel` prerelease holds the feed of the Beta track, replaced whenever the new version is newer.
-
-A release is created as a draft, filled, checked, then published, so a failed upload never leaves a half release.
-See docs/RELEASING.md.
+  release.ps1 -Lane beta [-AppSha <40-hex>] [-Version x.y.z] [-DryRun]
+  release.ps1 -Lane release [-From v0.0.1-beta] [-DryRun]
+Machine settings come from parameters, env vars (PATHWAY_RELEASE_ROOT, PATHWAY_SIGN_COMMAND,
+PATHWAY_TARGET_DIR, PATHWAY_UPDATER_KEY), or gitignored release.local.json. See docs/RELEASING.md.
 #>
 [CmdletBinding()]
 param(
@@ -254,8 +226,10 @@ function Assert-Signed([string]$Path) {
 function Assert-ToolCacheOffC {
     if ($AllowToolCacheOnC -or -not $ToolCache) { return }
     $dir = Join-Path $env:LOCALAPPDATA 'tauri'
-    $item = Get-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue
-    if ($item -and $item.LinkType -eq 'Junction' -and "$($item.Target)" -like "$ToolCache*") { return }
+    if (Test-Path -LiteralPath $dir) {
+        $item = Get-Item -LiteralPath $dir -Force
+        if ($item.LinkType -eq 'Junction' -and "$($item.Target)" -like "$ToolCache*") { return }
+    }
     throw "Tauri keeps its NSIS tools in $dir, which is not a junction to $ToolCache, so the build would write to C:. Make it a junction, or pass -AllowToolCacheOnC on a PC where C: is fine."
 }
 
@@ -435,7 +409,10 @@ try {
         Pop-Location
         $env:CARGO_TARGET_DIR = $previousTarget
     }
-    $found = @(Get-ChildItem -LiteralPath $bundleDir -Filter "*_$($plan.Version)_x64-setup.exe" -File -ErrorAction SilentlyContinue)
+    $found = if (Test-Path -LiteralPath $bundleDir) {
+        @(Get-ChildItem -LiteralPath $bundleDir -Filter "*_$($plan.Version)_x64-setup.exe" -File)
+    }
+    else { @() }
     if ($found.Count -ne 1) { throw "The build did not produce one installer for $($plan.Version) in $bundleDir." }
     $plan.InstallerName = $found[0].Name
     if (-not $TestConfig -and $plan.InstallerName -ne "Pathway_$($plan.Version)_x64-setup.exe") { throw "The installer is named $($plan.InstallerName), not Pathway_$($plan.Version)_x64-setup.exe." }

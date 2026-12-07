@@ -24,7 +24,7 @@ allow = [
 [bans]
 multiple-versions = "deny"
 skip = [
-  "windows-sys", "windows-targets", "windows-link",
+  "windows-sys", "windows-targets",
   "windows_aarch64_gnullvm", "windows_aarch64_msvc",
   "windows_i686_gnu", "windows_i686_msvc", "windows_x86_64_gnu", "windows_x86_64_gnullvm", "windows_x86_64_msvc",
   "jni", "jni-sys", "thiserror", "thiserror-impl", "core-foundation", "base64", "getrandom", "r-efi", "miniz_oxide",

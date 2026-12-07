@@ -1,15 +1,10 @@
-// The checks to run before a ship: the real `pathway` command and, on Windows, the real app on a desktop of its own.
-//   node e2e/run.mjs [--only cli|app] [--no-build] [--keep <dir>] [--shots <dir>]
-// Every fixture is invented in a temp folder. Off Windows the app lane is skipped with a `skip app` line.
-// Exit 0 when every check passes, 1 when one fails, 2 on a usage error, 3 when a window of the app was found on the
-// desktop in use.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { js, launch } from "./cdp.mjs";
+import { EXIT_WINDOW_ON_ACTIVE_DESKTOP, js, launch } from "./cdp.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "..");
 const WINDOWS = process.platform === "win32";
@@ -329,6 +324,73 @@ async function cliLane(ctx) {
     expectEqual("vetting lines", lineCount(path.join(fx.out, "vetting.jsonl")), before.vetting);
     expectEqual("unmatched notices listed once", snap.vetting.unmatchedSystemLines.filter((line) => line.text === NOTICE).length, 1);
     expectEqual("level", snap.run.level, 12);
+    expectEqual("pinned character", snap.progress.pinnedCharacter, CHARACTER);
+  });
+
+  await check("cli: re-ingesting from offset zero adds no duplicate journal or vetting entries", () => {
+    const journal = lineCount(path.join(fx.out, "journal.jsonl"));
+    const vetting = lineCount(path.join(fx.out, "vetting.jsonl"));
+    fs.rmSync(path.join(fx.out, "tail-state.json"), { force: true });
+    const snap = status();
+    expectEqual("journal lines after reset", lineCount(path.join(fx.out, "journal.jsonl")), journal);
+    expectEqual("vetting lines after reset", lineCount(path.join(fx.out, "vetting.jsonl")), vetting);
+    expectEqual("level after reset", snap.run.level, 12);
+  });
+
+  await check("cli: clearing the pin does not lock onto a party member mid-session", () => {
+    const progressPath = path.join(fx.out, "progress.json");
+    const saved = readJson(progressPath);
+    saved.pinnedCharacter = null;
+    fs.writeFileSync(progressPath, JSON.stringify(saved, null, 2));
+    const at = Date.now() - 12_000;
+    const midParty = logWriter();
+    midParty.at(at, `: SecondMate (Ranger) is now level 9`);
+    fs.appendFileSync(fx.clientTxt, midParty.text());
+    const afterParty = status();
+    expectEqual("party level does not pin", afterParty.progress.pinnedCharacter, null);
+    expectEqual("character stays TestExile", afterParty.run.characterName, CHARACTER);
+    expectEqual("level stays 12", afterParty.run.level, 12);
+
+    const ownLog = logWriter();
+    ownLog.at(at + 1000, `: ${CHARACTER} (${CLASS}) is now level 13`);
+    fs.appendFileSync(fx.clientTxt, ownLog.text());
+    const afterOwn = status();
+    expectEqual("own level re-pins character", afterOwn.progress.pinnedCharacter, CHARACTER);
+    expectEqual("level advances to 13", afterOwn.run.level, 13);
+  });
+
+  await check("cli: a party member leveling up after session reopen does not hijack the pinned character", () => {
+    const partyLog = logWriter();
+    const at = Date.now() - 8_000;
+    partyLog.raw(at, "***** LOG FILE OPENING *****");
+    partyLog.at(at + 1000, `: PartyMate (Monk) is now level 5`);
+    partyLog.at(at + 2000, `: PartyMate has been slain.`);
+    partyLog.at(at + 3000, `#Pubuser: trailing chat line for timezone`);
+    fs.appendFileSync(fx.clientTxt, partyLog.text());
+    const snap = status();
+    expectEqual("character remains pinned", snap.run.characterName, CHARACTER);
+    expectEqual("level remains 13", snap.run.level, 13);
+    expectEqual("deaths remain 1", snap.run.deaths, 1);
+  });
+
+  await check("cli: switching to a new character after CharacterSelect isolates prior stats", () => {
+    const progressPath = path.join(fx.out, "progress.json");
+    const saved = readJson(progressPath);
+    saved.pinnedCharacter = null;
+    fs.writeFileSync(progressPath, JSON.stringify(saved, null, 2));
+    const altLog = logWriter();
+    const at = Date.now() - 3_000;
+    areaLines(altLog, at, "CharacterSelect", 1);
+    areaLines(altLog, at + 1000, "G1_1", 1);
+    altLog.at(at + 2000, `: AltExile (Witch) is now level 2`);
+    fs.appendFileSync(fx.clientTxt, altLog.text());
+    const snap = status();
+    expectEqual("alt character pinned", snap.progress.pinnedCharacter, "AltExile");
+    expectEqual("alt character active", snap.run.characterName, "AltExile");
+    expectEqual("alt level", snap.run.level, 2);
+    expectEqual("prior deaths not inherited", snap.run.deaths, 0);
+    expectEqual("prior rewards not inherited", snap.run.rewardsEarned, []);
+    expectEqual("prior passives not inherited", snap.run.allocatedPassiveIds, []);
   });
 
   await check("cli: `pathway parse-item` grades a Ctrl+C sceptre against the build", () => {
@@ -400,7 +462,7 @@ async function appLane(ctx) {
     expectEqual(`${where}: the error banner`, banner, "");
   };
   const noProblems = (where) => expectEqual(`${where}: console errors, exceptions and failed requests`, app.problems, []);
-  const noWindowOnDesktopInUse = (where) => expectTrue(`${where}: the launcher found a window of the app on the desktop in use (exit code ${app.exitCode()})`, app.exitCode() !== 3);
+  const noWindowOnDesktopInUse = (where) => expectTrue(`${where}: the launcher found a window of the app on the desktop in use (exit code ${app.exitCode()})`, app.exitCode() !== EXIT_WINDOW_ON_ACTIVE_DESKTOP);
   const progress = () => readJson(path.join(home, "progress.json"));
   const overlayFile = () => readJson(path.join(home, "overlay.json"));
   const view = async (name) => {
@@ -413,7 +475,7 @@ async function appLane(ctx) {
       try {
         app = await launch({ exe: ctx.appExe, home, env: { PATHWAY_UPDATE_BASE: feed.base } });
       } catch (error) {
-        if (error.launcherExit === 3) windowLeak = true;
+        if (error.launcherExit === EXIT_WINDOW_ON_ACTIVE_DESKTOP) windowLeak = true;
         const startup = path.join(home, "startup-error.txt");
         throw new Error(`${error.message}${fs.existsSync(startup) ? `\n    startup-error.txt: ${readText(startup)}` : ""}`);
       }
@@ -637,7 +699,7 @@ async function main() {
 
   const failed = results.filter((r) => !r.ok);
   process.stdout.write(`${results.length - failed.length} of ${results.length} checks passed${failed.length ? `, ${failed.length} failed` : ""}\n`);
-  if (windowLeak) return 3;
+  if (windowLeak) return EXIT_WINDOW_ON_ACTIVE_DESKTOP;
   return failed.length ? 1 : 0;
 }
 

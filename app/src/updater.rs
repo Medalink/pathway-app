@@ -19,7 +19,7 @@ const NOTES_DROP_PREFIXES: &[&str] = &[
     "Commit:",
     "App commit:",
     "Beta of ",
-    "Built from the same commits",
+    "Built from the same commit",
     "Promoted from ",
 ];
 

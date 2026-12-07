@@ -128,16 +128,21 @@ fn split_level_tag(rest: &str) -> (Option<&str>, &str) {
     }
 }
 
-pub fn parse_line(line: &str) -> ParsedLine {
+pub fn parse_stamped(line: &str) -> (Option<i64>, ParsedLine) {
     let line = line.trim_end_matches(['\r', '\n']);
     let Some((stamp, rest)) = parse_timestamp(line) else {
-        return ParsedLine::Ignored;
+        return (None, ParsedLine::Ignored);
     };
+    let ts_ms = stamp.ts_ms;
     if rest.trim() == SESSION_START_MARKER {
-        return stamp.event(LogEventKind::SessionStart);
+        return (Some(ts_ms), stamp.event(LogEventKind::SessionStart));
     }
     let (level, body) = split_level_tag(strip_counters(rest));
-    classify(&stamp, level, body.trim_end())
+    (Some(ts_ms), classify(&stamp, level, body.trim_end()))
+}
+
+pub fn parse_line(line: &str) -> ParsedLine {
+    parse_stamped(line).1
 }
 
 fn classify(stamp: &Stamp, level: Option<&str>, body: &str) -> ParsedLine {

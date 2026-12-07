@@ -111,6 +111,15 @@ pub fn set_manual_level(
 }
 
 #[tauri::command(async)]
+pub fn set_pinned_character(
+    app: AppHandle,
+    state: State<'_, Workspace>,
+    name: Option<String>,
+) -> Result<AppSnapshot, String> {
+    publish_after(&app, state.set_pinned_character(name))
+}
+
+#[tauri::command(async)]
 pub fn reset_progress(app: AppHandle, state: State<'_, Workspace>) -> Result<AppSnapshot, String> {
     publish_after(&app, state.reset_progress())
 }

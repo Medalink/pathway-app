@@ -131,6 +131,8 @@ struct LevelRecord {
 
 struct Machine<'a> {
     game: &'a GameData,
+    pinned: Option<String>,
+    foreign_seen: bool,
     any_event: bool,
     patch: Option<String>,
     character: Option<String>,
@@ -165,12 +167,15 @@ struct Machine<'a> {
 }
 
 impl<'a> Machine<'a> {
-    fn new(game: &'a GameData) -> Self {
+    fn new(game: &'a GameData, pinned: Option<&str>) -> Self {
+        let pinned = pinned.map(str::to_owned);
         Self {
             game,
+            character: pinned.clone(),
+            pinned,
+            foreign_seen: false,
             any_event: false,
             patch: None,
-            character: None,
             class: None,
             level: 1,
             level_from_log: false,
@@ -330,16 +335,29 @@ impl<'a> Machine<'a> {
     }
 
     fn level_up(&mut self, ts_ms: i64, name: &str, class: &str, level: u8) -> bool {
-        let known_name = self.character.as_deref() == Some(name);
-        let ours = self.character.is_none() || known_name || self.pending_reset;
-        if !ours {
-            return false;
-        }
-        if !known_name {
-            let switching = self.character.is_some();
-            self.character = Some(name.to_owned());
-            if switching {
+        if let Some(pinned) = &self.pinned {
+            if name != pinned {
+                if self.own_levelups == 0 {
+                    self.foreign_seen = true;
+                }
+                return false;
+            }
+            self.character = Some(pinned.clone());
+            if self.own_levelups == 0 && self.foreign_seen {
                 self.reset_character_stats();
+            }
+        } else {
+            let known_name = self.character.as_deref() == Some(name);
+            let ours = self.character.is_none() || known_name || self.pending_reset;
+            if !ours {
+                return false;
+            }
+            if !known_name {
+                let switching = self.character.is_some();
+                self.character = Some(name.to_owned());
+                if switching {
+                    self.reset_character_stats();
+                }
             }
         }
         self.pending_reset = false;
@@ -374,7 +392,8 @@ impl<'a> Machine<'a> {
     }
 
     fn death(&mut self, name: &str) -> bool {
-        let ours = self.character.as_deref().is_none_or(|own| own == name);
+        let expected = self.pinned.as_deref().or(self.character.as_deref());
+        let ours = expected.is_none_or(|own| own == name);
         if ours {
             self.deaths += 1;
             self.level_deaths += 1;
@@ -425,7 +444,7 @@ pub fn reduce(
     progress: &ProgressState,
     now_ms: i64,
 ) -> RunState {
-    let mut machine = Machine::new(game);
+    let mut machine = Machine::new(game, progress.pinned_character.as_deref());
     for event in events {
         machine.apply(event);
     }

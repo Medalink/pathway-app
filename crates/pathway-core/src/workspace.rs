@@ -10,8 +10,8 @@ use crate::game_data::GameData;
 use crate::grader;
 use crate::model::{
     ActiveBuild, AppSnapshot, BuildFormat, BuildSummary, DiscoveredPaths, HealthInfo, ItemGrade,
-    LogEvent, OverlayConfig, ProgressState, RunState, Settings, SettingsPatch, UnmatchedLine,
-    UpdaterStatus, VettingEntry, VettingReport,
+    LogEvent, LogEventKind, OverlayConfig, ProgressState, RunState, Settings, SettingsPatch,
+    UnmatchedLine, UpdaterStatus, VettingEntry, VettingReport,
 };
 use crate::reducer;
 use crate::store::{self, Paths};
@@ -22,10 +22,18 @@ const MAX_ART_KEY_CHARS: usize = 128;
 const MAX_LEVEL: u8 = 100;
 const BASE64_TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
+#[derive(Default)]
+struct JournalCache {
+    len: u64,
+    modified: Option<SystemTime>,
+    events: Vec<LogEvent>,
+}
+
 pub struct Workspace {
     paths: Paths,
     game: &'static GameData,
     catalog: Mutex<BuildCatalog>,
+    journal: Mutex<JournalCache>,
     write_lock: Mutex<()>,
 }
 
@@ -98,6 +106,7 @@ impl Workspace {
             paths,
             game: GameData::get(),
             catalog: Mutex::new(BuildCatalog::default()),
+            journal: Mutex::new(JournalCache::default()),
             write_lock: Mutex::new(()),
         })
     }
@@ -171,14 +180,60 @@ impl Workspace {
     pub fn ingest_now(&self) -> Result<IngestReport> {
         let _guard = self.guard();
         let settings = self.load_settings()?;
-        match client_log_path(&settings) {
-            Some(log) => tail::ingest(&self.paths, &log),
-            None => Ok(IngestReport::default()),
+        let Some(log) = client_log_path(&settings) else {
+            return Ok(IngestReport::default());
+        };
+        let (report, added_events) = tail::ingest_with_events(&self.paths, &log)?;
+        if !added_events.is_empty() {
+            let mut progress = self.load_progress()?;
+            if progress.pinned_character.is_none() {
+                let all_events = self.load_events()?;
+                let reduced = reducer::reduce(&all_events, self.game, &ProgressState::default(), 0);
+                if let Some(name) = reduced.character_name {
+                    let leveled_in_batch = added_events.iter().any(|event| {
+                        matches!(
+                            &event.kind,
+                            LogEventKind::LevelUp { name: event_name, .. } if event_name == &name
+                        )
+                    });
+                    if leveled_in_batch {
+                        progress.pinned_character = Some(name);
+                        self.save_progress(&progress)?;
+                    }
+                }
+            }
         }
+        Ok(report)
     }
 
     pub fn load_events(&self) -> Result<Vec<LogEvent>> {
-        store::read_jsonl(&self.paths.journal())
+        let path = self.paths.journal();
+        let meta = match fs::metadata(&path) {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                let mut cache = self.journal.lock().unwrap_or_else(PoisonError::into_inner);
+                *cache = JournalCache::default();
+                return Ok(Vec::new());
+            }
+            Err(err) => return Err(Error::io(format!("reading {}", path.display()), err)),
+        };
+        let len = meta.len();
+        let modified = meta.modified().ok();
+        {
+            let cache = self.journal.lock().unwrap_or_else(PoisonError::into_inner);
+            if cache.len == len
+                && cache.modified == modified
+                && (len == 0 || !cache.events.is_empty())
+            {
+                return Ok(cache.events.clone());
+            }
+        }
+        let events = store::read_jsonl(&path)?;
+        let mut cache = self.journal.lock().unwrap_or_else(PoisonError::into_inner);
+        cache.len = len;
+        cache.modified = modified;
+        cache.events.clone_from(&events);
+        Ok(events)
     }
 
     fn load_vetting_entries(&self) -> Result<Vec<VettingEntry>> {
@@ -389,6 +444,17 @@ impl Workspace {
                 progress.manual_level_set_ms = None;
             }
         }
+        self.save_progress(&progress)?;
+        Ok(progress)
+    }
+
+    pub fn set_pinned_character(&self, name: Option<String>) -> Result<ProgressState> {
+        let _guard = self.guard();
+        let mut progress = self.load_progress()?;
+        progress.pinned_character = name.and_then(|value| {
+            let trimmed = value.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        });
         self.save_progress(&progress)?;
         Ok(progress)
     }

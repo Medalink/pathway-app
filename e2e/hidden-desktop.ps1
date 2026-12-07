@@ -1,16 +1,3 @@
-# Runs a program on a Windows desktop of its own, so none of its windows can appear on the desktop in use or take
-# the keyboard: a window belongs to the desktop its process started on, and only the desktop in use is drawn and
-# receives input.
-#
-#   pwsh -NoProfile -File e2e/hidden-desktop.ps1 -Parent <pid> -Exe <program> [arguments...]
-#
-# Prints `pid <n>` once the program runs, waits for it and exits with its exit code. The program and everything it
-# starts sit in a job that ends with this script, and the script ends them when the process named by -Parent is gone.
-# The program's stdout and stderr are captured in a temp file; when it exits with a non-zero code, that output is
-# printed to this script's stderr, so a panic message reaches the caller.
-# Exit 3: a window of the program was found on the desktop in use, and the program was stopped at once.
-# -CloseFile <path>: once that file exists, the program's visible window titled `Pathway` gets the close message a click on
-# its close button sends, so the program ends the way a user ends it.
 param(
     [Parameter(Mandatory)][int] $Parent,
     [Parameter(Mandatory)][string] $Exe,
@@ -148,6 +135,27 @@ public static class HiddenDesktop
         }, IntPtr.Zero);
     }
 
+    static void TryPrintCapturedOutput(FileStream log, string logPath, int result)
+    {
+        try
+        {
+            log.Flush();
+            string captured = File.ReadAllText(logPath).TrimEnd();
+            if (captured.Length > 0)
+            {
+                Console.Error.WriteLine("--- output of the program that exited " + result + " ---");
+                Console.Error.WriteLine(captured);
+                Console.Error.Flush();
+            }
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+    }
+
     public static int Run(string commandLine, int parent, string closeFile)
     {
         string name = "pathway-e2e-" + Process.GetCurrentProcess().Id;
@@ -219,18 +227,7 @@ public static class HiddenDesktop
         CloseDesktop(desktop);
         if (result != 0)
         {
-            try
-            {
-                log.Flush();
-                string captured = File.ReadAllText(logPath).TrimEnd();
-                if (captured.Length > 0)
-                {
-                    Console.Error.WriteLine("--- output of the program that exited " + result + " ---");
-                    Console.Error.WriteLine(captured);
-                    Console.Error.Flush();
-                }
-            }
-            catch { }
+            TryPrintCapturedOutput(log, logPath, result);
             File.Delete(logPath);
         }
         if (referenced) log.SafeFileHandle.DangerousRelease();

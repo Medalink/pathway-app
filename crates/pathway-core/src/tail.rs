@@ -49,6 +49,19 @@ struct Batch {
     unmatched: Vec<UnmatchedLine>,
     lines_read: u64,
     new_offset: u64,
+    last_stamped_ts: Option<i64>,
+}
+
+fn same_log_path(left: &str, right: &str) -> bool {
+    #[cfg(windows)]
+    {
+        left.replace('/', "\\")
+            .eq_ignore_ascii_case(&right.replace('/', "\\"))
+    }
+    #[cfg(not(windows))]
+    {
+        left == right
+    }
 }
 
 fn read_batch(log_path: &Path, start_offset: u64, floor_ts: Option<i64>) -> Result<Batch> {
@@ -62,6 +75,7 @@ fn read_batch(log_path: &Path, start_offset: u64, floor_ts: Option<i64>) -> Resu
         unmatched: Vec::new(),
         lines_read: 0,
         new_offset: start_offset,
+        last_stamped_ts: None,
     };
     let mut line = Vec::new();
     loop {
@@ -74,14 +88,16 @@ fn read_batch(log_path: &Path, start_offset: u64, floor_ts: Option<i64>) -> Resu
         }
         batch.new_offset += read as u64;
         batch.lines_read += 1;
-        match parser::parse_line(&String::from_utf8_lossy(&line)) {
+        let (stamped_ts, parsed) = parser::parse_stamped(&String::from_utf8_lossy(&line));
+        batch.last_stamped_ts = batch.last_stamped_ts.max(stamped_ts);
+        match parsed {
             ParsedLine::Event(event) => {
-                if floor_ts.is_none_or(|floor| event.ts_ms >= floor) {
+                if floor_ts.is_none_or(|floor| event.ts_ms > floor) {
                     batch.events.push(event);
                 }
             }
             ParsedLine::UnmatchedSystem { ts_ms, ts, text } => {
-                if floor_ts.is_none_or(|floor| ts_ms >= floor) {
+                if floor_ts.is_none_or(|floor| ts_ms > floor) {
                     batch.unmatched.push(UnmatchedLine { ts_ms, ts, text });
                 }
             }
@@ -153,16 +169,25 @@ fn vetting_additions(
 }
 
 pub fn ingest(paths: &Paths, log_path: &Path) -> Result<IngestReport> {
+    Ok(ingest_with_events(paths, log_path)?.0)
+}
+
+pub(crate) fn ingest_with_events(
+    paths: &Paths,
+    log_path: &Path,
+) -> Result<(IngestReport, Vec<LogEvent>)> {
     let mut state: TailState = store::read_json_or_default(&paths.tail_state())?;
     let Ok(meta) = fs::metadata(log_path) else {
-        return Ok(IngestReport::default());
+        return Ok((IngestReport::default(), Vec::new()));
     };
     let path_text = log_path.to_string_lossy().into_owned();
-    let first_run = state.log_path.is_none();
-    let reset =
-        state.log_path.as_deref() != Some(path_text.as_str()) || meta.len() < state.byte_offset;
+    let reset = state
+        .log_path
+        .as_deref()
+        .is_none_or(|previous| !same_log_path(previous, &path_text))
+        || meta.len() < state.byte_offset;
     let start_offset = if reset { 0 } else { state.byte_offset };
-    let floor_ts = if first_run {
+    let floor_ts = if start_offset == 0 {
         store::last_journal_ts(&paths.journal())
     } else {
         None
@@ -181,17 +206,15 @@ pub fn ingest(paths: &Paths, log_path: &Path) -> Result<IngestReport> {
         let (kind, text) = reducer::describe(&last.kind);
         state.last_line_text = format!("{} {kind} {text}", last.ts);
     }
-    let newest_ts = batch
-        .events
-        .last()
-        .map(|event| event.ts_ms)
-        .max(batch.unmatched.last().map(|line| line.ts_ms));
-    if let Some(offset) = newest_ts.and_then(|ts| infer_zone_offset_ms(log_path, ts)) {
+    if let Some(offset) = batch
+        .last_stamped_ts
+        .and_then(|ts| infer_zone_offset_ms(log_path, ts))
+    {
         state.tz_offset_ms = offset;
     }
     store::write_json(&paths.tail_state(), &state)?;
 
-    Ok(IngestReport {
+    let report = IngestReport {
         log_found: true,
         reset,
         lines_read: batch.lines_read,
@@ -200,7 +223,8 @@ pub fn ingest(paths: &Paths, log_path: &Path) -> Result<IngestReport> {
             .iter()
             .filter(|entry| matches!(entry, VettingEntry::Unmatched { .. }))
             .count(),
-    })
+    };
+    Ok((report, batch.events))
 }
 
 fn decode_text(bytes: &[u8]) -> String {

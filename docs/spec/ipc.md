@@ -11,8 +11,8 @@ Each actor owns its own file (no mixed writes):
 - `settings.json`: `Settings` (game dir, docs dir, pob2 dir, data dir, watch on/off, clipboard grading on/off, update track, window placement, `upload` config).
 - `tail-state.json`: `TailState` (`logPath`, `byteOffset`, `fileLen`, `lastLineTs`, `lastLineText`).
 - `journal.jsonl`: Append-only newline-delimited `LogEvent` records (privacy-clean: never stores global/trade/whisper/guild/party chat or server IPs).
-- `vetting.jsonl`: Append-only `VettingEntry` records (matched gameplay signal categories + sanitized unmatched `: ` system lines for beta testing on new patches).
-- `progress.json`: `ProgressState` (`selectedBuildPath`, `tickedStepIds`, `atlasCounts`, `manualLevelOverride`, `recentKeys`).
+- `vetting.jsonl`: Append-only `VettingEntry` records (matched gameplay signal categories + unmatched `: ` system lines for beta testing on new patches; chat channels and instance server lines are excluded).
+- `progress.json`: `ProgressState` (`selectedBuildId`, `pinnedCharacter`, `tickedStepIds`, `atlasCounts`, `manualLevelOverride`, `recentKeys`).
 - `overlay.json`: `OverlayConfig` (`visible`, `editMode`, `opacity`, `snapGrid`, `widgets` map of `id -> { enabled, x, y, width }`).
 - `art/`: Optional user-supplied offline art pack (`.webp` / `.png`, never read from game bundles by the app).
 
@@ -116,6 +116,7 @@ Each actor owns its own file (no mixed writes):
   },
   "progress": {
     "selectedBuildId": "string | null",
+    "pinnedCharacter": "string | null",
     "tickedStepIds": ["string"],
     "atlasCounts": { "Generic": 0 },
     "manualLevelOverride": null,
@@ -191,6 +192,7 @@ Each actor owns its own file (no mixed writes):
 - `tick_all_due() -> AppSnapshot`
 - `set_atlas(tree_id: String, delta: i32) -> AppSnapshot`
 - `set_manual_level(level: Option<u8>) -> AppSnapshot`
+- `set_pinned_character(name: Option<String>) -> AppSnapshot`
 - `reset_progress() -> AppSnapshot`
 - `grade_item_text(raw: String) -> Option<ItemGrade>`
 - `grade_clipboard() -> Option<ItemGrade>`

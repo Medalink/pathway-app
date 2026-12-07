@@ -365,6 +365,7 @@ pub struct ActiveBuild {
 pub struct ProgressState {
     #[serde(alias = "selectedBuildPath")]
     pub selected_build_id: Option<String>,
+    pub pinned_character: Option<String>,
     pub ticked_step_ids: Vec<String>,
     pub atlas_counts: BTreeMap<String, u32>,
     pub manual_level_override: Option<u8>,
