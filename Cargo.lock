@@ -2376,11 +2376,8 @@ dependencies = [
 name = "pathway-app"
 version = "0.0.0-dev"
 dependencies = [
- "base64 0.23.1",
  "fleet-updater",
  "pathway-core",
- "semver",
- "serde",
  "serde_json",
  "tauri",
  "tauri-build",

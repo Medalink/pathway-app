@@ -1,0 +1,192 @@
+use fleet_updater::Track;
+use pathway_core::game_data::GameDataView;
+use pathway_core::model::{
+    AppSnapshot, DiscoveredPaths, ItemGrade, OverlayConfig, SettingsPatch, UpdaterStatus,
+};
+use pathway_core::{GameData, Workspace};
+use tauri::{AppHandle, Emitter, Manager, State};
+
+use crate::state::{publish, snapshot, text};
+use crate::{clipboard, overlay, updater, watch};
+
+fn publish_after<T>(
+    app: &AppHandle,
+    outcome: pathway_core::Result<T>,
+) -> Result<AppSnapshot, String> {
+    outcome.map_err(text)?;
+    publish(app)
+}
+
+pub fn grade_and_publish(app: &AppHandle, raw: &str) -> Result<Option<ItemGrade>, String> {
+    let grade = app
+        .state::<Workspace>()
+        .grade_item_text(raw)
+        .map_err(text)?;
+    if let Some(grade) = &grade {
+        let _ = app.emit("pathway:item-graded", grade);
+        publish(app)?;
+    }
+    Ok(grade)
+}
+
+fn apply_overlay(app: &AppHandle, config: OverlayConfig) -> Result<OverlayConfig, String> {
+    overlay::apply(app, &config)?;
+    let _ = app.emit("pathway:overlay", &config);
+    publish(app)?;
+    Ok(config)
+}
+
+#[tauri::command(async)]
+pub fn get_game_data() -> GameDataView {
+    GameData::get().view()
+}
+
+#[tauri::command(async)]
+pub fn app_state(app: AppHandle) -> Result<AppSnapshot, String> {
+    snapshot(&app)
+}
+
+#[tauri::command(async)]
+pub fn discover_paths(app: AppHandle) -> DiscoveredPaths {
+    app.state::<Workspace>().discover_paths()
+}
+
+#[tauri::command(async)]
+pub fn set_settings(
+    app: AppHandle,
+    state: State<'_, Workspace>,
+    patch: SettingsPatch,
+) -> Result<AppSnapshot, String> {
+    let outcome = state.update_settings(patch);
+    watch::wake();
+    publish_after(&app, outcome)
+}
+
+#[tauri::command(async)]
+pub fn ingest_now(app: AppHandle, state: State<'_, Workspace>) -> Result<AppSnapshot, String> {
+    publish_after(&app, state.ingest_now())
+}
+
+#[tauri::command(async)]
+pub fn select_build(
+    app: AppHandle,
+    state: State<'_, Workspace>,
+    build_id: String,
+) -> Result<AppSnapshot, String> {
+    publish_after(&app, state.select_build(&build_id))
+}
+
+#[tauri::command(async)]
+pub fn tick_step(
+    app: AppHandle,
+    state: State<'_, Workspace>,
+    step_id: String,
+    on: bool,
+) -> Result<AppSnapshot, String> {
+    publish_after(&app, state.tick_step(&step_id, on))
+}
+
+#[tauri::command(async)]
+pub fn tick_all_due(app: AppHandle, state: State<'_, Workspace>) -> Result<AppSnapshot, String> {
+    publish_after(&app, state.tick_all_due())
+}
+
+#[tauri::command(async)]
+pub fn set_atlas(
+    app: AppHandle,
+    state: State<'_, Workspace>,
+    tree_id: String,
+    delta: i32,
+) -> Result<AppSnapshot, String> {
+    publish_after(&app, state.set_atlas(&tree_id, delta))
+}
+
+#[tauri::command(async)]
+pub fn set_manual_level(
+    app: AppHandle,
+    state: State<'_, Workspace>,
+    level: Option<u8>,
+) -> Result<AppSnapshot, String> {
+    publish_after(&app, state.set_manual_level(level))
+}
+
+#[tauri::command(async)]
+pub fn reset_progress(app: AppHandle, state: State<'_, Workspace>) -> Result<AppSnapshot, String> {
+    publish_after(&app, state.reset_progress())
+}
+
+#[tauri::command(async)]
+pub fn grade_item_text(app: AppHandle, raw: String) -> Result<Option<ItemGrade>, String> {
+    grade_and_publish(&app, &raw)
+}
+
+#[tauri::command(async)]
+pub fn grade_clipboard(app: AppHandle) -> Result<Option<ItemGrade>, String> {
+    match clipboard::read_text() {
+        Some(raw) => grade_and_publish(&app, &raw),
+        None => Ok(None),
+    }
+}
+
+#[tauri::command(async)]
+pub fn set_overlay_config(
+    app: AppHandle,
+    state: State<'_, Workspace>,
+    config: OverlayConfig,
+) -> Result<OverlayConfig, String> {
+    let saved = state.set_overlay_config(config).map_err(text)?;
+    apply_overlay(&app, saved)
+}
+
+#[tauri::command(async)]
+pub fn set_overlay_visible(
+    app: AppHandle,
+    state: State<'_, Workspace>,
+    visible: bool,
+) -> Result<OverlayConfig, String> {
+    let saved = state.set_overlay_visible(visible).map_err(text)?;
+    apply_overlay(&app, saved)
+}
+
+#[tauri::command(async)]
+pub fn set_overlay_edit_mode(
+    app: AppHandle,
+    state: State<'_, Workspace>,
+    edit_mode: bool,
+) -> Result<OverlayConfig, String> {
+    let saved = state.set_overlay_edit_mode(edit_mode).map_err(text)?;
+    apply_overlay(&app, saved)
+}
+
+#[tauri::command(async)]
+pub fn export_vetting_report(state: State<'_, Workspace>) -> Result<String, String> {
+    let path = state.export_vetting_report().map_err(text)?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+#[tauri::command(async)]
+pub fn read_local_art(app: AppHandle, key: String) -> Option<String> {
+    app.state::<Workspace>().read_local_art(&key).ok().flatten()
+}
+
+#[tauri::command(async)]
+pub fn update_info(app: AppHandle) -> UpdaterStatus {
+    updater::status(&app)
+}
+
+#[tauri::command]
+pub async fn update_check(app: AppHandle) -> Result<UpdaterStatus, String> {
+    updater::refresh(&app).await;
+    Ok(updater::status(&app))
+}
+
+#[tauri::command]
+pub async fn update_set_track(app: AppHandle, track: String) -> Result<UpdaterStatus, String> {
+    let track = Track::parse(&track).ok_or("Update track must be release or beta.")?;
+    updater::set_track(&app, track).await
+}
+
+#[tauri::command]
+pub async fn update_install(app: AppHandle) -> Result<(), String> {
+    updater::install(&app).await
+}

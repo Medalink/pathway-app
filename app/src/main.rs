@@ -1,5 +1,125 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod clipboard;
+mod commands;
+mod home;
+mod overlay;
+mod platform;
+mod state;
+mod updater;
+mod watch;
+
+use pathway_core::Workspace;
+use pathway_core::model::SettingsPatch;
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+
+const MAIN_LABEL: &str = "main";
+
+fn discover_first_run(workspace: &Workspace) {
+    if home::is_isolated() {
+        return;
+    }
+    let Ok(settings) = workspace.load_settings() else {
+        return;
+    };
+    if settings.game_dir.is_some() {
+        return;
+    }
+    let found = workspace.discover_paths();
+    let path_text = |path: std::path::PathBuf| Some(path.to_string_lossy().into_owned());
+    let patch = SettingsPatch {
+        game_dir: found.game_dir.map(path_text),
+        docs_dir: found.docs_dir.map(path_text),
+        pob_dir: found.pob_dir.map(path_text),
+        ..SettingsPatch::default()
+    };
+    let _ = workspace.update_settings(patch);
+}
+
+fn open_main_window(app: &AppHandle) -> tauri::Result<()> {
+    let mut builder =
+        WebviewWindowBuilder::new(app, MAIN_LABEL, WebviewUrl::App("index.html".into()))
+            .title("Pathway")
+            .inner_size(1420.0, 860.0)
+            .min_inner_size(960.0, 620.0)
+            .resizable(true);
+    if let Some(data) = home::webview_data() {
+        builder = builder.data_directory(data);
+    }
+    builder.build()?;
+    Ok(())
+}
+
+fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
+    if window.label() == MAIN_LABEL && matches!(event, WindowEvent::Destroyed) {
+        overlay::close(window.app_handle());
+        window.app_handle().exit(0);
+    }
+}
+
 fn main() {
-    let _ = pathway_core::VERSION;
+    home::from_args();
+    home::redirect_temp();
+
+    let workspace = match Workspace::open_default() {
+        Ok(workspace) => workspace,
+        Err(err) => {
+            platform::report_fatal(&format!("Pathway could not open its data folder: {err}"));
+            return;
+        }
+    };
+    if !platform::claim_instance(workspace.paths().settings_dir()) {
+        platform::focus_existing();
+        return;
+    }
+    discover_first_run(&workspace);
+
+    let context = tauri::generate_context!();
+    let mut builder = tauri::Builder::default();
+    if fleet_updater::is_active(context.config()) {
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    }
+    let built = builder
+        .manage(workspace)
+        .invoke_handler(tauri::generate_handler![
+            commands::get_game_data,
+            commands::app_state,
+            commands::discover_paths,
+            commands::set_settings,
+            commands::ingest_now,
+            commands::select_build,
+            commands::tick_step,
+            commands::tick_all_due,
+            commands::set_atlas,
+            commands::set_manual_level,
+            commands::reset_progress,
+            commands::grade_item_text,
+            commands::grade_clipboard,
+            commands::set_overlay_config,
+            commands::set_overlay_visible,
+            commands::set_overlay_edit_mode,
+            commands::export_vetting_report,
+            commands::read_local_art,
+            commands::update_info,
+            commands::update_check,
+            commands::update_set_track,
+            commands::update_install,
+        ])
+        .on_window_event(on_window_event)
+        .setup(|app| {
+            open_main_window(app.handle())?;
+            let overlay_config = app.state::<Workspace>().load_overlay().unwrap_or_default();
+            let _ = overlay::apply(app.handle(), &overlay_config);
+            watch::start(app.handle().clone());
+            clipboard::start(app.handle().clone());
+            updater::spawn(app.handle().clone());
+            Ok(())
+        })
+        .build(context);
+    match built {
+        Ok(app) => app.run(|_, _| {}),
+        Err(err) => platform::report_fatal(&format!(
+            "Pathway failed to start: {err}\n\nIf the Microsoft Edge WebView2 Runtime is not installed, install it and start Pathway again."
+        )),
+    }
 }
