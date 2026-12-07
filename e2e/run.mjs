@@ -1,0 +1,644 @@
+// The checks to run before a ship: the real `pathway` command and, on Windows, the real app on a desktop of its own.
+//   node e2e/run.mjs [--only cli|app] [--no-build] [--keep <dir>] [--shots <dir>]
+// Every fixture is invented in a temp folder. Off Windows the app lane is skipped with a `skip app` line.
+// Exit 0 when every check passes, 1 when one fails, 2 on a usage error, 3 when a window of the app was found on the
+// desktop in use.
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { parseArgs } from "node:util";
+import { js, launch } from "./cdp.mjs";
+
+const REPO = path.resolve(import.meta.dirname, "..");
+const WINDOWS = process.platform === "win32";
+const USAGE = "usage: node e2e/run.mjs [--only cli|app] [--no-build] [--keep <dir>] [--shots <dir>]";
+
+const CHARACTER = "TestExile";
+const CLASS = "Ascendant";
+const BUILD_NAME = "Alpha Demo";
+const POB_NAME = "Demo";
+const CHAT_MARKERS = ["zq-global-hello", "zq-trade-sale", "zq-whisper-hi", "zq-guild-yo", "zq-party-go"];
+const SERVER_IP = "203.0.113.9";
+const NOTICE = "Test system notice.";
+const LATEST_FEED_VERSION = "9.9.9-beta";
+const AREAS = [
+  ["G1_1", 1],
+  ["G1_2", 2],
+  ["G1_3", 3],
+  ["G1_4", 4],
+  ["G1_5", 5],
+  ["G1_6", 6],
+  ["G1_7", 7],
+  ["G1_8", 8],
+  ["G1_9", 8],
+  ["G1_11", 10],
+  ["G1_12", 11],
+];
+const SCENES = { G1_11: "Hunting Grounds", G1_12: "Freythorn", G1_13_1: "Ogham Farmlands" };
+const MINUTE = 60_000;
+
+const ITEM_TEXT = [
+  "Item Class: Sceptres",
+  "Rarity: Rare",
+  "Dread Song",
+  "Rattling Sceptre",
+  "--------",
+  "Item Level: 12",
+  "--------",
+  "Requires: Level 5",
+  "--------",
+  "+25 to maximum Mana (implicit)",
+  "--------",
+  "16% increased Spell Damage",
+  "+12 to Spirit",
+  "",
+].join("\n");
+
+const results = [];
+let windowLeak = false;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function fail(what, want, saw) {
+  throw new Error(`${what}\n    expected ${want}\n    saw      ${saw}`);
+}
+
+function expectEqual(what, saw, want) {
+  if (JSON.stringify(saw) !== JSON.stringify(want)) fail(what, JSON.stringify(want), JSON.stringify(saw));
+}
+
+function expectTrue(what, saw) {
+  if (!saw) fail(what, "a truthy value", JSON.stringify(saw));
+}
+
+function expectAbsent(what, text, needles) {
+  const found = needles.filter((needle) => text.includes(needle));
+  if (found.length) fail(what, "none of the private strings", JSON.stringify(found));
+}
+
+async function check(name, run) {
+  try {
+    await run();
+    results.push({ name, ok: true });
+    process.stdout.write(`ok   ${name}\n`);
+  } catch (error) {
+    results.push({ name, ok: false });
+    process.stdout.write(`FAIL ${name}\n    ${String(error.message ?? error).replace(/\n/g, "\n    ")}\n`);
+  }
+}
+
+const pad = (n) => String(n).padStart(2, "0");
+const stamp = (ms) => {
+  const d = new Date(ms);
+  return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+};
+
+function logWriter() {
+  let counter = 241_000_000;
+  const lines = [];
+  const at = (ms, body) => {
+    counter += 137;
+    lines.push(`${stamp(ms)} ${counter} ${(0x3ef232e9 + counter).toString(16)} [INFO Client 4242] ${body}\n`);
+  };
+  const raw = (ms, body) => lines.push(`${stamp(ms)} ${body}\n`);
+  return { at, raw, text: () => lines.join("") };
+}
+
+function areaLines(log, ms, id, level) {
+  log.at(ms, `Generating level ${level} area "${id}" with seed ${1_000 + level * 17}`);
+  log.at(ms + 1000, `[SCENE] Set Source [${SCENES[id] ?? id}]`);
+  log.at(ms + 2000, `[LOADING SCREEN] (${id}) Duration = ${(2.5 + level / 10).toFixed(1)}`);
+}
+
+function clientLog(now) {
+  const log = logWriter();
+  const stay = (n) => (n + 4) * MINUTE;
+  const climb = AREAS.slice(0, -1).reduce((sum, _, index) => sum + stay(index + 1), 0);
+  let t = now - climb - 3 * MINUTE;
+  log.raw(t, "***** LOG FILE OPENING *****");
+  log.at(t + 1000, "User agent: PoE poe2_production/tags/0.5.5h");
+  log.at(t + 2000, `Connecting to instance server at ${SERVER_IP}:6112`);
+  log.at(t + 3000, "[BuildPlanner] Successfully loaded build 'Demo.build'");
+  log.at(t + 4000, "[Item Filter] Finished reloading filter DemoFilter. Result: true");
+  log.at(t + 5000, "[WINDOW] Gained focus");
+  AREAS.forEach(([id, level], index) => {
+    const n = index + 1;
+    areaLines(log, t, id, level);
+    log.at(t + 20_000, `: ${CHARACTER} (${CLASS}) is now level ${n}`);
+    if (n === 2) log.at(t + 25_000, `: ${CHARACTER} has received +10% to Cold Resistance.`);
+    if (n === 3) {
+      log.at(t + 26_000, ": You have received 2 Passive Skill Points.");
+      log.at(t + 30_000, "Renly: Well met, exile.");
+      log.at(t + 31_000, `#Pubuser: ${CHAT_MARKERS[0]}`);
+      log.at(t + 32_000, `$Tradeuser: ${CHAT_MARKERS[1]}`);
+      log.at(t + 33_000, `@From Whisperer: ${CHAT_MARKERS[2]}`);
+      log.at(t + 34_000, `&Guildmate: ${CHAT_MARKERS[3]}`);
+      log.at(t + 35_000, `%Partymate: ${CHAT_MARKERS[4]}`);
+      log.at(t + 36_000, `Connecting to instance server at ${SERVER_IP}:6112`);
+    }
+    if (n === 4) {
+      log.at(t + 30_000, "[WINDOW] Lost focus");
+      log.at(t + 90_000, "[WINDOW] Gained focus");
+    }
+    if (n === 6) log.at(t + 60_000, `: ${CHARACTER} has been slain.`);
+    if (n < AREAS.length) t += stay(n);
+  });
+  log.at(t + 120_000, `Renly: The way ahead is clear.`);
+  return { text: log.text(), lastMs: t + 120_000 };
+}
+
+function appendedLog(at, { notice }) {
+  const log = logWriter();
+  areaLines(log, at, "G1_13_1", 12);
+  log.at(at + 3000, `: ${CHARACTER} (${CLASS}) is now level 12`);
+  log.at(at + 4000, "Successfully allocated passive skill id: energy_shield15, name: Energy Shield");
+  if (notice) {
+    log.at(at + 5000, `: ${CHARACTER} has received +5% to Lightning Resistance.`);
+    log.at(at + 6000, `: ${NOTICE}`);
+  }
+  return log.text();
+}
+
+function buildPlannerJson() {
+  const gems = "Metadata/Items/Gems/";
+  return `﻿${JSON.stringify({
+    name: BUILD_NAME,
+    author: "Fixture Author",
+    ascendancy: "Warrior1",
+    skills: [
+      { id: `${gems}SkillGemIceNova`, level_interval: [1, 20], support_skills: [{ id: `${gems}SupportGemChanceToFreeze` }] },
+      { id: `${gems}SkillGemMoltenCrash`, level_interval: [4, 30], support_skills: [] },
+    ],
+    inventory_slots: [
+      {
+        inventory_id: "Weapon1",
+        level_interval: [1, 40],
+        additional_text: "Rattling Sceptre\n1. 10% increased Spell Damage\n2. +20 to maximum Mana",
+      },
+    ],
+    passives: [{ id: "attributes99" }, { id: "strength102" }, { id: "dexterity102" }, { id: "attributes115" }],
+  })}`;
+}
+
+function pobXml() {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="40" className="Witch" ascendClassName="None"/>
+  <Tree activeSpec="1"><Spec title="Demo" nodes="44871" ascendancyInternalId="nil"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true"><Gem gemId="Metadata/Items/Gems/SkillGemIceNova" nameSpec="Ice Nova" enabled="true"/></Skill></SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Dread Song
+Rattling Sceptre
+LevelReq: 1
+Implicits: 0
+10% increased Spell Damage
+    </Item>
+    <ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet>
+  </Items>
+</PathOfBuilding2>
+`;
+}
+
+function writeFixture(root) {
+  const dirs = {
+    game: path.join(root, "game"),
+    docs: path.join(root, "docs"),
+    pob: path.join(root, "pob"),
+    out: path.join(root, "out"),
+  };
+  fs.mkdirSync(path.join(dirs.game, "logs"), { recursive: true });
+  fs.mkdirSync(path.join(dirs.docs, "BuildPlanner"), { recursive: true });
+  fs.mkdirSync(dirs.pob, { recursive: true });
+  fs.mkdirSync(dirs.out, { recursive: true });
+  const now = Date.now();
+  const log = clientLog(now);
+  const clientTxt = path.join(dirs.game, "logs", "Client.txt");
+  fs.writeFileSync(clientTxt, log.text);
+  fs.writeFileSync(path.join(dirs.docs, "BuildPlanner", "Demo.build"), buildPlannerJson());
+  fs.writeFileSync(path.join(dirs.docs, "poe2_production_Config.ini"), "[UI]\noutput_all_dialogue_to_chat=true\n");
+  fs.writeFileSync(path.join(dirs.pob, `${POB_NAME}.xml`), pobXml());
+  return { ...dirs, clientTxt, lastMs: log.lastMs };
+}
+
+function cargoTargetDir() {
+  const run = spawnSync("cargo", ["metadata", "--format-version", "1", "--no-deps", "--locked"], { cwd: REPO, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  if (run.status !== 0) throw new Error(`cargo metadata failed: ${run.stderr}`);
+  return JSON.parse(run.stdout).target_directory;
+}
+
+function cargoBuild(pkg) {
+  const run = spawnSync("cargo", ["build", "-p", pkg, "--locked"], { cwd: REPO, stdio: "inherit" });
+  if (run.status !== 0) throw new Error(`cargo build -p ${pkg} failed with exit code ${run.status}`);
+}
+
+const cleanEnv = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^PATHWAY_/i.test(name)));
+
+function runCli(cli, args, input) {
+  const run = spawnSync(cli, args, { encoding: "utf8", input, env: cleanEnv(), timeout: 60_000, windowsHide: true });
+  return { code: run.status, out: run.stdout ?? "", err: run.stderr ?? "" };
+}
+
+const readText = (file) => fs.readFileSync(file, "utf8");
+const readJson = (file) => JSON.parse(readText(file));
+const lineCount = (file) => readText(file).split("\n").filter(Boolean).length;
+const localOffsetMs = () => -new Date().getTimezoneOffset() * MINUTE;
+
+async function cliLane(ctx) {
+  const fx = writeFixture(path.join(ctx.root, "cli"));
+  const cli = ctx.cli;
+  const scan = (extra = []) => runCli(cli, ["scan", "--game", fx.game, "--docs", fx.docs, "--pob", fx.pob, "--out", fx.out, ...extra]);
+  const status = () => {
+    const run = runCli(cli, ["status", "--out", fx.out]);
+    expectEqual("pathway status exit code", run.code, 0);
+    return JSON.parse(run.out);
+  };
+  const privateStrings = [...CHAT_MARKERS, SERVER_IP];
+
+  await check("cli: `pathway version` prints the version and exits 0", () => {
+    const run = runCli(cli, ["version"]);
+    expectEqual("exit code", run.code, 0);
+    expectTrue(`output is "pathway <version>"`, /^pathway \S+\s*$/.test(run.out));
+  });
+
+  await check("cli: `pathway scan` reads the fixture and finds both builds", () => {
+    const run = scan();
+    expectEqual(`exit code (stderr ${run.err.trim()})`, run.code, 0);
+    const report = JSON.parse(run.out);
+    expectTrue("the log was found", report.ingest.logFound);
+    expectTrue("events were read", report.ingest.eventsAdded > 20);
+    expectEqual("builds found", report.builds.length, 2);
+    expectEqual("build names", report.builds.map((b) => b.name).sort(), [BUILD_NAME, POB_NAME].sort());
+    expectEqual("build formats", report.builds.map((b) => b.format).sort(), ["build", "pob2"]);
+    expectEqual("the first build by name is selected", report.builds.find((b) => b.id === report.selectedBuildId)?.name, BUILD_NAME);
+  });
+
+  await check("cli: the scanned run reports level 11 in G1_12 with one death", () => {
+    const snap = status();
+    expectEqual("level", snap.run.level, 11);
+    expectEqual("level source", snap.run.levelSource, "log");
+    expectEqual("areaId", snap.run.areaId, "G1_12");
+    expectEqual("areaName", snap.run.areaName, "Freythorn");
+    expectEqual("character", snap.run.characterName, CHARACTER);
+    expectEqual("deaths", snap.run.deaths, 1);
+    expectEqual("patch", snap.run.patch, "0.5.5h");
+    expectEqual("builds", snap.builds.length, 2);
+    expectEqual("dialogueToChatOn", snap.health.dialogueToChatOn, true);
+    expectEqual("configIniFound", snap.health.configIniFound, true);
+    expectEqual("buildLoadedName", snap.run.buildLoadedName, "Demo.build");
+    expectTrue("xp per hour and time to level are calculated", snap.run.xpPerHour > 0 && snap.run.ttlSecs > 0);
+    expectEqual("level times recorded", snap.run.levelTimes.filter((t) => t.done).length, 10);
+  });
+
+  await check("cli: the log's time zone is read as the local time zone", () => {
+    const state = readJson(path.join(fx.out, "tail-state.json"));
+    expectEqual("tzOffsetMs", state.tzOffsetMs, localOffsetMs());
+    const snap = status();
+    expectTrue(`the session clock runs up to now (sessionSecs ${snap.run.sessionSecs})`, snap.run.sessionSecs >= 95 * 60 + 40);
+  });
+
+  await check("cli: chat lines and the server address never reach journal.jsonl or vetting.jsonl", () => {
+    const journal = readText(path.join(fx.out, "journal.jsonl"));
+    const vetting = readText(path.join(fx.out, "vetting.jsonl"));
+    expectAbsent("journal.jsonl", journal, privateStrings);
+    expectAbsent("vetting.jsonl", vetting, privateStrings);
+    expectTrue("the journal has events", journal.length > 0);
+  });
+
+  const before = { journal: 0, vetting: 0 };
+  await check("cli: new log lines add a level, passive, reward and the unmatched system notice", () => {
+    before.journal = lineCount(path.join(fx.out, "journal.jsonl"));
+    fs.appendFileSync(fx.clientTxt, appendedLog(Date.now() - 20_000, { notice: true }));
+    const snap = status();
+    expectEqual("level", snap.run.level, 12);
+    expectEqual("areaId", snap.run.areaId, "G1_13_1");
+    expectTrue("energy_shield15 is allocated", snap.run.allocatedPassiveIds.includes("energy_shield15"));
+    expectTrue("the permanent reward was recorded", snap.run.rewardsEarned.includes("+5% to Lightning Resistance"));
+    expectTrue("the notice is listed as unmatched", snap.vetting.unmatchedSystemLines.some((line) => line.text === NOTICE));
+    expectEqual("journal gained exactly the new events", lineCount(path.join(fx.out, "journal.jsonl")) - before.journal, 6);
+  });
+
+  await check("cli: a second `pathway status` adds no duplicate events", () => {
+    const journal = lineCount(path.join(fx.out, "journal.jsonl"));
+    before.vetting = lineCount(path.join(fx.out, "vetting.jsonl"));
+    const snap = status();
+    expectEqual("journal lines", lineCount(path.join(fx.out, "journal.jsonl")), journal);
+    expectEqual("vetting lines", lineCount(path.join(fx.out, "vetting.jsonl")), before.vetting);
+    expectEqual("unmatched notices listed once", snap.vetting.unmatchedSystemLines.filter((line) => line.text === NOTICE).length, 1);
+    expectEqual("level", snap.run.level, 12);
+  });
+
+  await check("cli: `pathway parse-item` grades a Ctrl+C sceptre against the build", () => {
+    const run = runCli(cli, ["parse-item", "--out", fx.out], ITEM_TEXT);
+    expectEqual(`exit code (stderr ${run.err.trim()})`, run.code, 0);
+    const grade = JSON.parse(run.out);
+    expectTrue(`scorePct ${grade.scorePct} is at least 60`, grade.scorePct >= 60);
+    expectEqual("base", grade.base, "Rattling Sceptre");
+    expectEqual("slot", grade.slot, "Weapon1");
+    expectEqual("matched mods", grade.matchedMods.filter((mod) => mod.matched).length, 3);
+  });
+
+  await check("cli: `pathway parse-item` exits 1 on text that is not an item", () => {
+    const run = runCli(cli, ["parse-item", "--out", fx.out], "just a line of ordinary text\n");
+    expectEqual("exit code", run.code, 1);
+  });
+
+  await check("cli: `pathway export-vetting` writes a report with no chat or server address", () => {
+    const run = runCli(cli, ["export-vetting", "--out", fx.out]);
+    expectEqual(`exit code (stderr ${run.err.trim()})`, run.code, 0);
+    const file = path.join(fx.out, "vetting-report.json");
+    expectTrue("vetting-report.json exists", fs.existsSync(file));
+    expectEqual("the printed path", path.resolve(run.out.trim()), path.resolve(file));
+    const text = readText(file);
+    expectAbsent("vetting-report.json", text, privateStrings);
+    const report = JSON.parse(text);
+    expectTrue("the report lists the signals", report.signals.length === 15 && report.signals.find((s) => s.key === "level_up").count > 0);
+  });
+
+  await check("cli: an unknown subcommand exits 2", () => {
+    expectEqual("exit code", runCli(cli, ["frobnicate"]).code, 2);
+  });
+}
+
+function mockFeed() {
+  const requests = [];
+  const server = http.createServer((request, response) => {
+    requests.push(`${request.method} ${request.url}`);
+    if (/\/(beta|release)\/latest\.json$/.test(request.url ?? "")) {
+      const { port } = server.address();
+      const asset = { signature: "dW50cnVzdGVkIGNvbW1lbnQ6IG1vY2s=", url: `http://127.0.0.1:${port}/pathway-setup.exe` };
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ version: LATEST_FEED_VERSION, notes: "Mock release notes.", pub_date: "2026-01-01T00:00:00Z", platforms: { "windows-x86_64": asset, "windows-x86_64-nsis": asset } }));
+      return;
+    }
+    response.writeHead(404);
+    response.end();
+  });
+  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve({ server, requests, base: `http://127.0.0.1:${server.address().port}` })));
+}
+
+const text = (selector) => `document.querySelector(${js(selector)})?.textContent.trim()`;
+const count = (selector) => `document.querySelectorAll(${js(selector)}).length`;
+const click = (selector) => `(() => { document.querySelector(${js(selector)}).click(); return true; })()`;
+
+async function appLane(ctx) {
+  const root = path.join(ctx.root, "app");
+  const fx = writeFixture(root);
+  const home = path.join(root, "home");
+  fs.mkdirSync(home, { recursive: true });
+  fs.writeFileSync(path.join(home, "settings.json"), JSON.stringify({ gameDir: fx.game, docsDir: fx.docs, pobDir: fx.pob, watch: true, track: "beta" }));
+  const feed = await mockFeed();
+  let app = null;
+  const shot = async (name) => {
+    if (ctx.shots) await app.screenshot(path.join(ctx.shots, `${name}.png`));
+  };
+  const noBanner = async (where) => {
+    const banner = await app.evaluate(`(() => { const b = document.getElementById("banner"); return b.hidden ? "" : b.textContent.trim(); })()`);
+    expectEqual(`${where}: the error banner`, banner, "");
+  };
+  const noProblems = (where) => expectEqual(`${where}: console errors, exceptions and failed requests`, app.problems, []);
+  const noWindowOnDesktopInUse = (where) => expectTrue(`${where}: the launcher found a window of the app on the desktop in use (exit code ${app.exitCode()})`, app.exitCode() !== 3);
+  const progress = () => readJson(path.join(home, "progress.json"));
+  const overlayFile = () => readJson(path.join(home, "overlay.json"));
+  const view = async (name) => {
+    await app.evaluate(`location.hash = ${js(`#${name}`)}`);
+    await app.until(`document.body.dataset.view === ${js(name)}`, `the ${name} view opens`);
+  };
+
+  try {
+    await check("app: the real app starts on a hidden desktop and its page loads", async () => {
+      try {
+        app = await launch({ exe: ctx.appExe, home, env: { PATHWAY_UPDATE_BASE: feed.base } });
+      } catch (error) {
+        if (error.launcherExit === 3) windowLeak = true;
+        const startup = path.join(home, "startup-error.txt");
+        throw new Error(`${error.message}${fs.existsSync(startup) ? `\n    startup-error.txt: ${readText(startup)}` : ""}`);
+      }
+      await app.until(`document.body.dataset.view === "journey" && ${count("#jx-tape .jx-tick")} === 100`, "the Journey ruler is drawn");
+      noWindowOnDesktopInUse("start");
+    });
+    if (!app) return;
+
+    await check("app: choosing the first build in the build dialog selects it", async () => {
+      await app.evaluate(click("#build-btn"));
+      await app.until(`${count("#builds-list li")} === 2`, "both builds are listed");
+      expectEqual("the listed builds", await app.evaluate(`[...document.querySelectorAll("#builds-list li .pw-build-main b")].map((b) => b.textContent)`), [BUILD_NAME, POB_NAME]);
+      await app.evaluate(click(`#builds-list li:first-child button`));
+      await app.until(`${text("#build-btn-name")} === ${js(BUILD_NAME)}`, "the active build name shows in the header");
+      await waitFile(() => typeof progress().selectedBuildId === "string", "progress.json records the selected build");
+      await noBanner("select build");
+    });
+
+    await check("app: Journey shows level 11, Freythorn, XP per hour and the five lanes", async () => {
+      await app.until(`${text("#jx-level")} === "11"`, "the level numeral reads 11");
+      await app.until(`${text("#jx-zone")} === "Freythorn"`, "the zone reads Freythorn");
+      await app.until(`${text("#jx-xph")} !== "-" && ${text("#jx-xph")} !== ""`, "XP per hour is filled in");
+      expectEqual("level ticks", await app.evaluate(count("#jx-tape .jx-tick")), 100);
+      expectEqual("lane columns", await app.evaluate(`[...document.querySelectorAll("#jx-tape .jx-ln")].map((l) => l.dataset.lane)`), ["areas", "skills", "items", "passives", "time"]);
+      expectEqual("lane labels", await app.evaluate(`[...document.querySelectorAll("#jx-tape .jx-lbl .jx-lbl-name")].map((l) => l.textContent.trim())`), ["Areas", "Skills", "Items", "Passives", "Time"]);
+      expectEqual("XP per hour label", await app.evaluate(`!!([...document.querySelectorAll(".sd-stat-label")].find((l) => l.textContent.trim() === "XP per hour"))`), true);
+      expectEqual("active build name", await app.evaluate(text("#build-btn-name")), BUILD_NAME);
+      expectEqual("deaths", await app.evaluate(text("#jx-deaths")), "1");
+      expectEqual("watcher status", await app.evaluate(text("#watch-status")), "Reading Client.txt");
+      expectTrue("skills lane shows the build's skills", (await app.evaluate(count('#jx-tape [data-lane="skills"] .jx-step'))) >= 2);
+      expectTrue("items lane shows the build's weapon", (await app.evaluate(count('#jx-tape [data-lane="items"] .jx-step'))) >= 1);
+      expectTrue("passives lane shows the build's passives", (await app.evaluate(count('#jx-tape [data-lane="passives"] .jx-step'))) >= 1);
+      expectEqual("broken images", await app.evaluate(`[...document.images].filter((i) => i.getAttribute("src") && i.complete && i.naturalWidth === 0).map((i) => i.getAttribute("src").slice(0, 60))`), []);
+      await noBanner("journey");
+      noProblems("journey");
+    });
+
+    await check("app: lines appended to Client.txt reach the open window with no Scan click", async () => {
+      const at = Date.now();
+      fs.appendFileSync(fx.clientTxt, appendedLog(at, { notice: false }));
+      await app.until(`${text("#jx-level")} === "12" && ${text("#jx-zone")} === "Ogham Farmlands"`, "the window updates to level 12 in Ogham Farmlands", 6000);
+      await app.until(`${text("#m-log")} === ${js(stamp(at + 4000).slice(11))}`, "the header shows the time of the last log line as the log wrote it");
+      await noBanner("live update");
+      noWindowOnDesktopInUse("live update");
+    });
+
+    await check("app: ticking a due step lowers the due count and is saved in progress.json", async () => {
+      const due = async () => Number((await app.evaluate(text("#jx-donow-n"))) || 0);
+      const before = await due();
+      expectTrue(`there are due steps (${before})`, before >= 2);
+      await app.evaluate(click("#jx-donow .jx-mini .jx-cb input"));
+      await app.until(`Number(${text("#jx-donow-n")} || 0) === ${before - 1}`, "the due count drops by one");
+      expectEqual("one step saved as ticked", progress().tickedStepIds.length >= 1, true);
+      const ticked = progress().tickedStepIds.length;
+      await app.evaluate(click("#tick-all"));
+      await app.until(`${text("#jx-donow-n")} === "" && ${count("#jx-donow .jx-mini")} === 0`, "Tick all clears the due list");
+      expectTrue(`Tick all saved more steps (${ticked} before)`, progress().tickedStepIds.length > ticked);
+      await noBanner("ticks");
+      noProblems("ticks");
+      await shot("journey");
+    });
+
+    await check("app: the Overlay view opens and turns the real overlay window on and off", async () => {
+      await view("overlay");
+      await app.evaluate(click("#ov-visible"));
+      await app.until(`document.getElementById("ov-visible").checked`, "Show Overlay stays on");
+      await waitFile(() => overlayFile().visible === true, "overlay.json records visible");
+      const overlay = await app.attach(/overlay\.html/, 10_000);
+      try {
+        await overlay.until(`document.body.hidden === false`, "the overlay page shows");
+        await app.evaluate(click("#ov-edit"));
+        await waitFile(() => overlayFile().editMode === true, "overlay.json records edit mode");
+        await overlay.until(`document.body.dataset.edit === "true" && document.getElementById("edit-bar").hidden === false`, "the overlay window enters edit mode");
+        expectTrue("overlay widgets are drawn", (await overlay.evaluate(count("#hud .pw-widget:not([hidden])"))) >= 2);
+        expectTrue("the overlay shows the level", /Level 12/.test(await overlay.evaluate(`document.getElementById("hud").innerText`)));
+        await app.evaluate(click("#ov-edit"));
+        await waitFile(() => overlayFile().editMode === false, "overlay.json records edit mode off");
+        await shot("overlay");
+        if (ctx.shots) await overlay.screenshot(path.join(ctx.shots, "overlay-window.png"));
+        expectEqual("overlay page problems", overlay.problems, []);
+        await app.evaluate(click("#ov-visible"));
+        await waitFile(() => overlayFile().visible === false, "overlay.json records hidden");
+        await overlay.until(`document.body.hidden === true`, "the overlay page hides");
+      } finally {
+        overlay.detach();
+      }
+      await noBanner("overlay");
+      noProblems("overlay");
+      noWindowOnDesktopInUse("overlay");
+    });
+
+    await check("app: Vetting shows seen signals, grades pasted item text and exports the report", async () => {
+      await view("vetting");
+      for (const label of ["Area generation", "Character level-up", "Passive allocation"]) {
+        const badge = await app.evaluate(`(() => { const a = [...document.querySelectorAll("#vt-grid .pw-signal")].find((s) => s.querySelector("h3").textContent.trim() === ${js(label)}); return a ? a.querySelector(".sd-badge").textContent.trim() : null; })()`);
+        expectTrue(`${label} reads "Seen (n)" (saw ${JSON.stringify(badge)})`, /^Seen \(\d+\)$/.test(badge ?? ""));
+      }
+      await app.evaluate(`(() => { const box = document.querySelector("#vt-grader-slot textarea"); box.value = ${js(ITEM_TEXT)}; box.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
+      await app.evaluate(`(() => { [...document.querySelectorAll("#vt-grader-slot button")].find((b) => b.textContent.trim() === "Grade pasted text").click(); return true; })()`);
+      await app.until(`document.querySelector("#vt-grader-slot .pw-grade-card .sd-badge")`, "a grade appears");
+      const badge = await app.evaluate(text("#vt-grader-slot .pw-grade-card .sd-badge"));
+      expectTrue(`the verdict badge shows a score of 60 or more (saw ${badge})`, Number(/(\d+)%/.exec(badge)?.[1]) >= 60);
+      expectEqual("matched mod rows", await app.evaluate(count('#vt-grader-slot .pw-mods li[data-matched="true"]')), 3);
+      expectEqual("grade title", await app.evaluate(text("#vt-grader-slot .pw-grade-head b")), "Dread Song");
+      await app.evaluate(click("#vt-export-btn"));
+      await app.until(`${text("#vt-export-path")}.startsWith("Saved to ")`, "the export reports its path");
+      const report = path.join(home, "vetting-report.json");
+      expectTrue("vetting-report.json exists", fs.existsSync(report));
+      expectAbsent("vetting-report.json", readText(report), [...CHAT_MARKERS, SERVER_IP]);
+      expectTrue("the saved path is the report file", (await app.evaluate(text("#vt-export-path"))).endsWith("vetting-report.json"));
+      await noBanner("vetting");
+      noProblems("vetting");
+      await shot("vetting");
+    });
+
+    await check("app: Settings shows the folders found, sync off, and reads the mock update feed", async () => {
+      await view("settings");
+      await app.until(`${text("#st-game-health")} === "Client.txt found"`, "the game folder is healthy");
+      expectEqual("documents health", await app.evaluate(text("#st-docs-health")), "poe2_production_Config.ini found");
+      expectEqual("dialogue health", await app.evaluate(text("#st-dialogue-health")), "output_all_dialogue_to_chat is on");
+      expectEqual("PoB health", await app.evaluate(text("#st-pob-health")), "1 PoB2 builds found");
+      expectEqual("website sync is off", await app.evaluate(`document.getElementById("sy-enabled").checked`), false);
+      expectEqual("the game folder field", await app.evaluate(`document.getElementById("st-game").value`), fx.game);
+      await app.evaluate(click("#up-check"));
+      await app.until(`document.getElementById("up-info").innerText.includes(${js(LATEST_FEED_VERSION)})`, "the mock feed version shows as Latest", 20_000);
+      expectTrue("the feed was requested", feed.requests.includes("GET /beta/latest.json"));
+      expectEqual("no update error", await app.evaluate(`[...document.querySelectorAll("#up-info dt")].some((d) => d.textContent.trim() === "Error")`), false);
+      expectEqual("the install offer", await app.evaluate(text("#up-install")), `Install ${LATEST_FEED_VERSION}`);
+      expectEqual("the track", await app.evaluate(`document.querySelector("#up-track [aria-pressed='true']").dataset.track`), "beta");
+      await noBanner("settings");
+      noProblems("settings");
+      await shot("settings");
+    });
+
+    await check("app: the window closes like a user closes it, with exit 0 and no process left", async () => {
+      noProblems("whole run");
+      noWindowOnDesktopInUse("whole run");
+      const pid = app.pid;
+      const code = await app.close();
+      expectEqual("launcher exit code (null means it had to be killed)", code, 0);
+      await sleep(500);
+      expectEqual("the app process is gone", processAlive(pid), false);
+      expectEqual("any pathway-app.exe left", imageRunning("pathway-app.exe"), false);
+      app = null;
+    });
+  } finally {
+    if (app) {
+      await app.close().catch(() => null);
+    }
+    await new Promise((resolve) => feed.server.close(resolve));
+  }
+}
+
+function processAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function imageRunning(image) {
+  const run = spawnSync("tasklist", ["/FI", `IMAGENAME eq ${image}`, "/NH"], { encoding: "utf8" });
+  return (run.stdout ?? "").toLowerCase().includes(image.toLowerCase());
+}
+
+async function waitFile(predicate, what, ms = 5000) {
+  const end = Date.now() + ms;
+  let last = "";
+  while (Date.now() < end) {
+    try {
+      if (predicate()) return;
+    } catch (error) {
+      last = error.message;
+    }
+    await sleep(30);
+  }
+  throw new Error(`${what}\n  not true after ${ms} ms ${last}`);
+}
+
+function removeTree(dir) {
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+}
+
+async function main() {
+  let values;
+  try {
+    ({ values } = parseArgs({ options: { only: { type: "string" }, "no-build": { type: "boolean" }, keep: { type: "string" }, shots: { type: "string" } }, strict: true }));
+  } catch (error) {
+    process.stderr.write(`${error.message}\n${USAGE}\n`);
+    return 2;
+  }
+  if (values.only && !["cli", "app"].includes(values.only)) {
+    process.stderr.write(`--only takes cli or app\n${USAGE}\n`);
+    return 2;
+  }
+  const runCliLane = values.only !== "app";
+  const runAppLane = values.only !== "cli" && WINDOWS;
+  if (values.only !== "cli" && !WINDOWS) process.stdout.write("skip app (the app lane needs Windows)\n");
+
+  const target = path.join(cargoTargetDir(), "debug");
+  const exe = (name) => path.join(target, WINDOWS ? `${name}.exe` : name);
+  if (!values["no-build"]) {
+    if (runCliLane) cargoBuild("pathway");
+    if (runAppLane) cargoBuild("pathway-app");
+  }
+
+  const root = values.keep ? path.resolve(values.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "pathway-e2e-"));
+  fs.mkdirSync(root, { recursive: true });
+  const shots = values.shots ? path.resolve(values.shots) : null;
+  if (shots) fs.mkdirSync(shots, { recursive: true });
+  const ctx = { root, cli: exe("pathway"), appExe: exe("pathway-app"), shots };
+
+  try {
+    if (runCliLane) await cliLane(ctx);
+    if (runAppLane) await appLane(ctx);
+  } finally {
+    if (!values.keep) removeTree(root);
+  }
+
+  const failed = results.filter((r) => !r.ok);
+  process.stdout.write(`${results.length - failed.length} of ${results.length} checks passed${failed.length ? `, ${failed.length} failed` : ""}\n`);
+  if (windowLeak) return 3;
+  return failed.length ? 1 : 0;
+}
+
+process.exitCode = await main();
