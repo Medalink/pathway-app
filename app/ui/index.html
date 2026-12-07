@@ -1,11 +1,248 @@
 <!doctype html>
 <html lang="en" data-theme="ink">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Pathway</title>
+  <link rel="stylesheet" href="signal/signal.css">
+  <link rel="stylesheet" href="app.css">
 </head>
-<body>
-  <main>Pathway</main>
+<body data-view="journey">
+<a class="sd-skip" href="#main">Skip to content</a>
+<div class="jx-app" id="app">
+  <header class="jx-top">
+    <b class="jx-brand">Pathway</b>
+    <nav class="sd-nav jx-nav" aria-label="Sections">
+      <a href="#journey" data-nav="journey" aria-current="page">Journey</a><a href="#overlay" data-nav="overlay">Overlay</a><a href="#vetting" data-nav="vetting">Vetting</a><a href="#settings" data-nav="settings">Settings</a>
+    </nav>
+    <button class="jx-buildbtn" type="button" id="build-btn" data-sd-open="builds"><b id="build-btn-name">No build selected</b><span id="build-btn-sub">Choose a build</span></button>
+    <span class="pw-grow"></span>
+    <div class="jx-metrics"><span>Game <b id="m-patch">-</b></span><span>Log <b id="m-log">-</b></span></div>
+    <span class="sd-status" id="watch-status" data-tone="pending">Waiting for log</span>
+    <button class="sd-btn sd-btn-sm" type="button" id="scan-btn">Scan now</button>
+  </header>
+
+  <div class="pw-banner" id="banner" role="alert" hidden>
+    <span id="banner-text"></span>
+    <button class="sd-btn sd-btn-ghost sd-btn-sm" type="button" id="banner-close">Dismiss</button>
+  </div>
+
+  <main class="jx-main" id="main" tabindex="-1">
+    <h1 class="sd-sr-only">Pathway companion for Path of Exile 2</h1>
+
+    <section class="jx-page" data-page="journey" id="journey" aria-label="Journey">
+      <aside class="jx-stage" id="jx-stage" tabindex="0" aria-label="Where you are now">
+        <img class="jx-poster" id="jx-poster" alt="" hidden>
+        <div class="jx-hero">
+          <div class="jx-level">
+            <span class="jx-label">Level</span>
+            <b class="jx-numeral" id="jx-level">1</b>
+            <div class="jx-lvl-ctl" id="jx-lvl-ctl" hidden>
+              <button class="sd-btn sd-btn-icon" type="button" id="lvl-down" aria-label="Lower level" data-icon-btn="minus"></button>
+              <button class="sd-btn sd-btn-icon" type="button" id="lvl-up" aria-label="Raise level" data-icon-btn="plus"></button>
+              <button class="sd-btn sd-btn-ghost sd-btn-sm" type="button" id="lvl-auto" hidden>Auto</button>
+            </div>
+          </div>
+          <div class="jx-where">
+            <span class="jx-label" id="jx-part">Act</span>
+            <p class="jx-zone-name" id="jx-zone">No area yet</p>
+            <div class="jx-pips" id="jx-pips"></div>
+            <span class="jx-pips-label" id="jx-pips-label"></span>
+          </div>
+          <div class="jx-xp">
+            <div class="jx-xp-head"><span class="jx-label" id="jx-xp-label">Experience</span><span class="jx-xp-text" id="jx-xp-text">-</span></div>
+            <div class="jx-bar" id="jx-xp-bar" role="progressbar" aria-labelledby="jx-xp-label" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+          </div>
+          <div class="jx-pace">
+            <div class="sd-stat jx-pace-fig"><span class="sd-stat-label">XP per hour</span><b class="sd-stat-value" id="jx-xph">-</b></div>
+            <div class="sd-stat jx-pace-fig"><span class="sd-stat-label">Next level in</span><b class="sd-stat-value" id="jx-ttl">-</b></div>
+          </div>
+          <dl class="jx-facts">
+            <div class="jx-facts-row">
+              <div><dt>Full experience</dt><dd><span id="jx-range">-</span> <span class="sd-badge" id="jx-penalty" data-tone="success">100% XP</span></dd></div>
+              <div><dt>Session</dt><dd id="jx-sess">-</dd></div>
+              <div><dt>Deaths</dt><dd id="jx-deaths">0</dd></div>
+            </div>
+            <div class="jx-skills"><dt>Skills in use</dt><dd id="jx-inuse" class="jx-inuse"></dd></div>
+          </dl>
+        </div>
+        <div class="jx-lists">
+          <section class="jx-list jx-donow" id="jx-donow-box" aria-labelledby="jx-donow-h">
+            <header class="jx-list-head"><h3 id="jx-donow-h">Do now</h3><span class="jx-count" id="jx-donow-n"></span><button class="sd-btn sd-btn-sm" type="button" id="tick-all">Tick all</button></header>
+            <ol class="jx-rows jx-scrollrows" id="jx-donow" tabindex="0" aria-labelledby="jx-donow-h"></ol>
+            <p class="jx-none" id="jx-donow-none">Nothing due</p>
+          </section>
+          <section class="jx-list jx-atlas" id="jx-atlas" aria-labelledby="jx-atlas-h" hidden>
+            <header class="jx-list-head"><h3 id="jx-atlas-h">Atlas</h3></header>
+            <div class="jx-atlas-rows jx-scrollrows" id="jx-atlas-rows" tabindex="0" aria-labelledby="jx-atlas-h"></div>
+          </section>
+          <section class="jx-list jx-nextup" aria-labelledby="jx-next-h">
+            <header class="jx-list-head"><h3 id="jx-next-h">Up next</h3></header>
+            <ol class="jx-rows" id="jx-next"></ol>
+          </section>
+          <section class="jx-list jx-justdone" aria-labelledby="jx-before-h">
+            <header class="jx-list-head"><h3 id="jx-before-h">Just done</h3></header>
+            <ol class="jx-rows" id="jx-before"></ol>
+          </section>
+        </div>
+      </aside>
+
+      <div class="jx-right" id="jx-right">
+        <div class="jx-map" id="jx-map" role="slider" tabindex="0" aria-label="Jump to a level" aria-valuemin="1" aria-valuemax="100" aria-valuenow="1">
+          <div class="jx-map-fill" id="jx-map-fill"></div>
+          <div class="jx-map-now" id="jx-map-now"><b id="jx-map-level"></b></div>
+          <div class="jx-map-view" id="jx-map-view"></div>
+        </div>
+        <div class="jx-tape" id="jx-tape" tabindex="0" role="region" aria-label="Areas, skills, items, passives and time for each level, from level 1 to 100. Scroll sideways for history and what is next."></div>
+        <button class="sd-btn jx-back" id="jx-back" type="button" hidden></button>
+      </div>
+    </section>
+
+    <div class="jx-scroll" id="content" role="region" aria-label="Page" tabindex="0" hidden>
+      <section class="pw-page" data-page="overlay" id="overlay" aria-label="Overlay" hidden>
+        <div class="pw-overlay">
+          <div class="pw-overlay-main">
+            <div class="pw-stage" id="pw-stage" role="group" aria-label="Overlay layout preview on a 16 by 9 screen"></div>
+            <p class="sd-meta"><span>Drag a widget to move it. Positions save when you let go.</span><span id="pw-stage-readout">Preview snaps against a 1920 by 1080 screen</span></p>
+            <section class="sd-region" aria-labelledby="ov-widgets">
+              <header class="sd-region-head"><h2 class="sd-region-title" id="ov-widgets">Widgets</h2><span class="sd-region-meta" id="ov-widgets-meta"></span></header>
+              <div class="pw-toggles" id="ov-toggles"></div>
+            </section>
+          </div>
+          <div class="sd-regions">
+            <section class="sd-region" aria-labelledby="ov-window">
+              <header class="sd-region-head"><h2 class="sd-region-title" id="ov-window">Overlay window</h2></header>
+              <div class="pw-stack">
+                <label class="sd-check"><input type="checkbox" role="switch" id="ov-visible"> Show Overlay</label>
+                <label class="sd-check"><input type="checkbox" role="switch" id="ov-edit"> Edit Mode (Unlock &amp; Drag)</label>
+                <p class="sd-field-hint">Edit Mode makes the overlay window clickable so you can drag widgets in the game. Lock it again for click-through.</p>
+                <label class="sd-check"><input type="checkbox" role="switch" id="ov-snap"> Snap to 20px grid</label>
+                <div class="sd-field">
+                  <label class="sd-field-label" for="ov-opacity">Opacity <output id="ov-opacity-out" for="ov-opacity">92%</output></label>
+                  <input type="range" id="ov-opacity" min="40" max="100" step="1" value="92">
+                </div>
+                <div class="sd-field">
+                  <span class="sd-field-label" id="ov-preset-l">Preset</span>
+                  <div class="sd-btn-group" role="group" aria-labelledby="ov-preset-l" id="ov-presets"></div>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <section class="pw-page" data-page="vetting" id="vetting" aria-label="Vetting" hidden>
+        <section class="sd-region" aria-labelledby="vt-signals">
+          <header class="sd-region-head"><h2 class="sd-region-title" id="vt-signals">Signal confirmation</h2><span class="sd-region-meta" id="vt-signals-meta"></span></header>
+          <div class="pw-signals" id="vt-grid"></div>
+        </section>
+        <div class="pw-columns">
+          <section class="sd-region" aria-labelledby="vt-grader">
+            <header class="sd-region-head"><h2 class="sd-region-title" id="vt-grader">Ctrl+C item grader</h2></header>
+            <div id="vt-grader-slot"></div>
+          </section>
+          <section class="sd-region" aria-labelledby="vt-export">
+            <header class="sd-region-head"><h2 class="sd-region-title" id="vt-export">Vetting report</h2></header>
+            <p class="sd-field-hint">Writes the signal counts and sanitized unmatched lines to a file in your data folder. Chat lines and server addresses are never included.</p>
+            <div class="sd-actions"><button class="sd-btn sd-btn-primary" type="button" id="vt-export-btn">Export Vetting Report</button></div>
+            <p class="sd-meta" id="vt-export-path"></p>
+          </section>
+        </div>
+        <div class="pw-columns">
+          <section class="sd-region" aria-labelledby="vt-feed-h">
+            <header class="sd-region-head"><h2 class="sd-region-title" id="vt-feed-h">Recent parsed log</h2><span class="sd-region-meta">Newest first</span></header>
+            <ol class="pw-log-list" id="vt-feed" tabindex="0" aria-labelledby="vt-feed-h"></ol>
+          </section>
+          <section class="sd-region" aria-labelledby="vt-unmatched-h">
+            <header class="sd-region-head"><h2 class="sd-region-title" id="vt-unmatched-h">Unmatched system lines</h2><span class="sd-region-meta" id="vt-unmatched-n"></span></header>
+            <ol class="pw-log-list" id="vt-unmatched" tabindex="0" aria-labelledby="vt-unmatched-h"></ol>
+          </section>
+        </div>
+      </section>
+
+      <section class="pw-page" data-page="settings" id="settings" aria-label="Settings" hidden>
+        <div class="pw-columns">
+          <section class="sd-region" aria-labelledby="st-paths">
+            <header class="sd-region-head"><h2 class="sd-region-title" id="st-paths">Paths and health</h2></header>
+            <div class="pw-stack">
+              <div class="sd-field"><label class="sd-field-label" for="st-game">Game folder</label><input class="sd-input" id="st-game" type="text" autocomplete="off" spellcheck="false"><span class="sd-status" id="st-game-health" data-tone="pending"></span></div>
+              <div class="sd-field"><label class="sd-field-label" for="st-docs">Documents folder</label><input class="sd-input" id="st-docs" type="text" autocomplete="off" spellcheck="false"><span class="sd-status" id="st-docs-health" data-tone="pending"></span><span class="sd-status" id="st-dialogue-health" data-tone="pending"></span></div>
+              <div class="sd-field"><label class="sd-field-label" for="st-pob">PoB2 builds folder</label><input class="sd-input" id="st-pob" type="text" autocomplete="off" spellcheck="false"><span class="sd-status" id="st-pob-health" data-tone="pending"></span></div>
+              <div class="sd-field"><label class="sd-field-label" for="st-data">Data folder</label><input class="sd-input" id="st-data" type="text" autocomplete="off" spellcheck="false"><span class="sd-status" id="st-data-health" data-tone="pending"></span></div>
+              <div class="sd-actions">
+                <button class="sd-btn" type="button" id="st-discover">Auto-detect folders</button>
+                <button class="sd-btn sd-btn-primary" type="button" id="st-save">Save paths</button>
+              </div>
+              <label class="sd-check"><input type="checkbox" role="switch" id="st-watch"> Watch Client.txt live</label>
+              <label class="sd-check"><input type="checkbox" role="switch" id="st-clip"> Grade Ctrl+C items automatically</label>
+              <div class="sd-actions"><button class="sd-btn" type="button" id="st-reset">Reset local progress</button></div>
+            </div>
+          </section>
+          <div class="sd-regions">
+            <section class="sd-region" aria-labelledby="st-updates">
+              <header class="sd-region-head"><h2 class="sd-region-title" id="st-updates">Updates</h2><span class="sd-region-meta" id="up-version"></span></header>
+              <div class="pw-stack">
+                <div class="sd-field">
+                  <span class="sd-field-label" id="up-track-l">Track</span>
+                  <div class="sd-seg" role="group" aria-labelledby="up-track-l" id="up-track">
+                    <button type="button" data-track="beta" aria-pressed="false">Beta</button><button type="button" data-track="release" aria-pressed="false">Release</button>
+                  </div>
+                </div>
+                <div class="sd-actions">
+                  <button class="sd-btn" type="button" id="up-check">Check for updates</button>
+                  <button class="sd-btn sd-btn-primary" type="button" id="up-install" hidden>Install update</button>
+                </div>
+                <dl class="sd-kv sd-kv-plain" id="up-info"></dl>
+                <p class="pw-notes" id="up-notes"></p>
+              </div>
+            </section>
+            <section class="sd-region" aria-labelledby="st-sync">
+              <header class="sd-region-head"><h2 class="sd-region-title" id="st-sync">Website sync</h2><span class="sd-region-meta">Preview of the pathway-web contract</span></header>
+              <div class="pw-stack">
+                <label class="sd-check"><input type="checkbox" role="switch" id="sy-enabled"> Upload session data</label>
+                <p class="sd-field-hint">Off by default. This previews the future pathway-web sync contract and shows what each group would contain.</p>
+                <div class="sd-field"><label class="sd-field-label" for="sy-server">Server URL</label><input class="sd-input" id="sy-server" type="url" autocomplete="off" spellcheck="false" placeholder="https://"></div>
+                <div class="pw-toggles" id="sy-groups"></div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="sd-statusbar">
+    <div class="sd-statusbar-start">
+      <span class="sd-statusbar-seg sd-status" id="sb-watch" data-tone="pending">Waiting for log</span>
+      <span class="sd-statusbar-seg">Build Planner <span class="sd-statusbar-value" id="sb-build">none</span></span>
+      <span class="sd-statusbar-seg">Item Filter <span class="sd-statusbar-value" id="sb-filter">none</span></span>
+      <span class="sd-statusbar-seg pw-status"><span class="pw-last" id="sb-last">No log line yet</span></span>
+    </div>
+    <div class="sd-statusbar-end">
+      <span class="sd-statusbar-seg jx-legend"><i data-when="past"></i>Done</span>
+      <span class="sd-statusbar-seg jx-legend"><i data-when="now"></i>Now</span>
+      <span class="sd-statusbar-seg jx-legend"><i data-when="due"></i>Due</span>
+      <span class="sd-statusbar-seg jx-legend"><i></i>Next</span>
+      <span class="sd-statusbar-seg jx-legend"><i data-when="band"></i>Full experience</span>
+      <span class="sd-statusbar-seg">Not affiliated with Grinding Gear Games.</span>
+    </div>
+  </footer>
+</div>
+
+<div class="jx-detail" id="jx-detail" popover></div>
+
+<dialog class="sd-dialog sd-dialog-lg jx-import" id="builds" aria-labelledby="builds-title">
+  <div class="sd-dialog-head"><h2 class="sd-dialog-title" id="builds-title">Choose a build</h2>
+    <button class="sd-btn sd-btn-ghost sd-btn-sm" type="button" data-sd-close>Close</button></div>
+  <div class="sd-dialog-body">
+    <ul class="pw-builds" id="builds-list"></ul>
+    <p class="sd-field-hint" id="builds-empty" hidden>No builds found. Set the Documents and PoB2 folders in Settings, then scan again.</p>
+    <h3 class="jx-h">Ctrl+C item grader</h3>
+    <div id="builds-grader-slot"></div>
+  </div>
+  <div class="sd-dialog-foot"><button class="sd-btn sd-btn-ghost" type="button" data-sd-close>Close</button></div>
+</dialog>
+
+<script type="module" src="app.js"></script>
 </body>
 </html>

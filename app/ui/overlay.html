@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en" data-theme="ink" data-surface="overlay">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Pathway Overlay</title>
+  <link rel="stylesheet" href="signal/signal.css">
+  <link rel="stylesheet" href="app.css">
+  <style>html, body { background: transparent !important; overflow: hidden; margin: 0; }</style>
+</head>
+<body class="pw-overlay-window" data-edit="false">
+  <div class="pw-hud" id="hud"></div>
+  <div class="pw-editbar" id="edit-bar" hidden>
+    <span>Edit Mode — Drag widgets ·</span>
+    <button class="sd-btn sd-btn-sm" type="button" id="lock-btn">Lock HUD</button>
+  </div>
+  <script type="module" src="overlay.js"></script>
+</body>
+</html>

@@ -1,0 +1,270 @@
+const ICON_PATHS = {
+  place: ["M6.8 4.5L17.2 4.5Q18.5 4.5 18.5 5.8L18.5 9.7Q18.5 11 17.71 12.03L12.79 18.47Q12 19.5 11.21 18.47L6.29 12.03Q5.5 11 5.5 9.7L5.5 5.8Q5.5 4.5 6.8 4.5ZM11.91 7L12.09 7Q13 7 13 7.91L13 8.09Q13 9 12.09 9L11.91 9Q11 9 11 8.09L11 7.91Q11 7 11.91 7Z"],
+  bolt: ["M12.28 5.08L7.72 11.92Q7 13 8.3 13L9.7 13Q11 13 11 14.3L11 18.7Q11 20 11.72 18.92L16.28 12.08Q17 11 15.7 11L14.3 11Q13 11 13 9.7L13 5.3Q13 4 12.28 5.08Z"],
+  bag: ["M6.8 8.5L17.2 8.5Q18.5 8.5 18.62 9.79L19.38 18.21Q19.5 19.5 18.2 19.5L5.8 19.5Q4.5 19.5 4.62 18.21L5.38 9.79Q5.5 8.5 6.8 8.5Z", "M6.8 8.5L17.2 8.5Q18.5 8.5 18.62 9.79L19.38 18.21Q19.5 19.5 18.2 19.5L5.8 19.5Q4.5 19.5 4.62 18.21L5.38 9.79Q5.5 8.5 6.8 8.5ZM9 10.5L9 5.8Q9 4.5 10.3 4.5L13.7 4.5Q15 4.5 15 5.8L15 10.5"],
+  puzzle: ["M5.8 8L6.7 8Q8 8 8 6.7L8 5.8Q8 4.5 9.3 4.5L10.7 4.5Q12 4.5 12 5.8L12 6.7Q12 8 13.3 8L14.2 8Q15.5 8 15.5 9.3L15.5 10.2Q15.5 11.5 16.8 11.5L18.2 11.5Q19.5 11.5 19.5 12.8L19.5 14.2Q19.5 15.5 18.2 15.5L16.8 15.5Q15.5 15.5 15.5 16.8L15.5 18.2Q15.5 19.5 14.2 19.5L5.8 19.5Q4.5 19.5 4.5 18.2L4.5 17.3Q4.5 16 5.8 16L6.2 16Q7.5 16 7.5 14.7L7.5 13.3Q7.5 12 6.2 12L5.8 12Q4.5 12 4.5 10.7L4.5 9.3Q4.5 8 5.8 8Z"],
+  timer: ["M6.8 6.5L17.2 6.5Q18.5 6.5 18.5 7.8L18.5 18.2Q18.5 19.5 17.2 19.5L6.8 19.5Q5.5 19.5 5.5 18.2L5.5 7.8Q5.5 6.5 6.8 6.5Z", "M9.5 4.5L14.5 4.5M12 4.5L12 6.5M6.8 6.5L17.2 6.5Q18.5 6.5 18.5 7.8L18.5 18.2Q18.5 19.5 17.2 19.5L6.8 19.5Q5.5 19.5 5.5 18.2L5.5 7.8Q5.5 6.5 6.8 6.5ZM12 11L12 15"],
+  gift: ["M5.8 9L18.2 9Q19.5 9 19.5 10.3L19.5 11.2Q19.5 12.5 18.2 12.5L5.8 12.5Q4.5 12.5 4.5 11.2L4.5 10.3Q4.5 9 5.8 9ZM6 13.8L6 18.2Q6 19.5 7.3 19.5L16.7 19.5Q18 19.5 18 18.2L18 13.8Q18 12.5 16.7 12.5L7.3 12.5Q6 12.5 6 13.8Z", "M5.8 9L18.2 9Q19.5 9 19.5 10.3L19.5 11.2Q19.5 12.5 18.2 12.5L5.8 12.5Q4.5 12.5 4.5 11.2L4.5 10.3Q4.5 9 5.8 9ZM6 12.5L6 18.2Q6 19.5 7.3 19.5L16.7 19.5Q18 19.5 18 18.2L18 12.5M12 9L12 19.5M12 8.5L8.5 5.5L8.5 4.5L9.98 4.5Q11 4.5 11.45 5.41L12 6.5M12 8.5L15.5 5.5L15.5 4.5L14.02 4.5Q13 4.5 12.55 5.41L12 6.5"],
+  check: [null, "M4 11L9.08 16.08Q10 17 10.92 16.08L20 7"],
+  plus: [null, "M12 5L12 19M5 12L19 12"],
+  minus: [null, "M5 12L19 12"],
+};
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function svgPath(d, tone) {
+  const path = document.createElementNS(SVG_NS, "path");
+  path.setAttribute("d", d);
+  if (tone) {
+    path.setAttribute("class", "sd-icon-tone");
+    path.setAttribute("fill", "currentColor");
+    path.setAttribute("fill-opacity", "0.16");
+    path.setAttribute("stroke", "none");
+  } else {
+    path.setAttribute("vector-effect", "non-scaling-stroke");
+  }
+  return path;
+}
+
+export function icon(name) {
+  const [tone, line] = ICON_PATHS[name] ?? ICON_PATHS.place;
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("class", "sd-icon");
+  svg.setAttribute("data-icon", name);
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.5");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  if (tone) svg.append(svgPath(tone, true));
+  svg.append(svgPath(line ?? tone, false));
+  return svg;
+}
+
+export function h(tag, props, ...kids) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props ?? {})) {
+    if (value == null || value === false) continue;
+    if (key === "class") node.className = value;
+    else if (key === "dataset") Object.assign(node.dataset, value);
+    else if (key === "style") for (const [name, val] of Object.entries(value)) node.style.setProperty(name, val);
+    else if (key.startsWith("on")) node.addEventListener(key.slice(2).toLowerCase(), value);
+    else node.setAttribute(key, value === true ? "" : value);
+  }
+  node.append(...kids.flat(Infinity).filter((kid) => kid != null && kid !== false));
+  return node;
+}
+
+export function errorText(err) {
+  if (typeof err === "string") return err;
+  return err?.message ?? String(err);
+}
+
+export function tauriInvoke(cmd, args) {
+  const invoke = window.__TAURI__?.core?.invoke;
+  if (!invoke) return Promise.reject(new Error("The Tauri runtime is not available in this window."));
+  return invoke(cmd, args);
+}
+
+export async function tauriListen(event, handler) {
+  const listen = window.__TAURI__?.event?.listen;
+  if (!listen) return () => {};
+  return listen(event, (message) => handler(message.payload));
+}
+
+export const num = (value) => Math.round(value).toLocaleString("en-US");
+export const finite = (value) => typeof value === "number" && Number.isFinite(value);
+export const compact = (value) => (finite(value) ? new Intl.NumberFormat("en-US", { notation: "compact", maximumSignificantDigits: 3 }).format(value) : "-");
+
+export function duration(secs) {
+  if (!finite(secs) || secs < 0) return "-";
+  const total = Math.round(secs);
+  const hours = Math.floor(total / 3600);
+  const mins = Math.floor((total % 3600) / 60);
+  const rest = total % 60;
+  if (hours) return `${hours}h ${String(mins).padStart(2, "0")}m`;
+  if (mins) return `${mins}m ${String(rest).padStart(2, "0")}s`;
+  return `${rest}s`;
+}
+
+export function indexGame(game) {
+  return { ...game, stopById: new Map(game.stops.map((stop) => [stop.id, stop])) };
+}
+
+export function partFor(game, level) {
+  return game?.parts?.find((part) => level >= part.from && level <= part.to) ?? null;
+}
+
+export function stepLists(snap) {
+  const steps = snap?.activeBuild?.steps ?? [];
+  const level = snap?.run?.level ?? 1;
+  const ticked = new Set([...(snap?.progress?.tickedStepIds ?? []), ...steps.filter((step) => step.autoTicked).map((step) => step.id)]);
+  const stateOf = (step) => (ticked.has(step.id) ? "done" : step.level <= level ? "due" : "next");
+  const due = steps.filter((step) => stateOf(step) === "due").sort((a, b) => b.level - a.level);
+  const upcoming = steps.filter((step) => stateOf(step) === "next").sort((a, b) => a.level - b.level);
+  const done = steps.filter((step) => ticked.has(step.id) && step.level <= level);
+  return { steps, ticked, stateOf, due, upcoming, done };
+}
+
+export const WIDGETS = [
+  { id: "where", label: "Zone & objective" },
+  { id: "xp", label: "Level, XP/hr & safe band" },
+  { id: "donow", label: "Due build steps" },
+  { id: "next", label: "Upcoming unlock" },
+  { id: "item", label: "Ctrl+C item grade" },
+];
+
+const DEFAULT_POSITIONS = {
+  where: { x: 2, y: 3 },
+  xp: { x: 2, y: 18 },
+  donow: { x: 2, y: 38 },
+  next: { x: 78, y: 3 },
+  item: { x: 76, y: 20 },
+};
+
+export const PRESETS = {
+  rush: { label: "Campaign Rush", opacity: 92, widgets: { where: true, xp: true, donow: true, next: true, item: true } },
+  minimal: { label: "Minimal", opacity: 80, widgets: { where: true, xp: true, donow: false, next: false, item: false } },
+  full: { label: "Full", opacity: 100, widgets: { where: true, xp: true, donow: true, next: true, item: true } },
+};
+
+export function applyPreset(config, key) {
+  const preset = PRESETS[key];
+  const widgets = {};
+  for (const { id } of WIDGETS) {
+    widgets[id] = { ...config.widgets?.[id], ...DEFAULT_POSITIONS[id], enabled: preset.widgets[id] };
+  }
+  return { ...config, opacity: preset.opacity, widgets };
+}
+
+export function withWidget(config, id, patch) {
+  return { ...config, widgets: { ...config.widgets, [id]: { ...config.widgets?.[id], ...patch } } };
+}
+
+const row = (...kids) => h("p", { class: "pw-line" }, ...kids);
+
+function whereContent(snap, game) {
+  const run = snap?.run ?? {};
+  const stop = game?.stopById?.get(run.areaId);
+  const part = partFor(game, run.level ?? 1);
+  const objective = stop?.boss ? `Boss: ${stop.boss}` : stop?.quest?.[0] ?? (stop?.reward ? `Reward: ${stop.reward}` : "No objective listed");
+  return [
+    h("p", { class: "pw-label" }, run.inTown ? "Town" : "Zone"),
+    h("p", { class: "pw-title" }, run.areaName ?? "No area yet"),
+    row(objective),
+    h("p", { class: "pw-meta" }, [run.areaLevel ? `Area level ${run.areaLevel}` : null, part?.name].filter(Boolean).join(" · ")),
+  ];
+}
+
+function xpContent(snap) {
+  const run = snap?.run ?? {};
+  const needed = run.xpNeededInLevel || 0;
+  const ratio = needed > 0 ? Math.min(1, Math.max(0, (run.projectedXpInLevel ?? 0) / needed)) : 0;
+  return [
+    h("p", { class: "pw-label" }, `Level ${run.level ?? 1}`),
+    h("p", { class: "pw-title" }, `${compact(run.xpPerHour)} XP/h`),
+    h("div", { class: "pw-bar", style: { "--p": ratio } }, h("i")),
+    h("p", { class: "pw-meta" }, `Full experience ${run.safeRangeMin ?? "-"} to ${run.safeRangeMax ?? "-"}${run.xpPenaltyPct != null && run.xpPenaltyPct < 100 ? ` · ${run.xpPenaltyPct}% XP here` : ""}`),
+    h("p", { class: "pw-meta" }, `Next level in ${duration(run.ttlSecs)}`),
+  ];
+}
+
+function donowContent(snap) {
+  const { due } = stepLists(snap);
+  const shown = due.slice(0, 4);
+  return [
+    h("p", { class: "pw-label" }, due.length ? `Do now (${due.length})` : "Do now"),
+    shown.length ? h("ul", { class: "pw-list" }, shown.map((step) => h("li", null, h("b", null, `Lv ${step.level}`), ` ${step.title}`))) : row("Nothing due"),
+    due.length > shown.length ? h("p", { class: "pw-meta" }, `${due.length - shown.length} more`) : null,
+  ];
+}
+
+function nextContent(snap) {
+  const { upcoming } = stepLists(snap);
+  const step = upcoming[0];
+  return [
+    h("p", { class: "pw-label" }, "Up next"),
+    step ? h("p", { class: "pw-title" }, step.title) : row("Nothing planned"),
+    step ? h("p", { class: "pw-meta" }, `Level ${step.level} · ${step.label}`) : null,
+  ];
+}
+
+function itemContent(snap) {
+  const grade = snap?.lastGradedItem;
+  if (!grade) return [h("p", { class: "pw-label" }, "Item check"), row("Copy an item with Ctrl+C")];
+  return [
+    h("p", { class: "pw-label" }, `Item check · ${grade.verdict}`),
+    h("p", { class: "pw-title" }, `${grade.name || grade.base} ${grade.scorePct}%`),
+    h("ul", { class: "pw-list" }, (grade.matchedMods ?? []).slice(0, 3).map((mod) => h("li", { dataset: { matched: String(mod.matched) } }, mod.matched ? mod.actual || mod.target : `Missing: ${mod.target}`))),
+  ];
+}
+
+const CONTENT = { where: whereContent, xp: xpContent, donow: donowContent, next: nextContent, item: itemContent };
+
+export function widgetContent(id, snap, game) {
+  return CONTENT[id](snap, game).filter(Boolean);
+}
+
+export function createWidgetNode(id, label) {
+  return h("div", { class: "pw-widget", dataset: { widget: id }, role: "group", "aria-label": label }, h("div", { class: "pw-grip", "aria-hidden": "true" }, label), h("div", { class: "pw-body" }));
+}
+
+export function fillWidget(node, id, snap, game) {
+  node.querySelector(".pw-body").replaceChildren(...widgetContent(id, snap, game));
+}
+
+export function placeWidgetNode(node, widget) {
+  node.style.setProperty("--x", widget.x);
+  node.style.setProperty("--y", widget.y);
+}
+
+const GRID_PX = 20;
+const round2 = (value) => Math.round(value * 100) / 100;
+
+export function attachDrag(container, { canDrag, reference, snapOn, onCommit }) {
+  let active = null;
+
+  container.addEventListener("pointerdown", (event) => {
+    const node = event.target.closest?.(".pw-widget");
+    if (!node || !canDrag() || event.button !== 0) return;
+    event.preventDefault();
+    const box = container.getBoundingClientRect();
+    const rect = node.getBoundingClientRect();
+    active = { node, id: node.dataset.widget, dx: event.clientX - rect.left, dy: event.clientY - rect.top, box, w: rect.width, h: rect.height, x: null, y: null };
+    node.setPointerCapture(event.pointerId);
+    node.dataset.dragging = "";
+  });
+
+  container.addEventListener("pointermove", (event) => {
+    if (!active || event.target.closest?.(".pw-widget") !== active.node) return;
+    const { box, w, h: height } = active;
+    const ref = reference();
+    let px = event.clientX - active.dx - box.left;
+    let py = event.clientY - active.dy - box.top;
+    let x = (px / box.width) * 100;
+    let y = (py / box.height) * 100;
+    if (snapOn()) {
+      x = (Math.round(((x / 100) * ref.w) / GRID_PX) * GRID_PX * 100) / ref.w;
+      y = (Math.round(((y / 100) * ref.h) / GRID_PX) * GRID_PX * 100) / ref.h;
+    }
+    x = round2(Math.min(Math.max(x, 0), Math.max(0, 100 - (w / box.width) * 100)));
+    y = round2(Math.min(Math.max(y, 0), Math.max(0, 100 - (height / box.height) * 100)));
+    active.x = x;
+    active.y = y;
+    placeWidgetNode(active.node, { x, y });
+  });
+
+  const finish = (event) => {
+    if (!active) return;
+    const done = active;
+    active = null;
+    delete done.node.dataset.dragging;
+    if (event.type === "pointerup" && done.x != null) onCommit(done.id, done.x, done.y);
+  };
+  container.addEventListener("pointerup", finish);
+  container.addEventListener("pointercancel", finish);
+
+  return { isDragging: (id) => active?.id === id };
+}

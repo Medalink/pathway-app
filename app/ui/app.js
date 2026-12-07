@@ -1,0 +1,1037 @@
+import { init, openDialog, closeDialog, place, toast } from "./signal/signal.js";
+import {
+  WIDGETS, PRESETS, h, icon, errorText, tauriInvoke, tauriListen, num, finite, compact, duration,
+  indexGame, partFor, stepLists, applyPreset, withWidget, createWidgetNode, fillWidget, placeWidgetNode, attachDrag,
+} from "./shared.js";
+
+const PITCH = 124;
+const LANES = [
+  { id: "areas", label: "Areas", glyph: "place" },
+  { id: "skills", label: "Skills", glyph: "bolt" },
+  { id: "items", label: "Items", glyph: "bag" },
+  { id: "passives", label: "Passives", glyph: "puzzle" },
+  { id: "time", label: "Time", glyph: "timer" },
+];
+const STEP_LANE = { skill: "skills", item: "items", passive: "passives" };
+const laneOf = (step) => STEP_LANE[step.kind] ?? "passives";
+const LANE_GLYPH = Object.fromEntries(LANES.map((lane) => [lane.id, lane.glyph]));
+const GROUPS = [
+  ["sessions", "Sessions"],
+  ["areas", "Areas"],
+  ["levels", "Levels"],
+  ["deaths", "Deaths"],
+  ["rewards", "Rewards"],
+  ["builds", "Builds"],
+];
+const VIEWS = ["journey", "overlay", "vetting", "settings"];
+
+const $ = (id) => document.getElementById(id);
+const setData = (node, key, value) => {
+  if (node.dataset[key] !== value) node.dataset[key] = value;
+};
+const setText = (node, text) => {
+  if (node.textContent !== text) node.textContent = text;
+};
+
+let game = null;
+let snap = null;
+let overlayCfg = null;
+let updater = null;
+let gamePending = false;
+let builtKey = "";
+let lastArtCount = null;
+let lastLevel = null;
+let pendingCenter = true;
+let posterKey = null;
+let detailSpec = null;
+const sigs = new Map();
+const artCache = new Map();
+const graders = [];
+let lastGradeSig = "";
+let ruler = null;
+
+const journey = $("journey");
+const tape = $("jx-tape");
+const detail = $("jx-detail");
+
+function showError(message) {
+  setText($("banner-text"), message);
+  $("banner").hidden = false;
+}
+
+async function call(cmd, args) {
+  try {
+    return await tauriInvoke(cmd, args);
+  } catch (err) {
+    showError(`${cmd}: ${errorText(err)}`);
+    return undefined;
+  }
+}
+
+function loadArt(key) {
+  if (!key) return Promise.resolve(null);
+  if (!artCache.has(key)) {
+    artCache.set(key, tauriInvoke("read_local_art", { key }).then((url) => (typeof url === "string" && url ? url : null), () => null));
+  }
+  return artCache.get(key);
+}
+
+function artTile(key, glyph, cls) {
+  const tile = h("span", { class: `${cls} jx-noart` }, icon(glyph));
+  if (key) {
+    loadArt(key).then((url) => {
+      if (!url || !tile.isConnected) return;
+      const img = h("img", { class: cls, alt: "", src: url });
+      img.addEventListener("error", () => img.replaceWith(tile), { once: true });
+      tile.replaceWith(img);
+    });
+  }
+  return tile;
+}
+
+function renderIf(key, sig, render) {
+  if (sigs.get(key) === sig) return;
+  sigs.set(key, sig);
+  render();
+}
+
+function applySnapshot(next) {
+  if (next && typeof next === "object") onState(next);
+}
+
+function fmtClock(ms) {
+  if (!finite(ms) || ms <= 0) return "-";
+  return new Date(ms).toLocaleTimeString("en-GB");
+}
+
+function showDetail(spec, anchor) {
+  detailSpec = spec;
+  fillDetail();
+  if (detail.matches(":popover-open")) detail.hidePopover();
+  detail.showPopover();
+  place(detail, anchor, { side: "bottom", align: "start" });
+}
+
+function detailTick(step) {
+  const { ticked } = stepLists(snap);
+  const on = ticked.has(step.id);
+  return h(
+    "div",
+    { class: "jx-detail-foot" },
+    h("p", { class: "jx-detail-state" }, on ? "Ticked" : step.level <= (snap?.run?.level ?? 1) ? "Due now" : `Unlocks at level ${step.level}`),
+    h("button", { class: "sd-btn sd-btn-sm", type: "button", dataset: { detailTick: "" }, onclick: () => tickStep(step.id, !on) }, on ? "Untick" : "Tick"),
+  );
+}
+
+function fillDetail() {
+  if (!detailSpec || !game) return;
+  if (detailSpec.type === "area") {
+    const stop = game.stopById.get(detailSpec.id);
+    if (!stop) return;
+    const visited = snap?.run?.visitedAreas?.includes(stop.id);
+    const lines = [
+      stop.boss ? `Boss: ${stop.boss}` : null,
+      stop.reward ? `Permanent reward: ${stop.reward}` : null,
+      stop.waypoint ? "Waypoint in this area" : null,
+      stop.trial ? "Trial of Ascendancy here" : null,
+      ...(stop.quest ?? []).map((quest) => `Quest: ${quest}`),
+    ].filter(Boolean);
+    detail.replaceChildren(
+      h("h3", null, stop.name),
+      h("p", null, `${stop.group} · level ${stop.level}`),
+      lines.length ? h("ul", null, lines.map((line) => h("li", null, line))) : h("p", null, "No notes for this area."),
+      h("div", { class: "jx-detail-foot" }, h("p", { class: "jx-detail-state" }, snap?.run?.areaId === stop.id ? "You are here" : visited ? "Visited" : "Not visited yet")),
+    );
+    return;
+  }
+  const step = snap?.activeBuild?.steps?.find((entry) => entry.id === detailSpec.id);
+  if (!step) return;
+  const supports = (step.supports ?? []).map((support) => h("li", { class: "jx-detail-support" }, artTile(support.artKey, "bolt", "jx-ico jx-ico-sm"), support.name));
+  const mods = (step.mods ?? []).map((mod) => h("li", null, mod));
+  detail.replaceChildren(
+    h("h3", null, step.title),
+    h("p", null, [step.label, `level ${step.level}`, step.sub].filter(Boolean).join(" · ")),
+    supports.length ? h("ul", null, h("li", { class: "jx-detail-head" }, "Linked support gems"), supports) : null,
+    mods.length ? h("ul", null, h("li", { class: "jx-detail-head" }, "Wanted mods"), mods) : null,
+    detailTick(step),
+  );
+}
+
+function refreshDetail() {
+  if (!detail.matches(":popover-open") || detailSpec?.type !== "step") return;
+  const step = snap?.activeBuild?.steps?.find((entry) => entry.id === detailSpec.id);
+  const foot = detail.querySelector(".jx-detail-foot");
+  if (step && foot) foot.replaceWith(detailTick(step));
+}
+
+async function tickStep(stepId, on) {
+  applySnapshot(await call("tick_step", { stepId, on }));
+}
+
+function needAt(level) {
+  return level >= 100 ? 0 : game.xp[level] - game.xp[level - 1];
+}
+
+function buildRuler() {
+  const refs = { ticks: [], areas: [], steps: [], whens: [], counts: {} };
+  const steps = snap?.activeBuild?.steps ?? [];
+  const byLevel = new Map();
+  for (const stop of game.stops) {
+    if (!byLevel.has(stop.level)) byLevel.set(stop.level, []);
+    byLevel.get(stop.level).push(stop);
+  }
+  const stopLevels = [...byLevel.keys()].sort((a, b) => a - b);
+  const maxRows = Math.max(1, ...[...byLevel.values()].map((list) => list.length));
+
+  const areaLane = h("div", { class: "jx-ln", dataset: { lane: "areas" } });
+  stopLevels.forEach((level, index) => {
+    const span = Math.max(1, Math.min(101, stopLevels[index + 1] ?? 101) - level);
+    const rows = byLevel.get(level).map((stop) => {
+      const cap = h("span", { class: "jx-cap", style: { "--lines": 1 } }, h("span", { class: "jx-aname" }, stop.name));
+      if (stop.reward) cap.append(h("span", { class: "jx-tag", dataset: { tone: "success" }, role: "img", "aria-label": "Permanent reward", title: `Permanent reward: ${stop.reward}` }, icon("gift")));
+      const node = h(
+        "div",
+        { class: "jx-area", dataset: { area: stop.id, state: "next" } },
+        h("button", { class: "jx-hit jx-areabtn", type: "button", title: stop.name, onclick: (event) => showDetail({ type: "area", id: stop.id }, event.currentTarget) }, artTile(stop.artKey, "place", "jx-areaart"), cap),
+      );
+      refs.areas.push({ node, id: stop.id });
+      return h("div", { class: "jx-grow", style: { "--w": 24, "--wt": 44 } }, node);
+    });
+    areaLane.append(h("div", { class: "jx-group", style: { "--l": level, "--n": span } }, rows));
+  });
+
+  const laneEls = { areas: areaLane };
+  const need = { areas: Math.max(183, maxRows * 61), skills: 109, items: 144, passives: 80 };
+  for (const laneId of ["skills", "items", "passives"]) {
+    const laneSteps = steps.filter((step) => laneOf(step) === laneId);
+    const levels = new Map();
+    for (const step of laneSteps) {
+      if (!levels.has(step.level)) levels.set(step.level, []);
+      levels.get(step.level).push(step);
+    }
+    const lane = h("div", { class: "jx-ln", dataset: { lane: laneId } });
+    let most = 1;
+    for (const [level, list] of [...levels].sort((a, b) => a[0] - b[0])) {
+      most = Math.max(most, list.length);
+      const slot = h("div", { class: "jx-slot", style: { "--l": Math.min(Math.max(level, 1), 100) }, dataset: list.length > 1 ? { many: "" } : {} });
+      for (const step of list) {
+        const nameId = `t-${step.id}`;
+        const input = h("input", { class: "jx-cb-input", type: "checkbox", "aria-labelledby": nameId, onchange: () => tickStep(step.id, input.checked) });
+        const mark = h("span", { class: "jx-mk", "aria-hidden": "true" }, icon("check"));
+        const node = h(
+          "div",
+          { class: "jx-step", dataset: { step: step.id, state: "next" } },
+          h("button", { class: "jx-hit jx-stepbtn", type: "button", title: step.title, onclick: (event) => showDetail({ type: "step", id: step.id }, event.currentTarget) }, artTile(step.artKey, LANE_GLYPH[laneId], "jx-ico"), h("b", { class: "jx-sname", id: nameId }, step.title)),
+          h("label", { class: "jx-cb" }, input, mark),
+        );
+        refs.steps.push({ node, step, mark, input });
+        slot.append(node);
+      }
+      lane.append(slot);
+    }
+    if (most > 1) need[laneId] = Math.max(need[laneId], 12 + most * 42);
+    laneEls[laneId] = lane;
+  }
+
+  const timeLane = h("div", { class: "jx-ln", dataset: { lane: "time" } });
+  for (let level = 1; level <= 100; level++) {
+    const time = h("b", { class: "jx-time" });
+    const note = h("span", { class: "jx-time-note", hidden: true });
+    const deaths = h("span", { class: "jx-time-deaths", hidden: true });
+    const node = h("div", { class: "jx-when", style: { "--l": level }, dataset: { kind: "next" } }, time, h("span", { class: "jx-time-sub" }, note, deaths));
+    refs.whens[level] = { node, time, note, deaths };
+    timeLane.append(node);
+  }
+  laneEls.time = timeLane;
+
+  const ticks = h("div", { class: "jx-ticks" });
+  for (let level = 1; level <= 100; level++) {
+    const node = h("div", { class: "jx-tick", style: { "--l": level }, dataset: { l: level, when: "next" } }, h("b", null, level));
+    refs.ticks.push({ node, level });
+    ticks.append(node);
+  }
+  ticks.append(h("i", { class: "jx-doneline" }));
+
+  const labels = h("div", { class: "jx-labels" }, h("div", { class: "jx-corner" }, h("span", { class: "jx-lbl-name" }, "Level")));
+  for (const lane of LANES) {
+    const count = h("span", { class: "jx-lane-count" });
+    const bar = h("div", { class: "jx-lane-bar" }, h("i"));
+    refs.counts[lane.id] = { count, bar };
+    labels.append(h("div", { class: "jx-lbl", dataset: { laneLabel: lane.id } }, h("span", { class: "jx-lbl-name" }, icon(lane.glyph), lane.label), lane.id === "time" ? null : count, lane.id === "time" ? null : bar));
+  }
+
+  const rulerEl = h("div", { class: "jx-ruler" }, ticks, LANES.map((lane) => laneEls[lane.id]), h("i", { class: "jx-now" }));
+  const track = h("div", {
+    class: "jx-track",
+    style: {
+      "--pitch": `${PITCH}px`, "--inset": "2px", "--gap-x": "2px", "--gap-y": "1px", "--slot-pad": "3px", "--stack-icon": "26px", "--stack-gap": "4px",
+      "--areas-need": `${need.areas}px`, "--need-skills": `${need.skills}px`, "--need-items": `${need.items}px`, "--need-passives": `${need.passives}px`,
+    },
+  }, labels, rulerEl);
+
+  const left = tape.scrollLeft;
+  tape.replaceChildren(track);
+  tape.scrollLeft = left;
+  ruler = { ...refs, labels };
+  buildMap();
+}
+
+function buildMap() {
+  const map = $("jx-map");
+  for (const part of map.querySelectorAll(".jx-map-part")) part.remove();
+  game.parts.forEach((part, index) => {
+    const span = part.to - part.from + 1;
+    const node = h("div", { class: "jx-map-part", dataset: { alt: String(index % 2) }, style: { "--l": part.from, "--span": span } }, h("b", null, part.name), h("span", null, `${part.from} to ${part.to}`));
+    if (part.artKey) {
+      loadArt(part.artKey).then((url) => {
+        if (url) node.prepend(h("img", { src: url, alt: "" }));
+      });
+    }
+    map.prepend(node);
+  });
+}
+
+function updateRuler() {
+  const run = snap.run;
+  const level = run.level ?? 1;
+  const { stateOf } = stepLists(snap);
+  const visited = new Set(run.visitedAreas ?? []);
+  journey.style.setProperty("--at", level);
+
+  for (const { node, level: tickLevel } of ruler.ticks) {
+    setData(node, "when", tickLevel < level ? "past" : tickLevel === level ? "now" : "next");
+    node.toggleAttribute("data-xp", tickLevel >= run.safeRangeMin && tickLevel <= run.safeRangeMax);
+  }
+  for (const { node, id } of ruler.areas) setData(node, "state", id === run.areaId ? "now" : visited.has(id) ? "done" : "next");
+  const counts = { skills: [0, 0], items: [0, 0], passives: [0, 0] };
+  for (const { node, step, mark, input } of ruler.steps) {
+    const state = stateOf(step);
+    setData(node, "state", state);
+    setData(mark, "state", state);
+    input.checked = state === "done";
+    const lane = counts[laneOf(step)];
+    lane[1] += 1;
+    if (state === "done") lane[0] += 1;
+  }
+  const doneAreas = game.stops.filter((stop) => visited.has(stop.id)).length;
+  counts.areas = [doneAreas, game.stops.length];
+  for (const [laneId, [done, total]] of Object.entries(counts)) {
+    const { count, bar } = ruler.counts[laneId];
+    setText(count, `${done} of ${total}`);
+    bar.style.setProperty("--p", total ? done / total : 0);
+  }
+
+  const times = new Map((run.levelTimes ?? []).map((entry) => [entry.level, entry]));
+  for (let l = 1; l <= 100; l++) {
+    const { node, time, note, deaths } = ruler.whens[l];
+    const entry = times.get(l);
+    let kind = "next";
+    let text = "-";
+    let noteText = "";
+    if (l === level) {
+      kind = "now";
+      text = entry ? duration(entry.secs) : "now";
+      noteText = entry ? "now" : "";
+    } else if (l < level) {
+      kind = "past";
+      text = entry?.done ? duration(entry.secs) : "-";
+    } else if (finite(run.xpPerHour) && run.xpPerHour > 0 && l < 100) {
+      text = `~${duration((needAt(l) / run.xpPerHour) * 3600)}`;
+      noteText = "estimate";
+    }
+    setData(node, "kind", kind);
+    setText(time, text);
+    setText(note, noteText);
+    note.hidden = !noteText;
+    const died = entry?.deaths ?? 0;
+    setText(deaths, died ? `${died} ${died === 1 ? "death" : "deaths"}` : "");
+    deaths.hidden = !died;
+  }
+}
+
+function viewLevels() {
+  const gutter = ruler?.labels.offsetWidth ?? 0;
+  const first = tape.scrollLeft / PITCH + 1;
+  const width = Math.max(1, (tape.clientWidth - gutter) / PITCH);
+  return { first, width };
+}
+
+function syncView() {
+  if (!ruler) return;
+  const { first, width } = viewLevels();
+  const map = $("jx-map");
+  map.style.setProperty("--view-x", `${Math.max(0, (first - 1)).toFixed(2)}%`);
+  map.style.setProperty("--view-w", `${Math.min(100, width).toFixed(2)}%`);
+  const level = snap?.run?.level ?? 1;
+  const back = $("jx-back");
+  const hidden = level >= first - 0.5 && level <= first + width - 0.5;
+  back.hidden = hidden;
+  if (!hidden) {
+    setText(back, `Back to level ${level}`);
+    back.dataset.side = level < first ? "left" : "right";
+  }
+}
+
+function scrollToLevel(level, smooth) {
+  if (!ruler || !tape.clientWidth) return;
+  const { width } = viewLevels();
+  const target = (Math.min(Math.max(level, 1), 100) - 1) * PITCH - ((width - 1) * PITCH) / 2;
+  const max = tape.scrollWidth - tape.clientWidth;
+  tape.scrollTo({ left: Math.min(Math.max(0, target), Math.max(0, max)), behavior: smooth ? "smooth" : "auto" });
+}
+
+function flushCenter() {
+  if (!pendingCenter || !ruler || !tape.clientWidth) return;
+  pendingCenter = false;
+  scrollToLevel(snap?.run?.level ?? 1, false);
+  syncView();
+}
+
+function miniRow({ state, first, glyph, artKey, title, sub, away, detailSpec: spec, step, ticked }) {
+  const lead = step && state !== "next"
+    ? (() => {
+        const input = h("input", { class: "jx-cb-input", type: "checkbox", "aria-label": `Tick ${title}`, onchange: () => tickStep(step.id, input.checked) });
+        input.checked = Boolean(ticked);
+        return h("label", { class: "jx-cb" }, input, h("span", { class: "jx-mk", dataset: { state }, "aria-hidden": "true" }, icon("check")));
+      })()
+    : h("span", { class: "jx-cell" }, h("span", { class: "jx-mk", dataset: { state }, "aria-hidden": "true" }, icon("check")));
+  const main = h(
+    "button",
+    { class: "jx-hit jx-mainbtn", type: "button", onclick: (event) => spec && showDetail(spec, event.currentTarget) },
+    artTile(artKey, glyph, "jx-ico"),
+    h("span", { class: "jx-txt" }, h("b", null, title), h("span", null, sub)),
+    away,
+  );
+  return h("li", { class: "jx-mini", dataset: first ? { state, first: "" } : { state } }, lead, main);
+}
+
+function awayNode(level, now) {
+  const gap = level - now;
+  return h("span", { class: "jx-away" }, gap > 0 ? [num(gap), h("small", null, gap === 1 ? "level" : "levels")] : [`Lv ${level}`]);
+}
+
+function renderStage() {
+  const run = snap.run;
+  const level = run.level ?? 1;
+  const part = partFor(game, level);
+  const lists = stepLists(snap);
+  const stop = game.stopById.get(run.areaId);
+
+  setText($("jx-level"), String(level));
+  const ctl = $("jx-lvl-ctl");
+  ctl.hidden = run.levelSource === "log";
+  $("lvl-auto").hidden = run.levelSource !== "manual";
+  setText($("jx-part"), part ? `${part.name} · ${part.note}` : "Act");
+  setText($("jx-zone"), run.areaName ?? (run.hasRealEvents ? "Unknown area" : "No area yet"));
+
+  const partIndex = Math.max(0, game.parts.indexOf(part));
+  renderIf("pips", `${game.parts.length}:${partIndex}`, () => {
+    $("jx-pips").replaceChildren(...game.parts.map((entry, index) => h("i", { dataset: { when: index < partIndex ? "past" : index === partIndex ? "now" : "next" }, title: entry.name })));
+  });
+  setText($("jx-pips-label"), part ? `${part.name} · ${partIndex + 1} of ${game.parts.length}` : "");
+
+  const needed = run.xpNeededInLevel || 0;
+  const have = run.projectedXpInLevel ?? 0;
+  const ratio = needed > 0 ? Math.min(1, Math.max(0, have / needed)) : 0;
+  setText($("jx-xp-text"), needed > 0 ? `${num(have)} / ${num(needed)}` : level >= 100 ? "Max level" : "-");
+  $("jx-xp-bar").style.setProperty("--p", ratio);
+  $("jx-xp-bar").setAttribute("aria-valuenow", String(Math.round(ratio * 100)));
+  setText($("jx-xph"), compact(run.xpPerHour));
+  setText($("jx-ttl"), duration(run.ttlSecs));
+  setText($("jx-range"), finite(run.safeRangeMin) ? `${run.safeRangeMin} to ${run.safeRangeMax}` : "-");
+  const penalty = run.xpPenaltyPct ?? 100;
+  const badge = $("jx-penalty");
+  setText(badge, `${penalty}% XP`);
+  setData(badge, "tone", penalty < 100 ? "pending" : "success");
+  setText($("jx-sess"), duration(run.sessionSecs));
+  setText($("jx-deaths"), String(run.deaths ?? 0));
+
+  const used = lists.steps.filter((step) => step.kind === "skill" && lists.ticked.has(step.id) && step.level <= level);
+  renderIf("inuse", used.map((step) => step.id).join(), () => {
+    $("jx-inuse").replaceChildren(...(used.length ? used.slice(0, 10).map((step) => h("span", { title: step.title }, artTile(step.artKey, "bolt", "jx-ico"))) : [h("span", { class: "jx-faint" }, "None ticked yet")]));
+  });
+
+  renderIf("donow", lists.due.map((step) => `${step.id}`).join(), () => {
+    $("jx-donow").replaceChildren(...lists.due.map((step) => miniRow({ state: "due", first: false, glyph: LANE_GLYPH[laneOf(step)], artKey: step.artKey, title: step.title, sub: `${step.label} · level ${step.level}`, away: awayNode(step.level, level), detailSpec: { type: "step", id: step.id }, step, ticked: false })));
+  });
+  setText($("jx-donow-n"), lists.due.length ? String(lists.due.length) : "");
+  $("jx-donow-none").hidden = lists.due.length > 0;
+  $("jx-donow").hidden = lists.due.length === 0;
+  $("jx-donow-box").toggleAttribute("data-empty", lists.due.length === 0);
+  $("tick-all").hidden = lists.due.length === 0;
+
+  const upcoming = [
+    ...lists.upcoming.map((step) => ({ key: step.id, level: step.level, step })),
+    ...game.stops.filter((entry) => entry.level > level && !(run.visitedAreas ?? []).includes(entry.id)).map((entry) => ({ key: entry.id, level: entry.level, stop: entry })),
+  ].sort((a, b) => a.level - b.level).slice(0, 3);
+  renderIf("next", `${level}:${upcoming.map((entry) => entry.key).join()}`, () => {
+    $("jx-next").replaceChildren(...upcoming.map((entry, index) => entry.step
+      ? miniRow({ state: "next", first: index === 0, glyph: LANE_GLYPH[laneOf(entry.step)], artKey: entry.step.artKey, title: entry.step.title, sub: `${entry.step.label} · level ${entry.step.level}`, away: awayNode(entry.level, level), detailSpec: { type: "step", id: entry.step.id }, step: entry.step })
+      : miniRow({ state: "next", first: index === 0, glyph: "place", artKey: entry.stop.artKey, title: entry.stop.name, sub: `${entry.stop.group} · level ${entry.stop.level}`, away: awayNode(entry.level, level), detailSpec: { type: "area", id: entry.stop.id } })));
+    if (!upcoming.length) $("jx-next").replaceChildren(h("li", { class: "jx-none" }, "Nothing planned"));
+  });
+
+  const ticks = snap.progress?.tickedStepIds ?? [];
+  const recent = ticks.map((id) => lists.steps.find((step) => step.id === id)).filter((step) => step && step.level <= level).slice(-2).reverse();
+  renderIf("before", recent.map((step) => step.id).join(), () => {
+    $("jx-before").replaceChildren(...(recent.length
+      ? recent.map((step) => miniRow({ state: "done", first: false, glyph: LANE_GLYPH[laneOf(step)], artKey: step.artKey, title: step.title, sub: `${step.label} · level ${step.level}`, away: awayNode(step.level, level), detailSpec: { type: "step", id: step.id }, step, ticked: true }))
+      : [h("li", { class: "jx-none" }, "Nothing ticked yet")]));
+  });
+
+  const atlasOn = level >= game.atlasFrom;
+  $("jx-atlas").hidden = !atlasOn;
+  if (atlasOn) {
+    const counts = snap.progress?.atlasCounts ?? {};
+    renderIf("atlas", game.atlas.map((tree) => `${tree.id}:${counts[tree.id] ?? 0}`).join(), () => {
+      $("jx-atlas-rows").replaceChildren(...game.atlas.map((tree) => {
+        const count = counts[tree.id] ?? 0;
+        const step = (delta, glyph, label) => h("button", { class: "sd-btn sd-btn-icon sd-btn-sm jx-step-btn", type: "button", "aria-label": `${label} ${tree.name}`, onclick: async () => applySnapshot(await call("set_atlas", { treeId: tree.id, delta })) }, icon(glyph));
+        return h("div", { class: "jx-atlas-row" }, h("div", { class: "jx-atlas-name" }, h("b", null, tree.name), h("span", { class: "jx-atlas-count" }, `${count} of ${tree.notables}`), h("div", { class: "jx-atlas-bar", style: { "--p": tree.notables ? Math.min(1, count / tree.notables) : 0 } }, h("i"))), step(-1, "minus", "Remove point from"), step(1, "plus", "Add point to"));
+      }));
+    });
+  }
+
+  const key = stop?.artKey ?? null;
+  if (key !== posterKey) {
+    posterKey = key;
+    const poster = $("jx-poster");
+    poster.hidden = true;
+    loadArt(key).then((url) => {
+      if (posterKey === key && url) {
+        poster.src = url;
+        poster.hidden = false;
+      }
+    });
+  }
+
+  const map = $("jx-map");
+  map.setAttribute("aria-valuenow", String(level));
+  map.style.setProperty("--at", level);
+  setText($("jx-map-level"), String(level));
+}
+
+function renderChrome() {
+  const run = snap.run;
+  const health = snap.health;
+  const reading = Boolean(health.watching && health.clientLogFound);
+  for (const id of ["watch-status", "sb-watch"]) {
+    setText($(id), reading ? "Reading Client.txt" : "Waiting for log");
+    setData($(id), "tone", reading ? "success" : "pending");
+  }
+  setText($("m-patch"), run.patch ?? "-");
+  setText($("m-log"), fmtClock(health.lastReadTsMs));
+  const build = snap.activeBuild;
+  setText($("build-btn-name"), build?.name ?? "No build selected");
+  setText($("build-btn-sub"), build ? [build.author, build.ascendancy].filter(Boolean).join(" · ") : "Choose a build");
+  setText($("sb-build"), run.buildLoadedName ?? (build ? "selected" : "none"));
+  setText($("sb-filter"), run.filterLoadedId ? `${run.filterLoadedId}${run.filterLoadedOk === false ? " (failed)" : ""}` : "none");
+  const log = run.recentLog ?? [];
+  const latest = log[log.length - 1];
+  setText($("sb-last"), latest ? `${latest.ts} ${latest.text}` : "No log line yet");
+}
+
+function overlayState() {
+  return overlayCfg ?? snap?.overlay ?? null;
+}
+
+async function saveOverlay(next) {
+  overlayCfg = next;
+  renderOverlay();
+  const saved = await call("set_overlay_config", { config: next });
+  if (saved) {
+    overlayCfg = saved;
+    renderOverlay();
+  }
+}
+
+let stageDrag = null;
+const stageNodes = new Map();
+
+function buildOverlayView() {
+  const stage = $("pw-stage");
+  for (const widget of WIDGETS) {
+    const node = createWidgetNode(widget.id, widget.label);
+    stageNodes.set(widget.id, node);
+    stage.append(node);
+  }
+  stageDrag = attachDrag(stage, {
+    canDrag: () => Boolean(overlayState()),
+    reference: () => ({ w: 1920, h: 1080 }),
+    snapOn: () => Boolean(overlayState()?.snapGrid),
+    onCommit: (id, x, y) => saveOverlay(withWidget(overlayState(), id, { x, y })),
+  });
+  $("ov-toggles").append(...WIDGETS.map((widget) => h("label", { class: "sd-check" }, h("input", { type: "checkbox", role: "switch", dataset: { widget: widget.id }, onchange: (event) => saveOverlay(withWidget(overlayState(), widget.id, { enabled: event.target.checked })) }), widget.label)));
+  $("ov-presets").append(...Object.entries(PRESETS).map(([key, preset]) => h("button", { class: "sd-btn sd-btn-sm", type: "button", onclick: () => saveOverlay(applyPreset(overlayState(), key)) }, preset.label)));
+
+  $("ov-visible").addEventListener("change", async (event) => {
+    const cfg = await call("set_overlay_visible", { visible: event.target.checked });
+    if (cfg) overlayCfg = cfg;
+    renderOverlay();
+  });
+  $("ov-edit").addEventListener("change", async (event) => {
+    const cfg = await call("set_overlay_edit_mode", { editMode: event.target.checked });
+    if (cfg) overlayCfg = cfg;
+    renderOverlay();
+  });
+  $("ov-snap").addEventListener("change", (event) => saveOverlay({ ...overlayState(), snapGrid: event.target.checked }));
+  let timer = 0;
+  $("ov-opacity").addEventListener("input", (event) => {
+    const opacity = Number(event.target.value);
+    setText($("ov-opacity-out"), `${opacity}%`);
+    stage.style.setProperty("--alpha", opacity / 100);
+    clearTimeout(timer);
+    timer = setTimeout(() => saveOverlay({ ...overlayState(), opacity }), 120);
+  });
+}
+
+function renderOverlay() {
+  const cfg = overlayState();
+  if (!cfg || !game || !snap) return;
+  const stage = $("pw-stage");
+  stage.style.setProperty("--alpha", cfg.opacity / 100);
+  let shown = 0;
+  for (const widget of WIDGETS) {
+    const node = stageNodes.get(widget.id);
+    const state = cfg.widgets?.[widget.id] ?? { enabled: false, x: 0, y: 0 };
+    node.hidden = !state.enabled;
+    if (state.enabled) shown += 1;
+    if (!stageDrag.isDragging(widget.id)) placeWidgetNode(node, state);
+    fillWidget(node, widget.id, snap, game);
+    const toggle = document.querySelector(`#ov-toggles input[data-widget="${widget.id}"]`);
+    if (toggle) toggle.checked = Boolean(state.enabled);
+  }
+  setText($("ov-widgets-meta"), `${shown} of ${WIDGETS.length} shown`);
+  $("ov-visible").checked = Boolean(cfg.visible);
+  $("ov-edit").checked = Boolean(cfg.editMode);
+  $("ov-snap").checked = Boolean(cfg.snapGrid);
+  if (document.activeElement !== $("ov-opacity")) $("ov-opacity").value = String(cfg.opacity);
+  setText($("ov-opacity-out"), `${cfg.opacity}%`);
+}
+
+function gradeView(grade) {
+  if (!grade) return h("p", { class: "pw-empty" }, "Not a PoE2 item.");
+  const missing = (grade.matchedMods ?? []).filter((mod) => !mod.matched).length;
+  return h(
+    "div",
+    { class: "pw-grade-card" },
+    h("div", { class: "pw-grade-head" }, h("b", null, grade.name || grade.base), h("span", { class: "sd-badge", dataset: { tone: grade.verdict === "Upgrade" ? "success" : grade.verdict === "Low match" ? "danger" : "pending" } }, `${grade.verdict} ${grade.scorePct}%`)),
+    h("p", { class: "pw-meta" }, [grade.rarity, grade.base, grade.itemClass, `item level ${grade.itemLevel}`, grade.slot].filter(Boolean).join(" · ")),
+    h("ul", { class: "pw-mods" }, (grade.matchedMods ?? []).map((mod) => h("li", { dataset: { matched: String(mod.matched) } }, mod.matched ? `${mod.actual || mod.target}` : `Missing: ${mod.target}`))),
+    h("p", { class: "pw-meta" }, `${(grade.matchedMods ?? []).length - missing} matched, ${missing} missing`),
+  );
+}
+
+function mountGrader(slot) {
+  const input = h("textarea", { class: "pw-paste", rows: 5, placeholder: "Paste item text copied with Ctrl+C", "aria-label": "Item text" });
+  const result = h("div", { class: "pw-grade", "aria-live": "polite" });
+  const show = (grade) => result.replaceChildren(gradeView(grade));
+  const run = async (cmd, args) => {
+    const grade = await call(cmd, args);
+    if (grade !== undefined) show(grade);
+  };
+  slot.append(
+    h("div", { class: "pw-stack" },
+      h("div", { class: "sd-actions" },
+        h("button", { class: "sd-btn sd-btn-primary", type: "button", onclick: () => run("grade_clipboard") }, "Grade Clipboard Now"),
+        h("button", { class: "sd-btn", type: "button", onclick: () => input.value.trim() && run("grade_item_text", { raw: input.value }) }, "Grade pasted text")),
+      input,
+      result),
+  );
+  graders.push(show);
+  if (snap?.lastGradedItem) show(snap.lastGradedItem);
+}
+
+function syncGrade(grade) {
+  const sig = JSON.stringify(grade ?? null);
+  if (sig === lastGradeSig) return;
+  lastGradeSig = sig;
+  if (grade) for (const show of graders) show(grade);
+}
+
+function renderVetting() {
+  const vetting = snap.vetting;
+  const seen = vetting.signals.filter((signal) => signal.count > 0).length;
+  setText($("vt-signals-meta"), `${seen} of ${vetting.signals.length} seen`);
+  renderIf("signals", JSON.stringify(vetting.signals), () => {
+    $("vt-grid").replaceChildren(...vetting.signals.map((signal) => h(
+      "article",
+      { class: "pw-signal", dataset: { seen: String(signal.count > 0) } },
+      h("h3", null, signal.label),
+      h("span", { class: "sd-badge", dataset: { tone: signal.count > 0 ? "success" : "pending" } }, signal.count > 0 ? `Seen (${num(signal.count)})` : "Not seen yet"),
+      signal.sample ? h("code", { class: "pw-sample" }, signal.sample) : null,
+    )));
+  });
+  const feed = [...(snap.run.recentLog ?? [])].reverse();
+  renderIf("feed", JSON.stringify(feed), () => {
+    $("vt-feed").replaceChildren(...(feed.length ? feed.map((line) => h("li", null, h("time", null, line.ts), h("code", null, `${line.kind}: ${line.text}`))) : [h("li", { class: "pw-empty" }, "No parsed lines yet")]));
+  });
+  const unmatched = vetting.unmatchedSystemLines ?? [];
+  setText($("vt-unmatched-n"), `${unmatched.length}`);
+  renderIf("unmatched", JSON.stringify(unmatched), () => {
+    $("vt-unmatched").replaceChildren(...(unmatched.length ? [...unmatched].reverse().map((line) => h("li", null, h("time", null, line.ts), h("code", null, line.text))) : [h("li", { class: "pw-empty" }, "Every system line matched a parser")]));
+  });
+}
+
+const dirtyInputs = new Set();
+
+function syncInput(id, value) {
+  const node = $(id);
+  if (document.activeElement === node || dirtyInputs.has(id)) return;
+  node.value = value ?? "";
+}
+
+function status(id, ok, yes, no) {
+  const node = $(id);
+  setText(node, ok ? yes : no);
+  setData(node, "tone", ok ? "success" : "pending");
+}
+
+function renderSettings() {
+  const { settings, health } = snap;
+  syncInput("st-game", settings.gameDir);
+  syncInput("st-docs", settings.docsDir);
+  syncInput("st-pob", settings.pobDir);
+  syncInput("st-data", settings.dataDir);
+  status("st-game-health", health.clientLogFound, "Client.txt found", "Client.txt not found");
+  status("st-docs-health", health.configIniFound, "poe2_production_Config.ini found", "poe2_production_Config.ini not found");
+  status("st-dialogue-health", health.dialogueToChatOn, "output_all_dialogue_to_chat is on", "output_all_dialogue_to_chat is off");
+  status("st-pob-health", health.pobCount > 0, `${health.pobCount} PoB2 builds found`, "No PoB2 builds found");
+  status("st-data-health", true, health.artPackCount ? `${health.artPackCount} local art files` : "No local art pack", "");
+  $("st-watch").checked = Boolean(settings.watch);
+  $("st-clip").checked = Boolean(settings.clipboardGrade);
+  const upload = settings.upload;
+  $("sy-enabled").checked = Boolean(upload.enabled);
+  syncInput("sy-server", upload.server);
+  for (const [key] of GROUPS) {
+    const box = document.querySelector(`#sy-groups input[data-group="${key}"]`);
+    if (box) box.checked = Boolean(upload.groups?.[key]);
+  }
+}
+
+function renderUpdater() {
+  if (!updater) return;
+  setText($("up-version"), `Version ${updater.version}${updater.isDev ? " (development build)" : ""}`);
+  for (const button of $("up-track").querySelectorAll("button")) button.setAttribute("aria-pressed", String(button.dataset.track === updater.track));
+  const offer = updater.offerVersion;
+  $("up-install").hidden = !offer;
+  $("up-install").disabled = Boolean(updater.installing);
+  setText($("up-install"), updater.installing ? "Installing" : offer ? `Install ${offer}` : "Install update");
+  $("up-check").disabled = Boolean(updater.checking);
+  const rows = [
+    ["Track", updater.track ?? "-"],
+    ["Latest", updater.latestFeedVersion ?? "not checked"],
+    ["Status", updater.checking ? "Checking" : updater.installing ? "Installing" : offer ? `Version ${offer} available` : "Up to date or not checked"],
+    updater.error ? ["Error", updater.error] : null,
+  ].filter(Boolean);
+  $("up-info").replaceChildren(...rows.map(([name, value]) => h("div", null, h("dt", null, name), h("dd", null, value))));
+  setText($("up-notes"), offer ? updater.offerNotes ?? "" : "");
+}
+
+function renderBuilds() {
+  const builds = snap.builds ?? [];
+  const active = snap.activeBuild?.id ?? snap.progress?.selectedBuildId;
+  $("builds-empty").hidden = builds.length > 0;
+  renderIf("builds", JSON.stringify([builds.map((build) => build.id), active]), () => {
+    $("builds-list").replaceChildren(...builds.map((build) => h(
+      "li",
+      { class: "pw-build", dataset: { active: String(build.id === active) } },
+      h("div", { class: "pw-build-main" },
+        h("b", null, build.name),
+        h("span", null, [build.author, build.ascendancy, `${build.skillCount} skills`, `${build.itemCount} items`, `${build.passiveCount} passives`].filter(Boolean).join(" · "))),
+      h("span", { class: "sd-badge" }, build.format === "pob2" ? "Path of Building 2" : "Build Planner"),
+      h("button", { class: "sd-btn sd-btn-sm", type: "button", disabled: build.id === active, onclick: async () => {
+        const next = await call("select_build", { buildId: build.id });
+        if (next) {
+          applySnapshot(next);
+          closeDialog("builds");
+        }
+      } }, build.id === active ? "In use" : "Use"),
+    )));
+  });
+}
+
+function onState(next) {
+  snap = next;
+  overlayCfg = next.overlay;
+  updater = next.updater ?? updater;
+  if (!game) {
+    loadGame();
+    renderChrome();
+    renderSettings();
+    renderBuilds();
+    renderVetting();
+    renderUpdater();
+    return;
+  }
+  const art = next.health.artPackCount;
+  if (lastArtCount !== null && art !== lastArtCount) {
+    artCache.clear();
+    builtKey = "";
+    posterKey = null;
+    sigs.clear();
+  }
+  lastArtCount = art;
+  const key = `${game.patch}|${(next.activeBuild?.steps ?? []).map((step) => step.id).join()}|${art}`;
+  if (key !== builtKey) {
+    builtKey = key;
+    buildRuler();
+    pendingCenter = true;
+  }
+  renderChrome();
+  renderStage();
+  updateRuler();
+  const level = next.run.level ?? 1;
+  if (level !== lastLevel) {
+    if (lastLevel !== null && !pendingCenter) {
+      if (tape.clientWidth) scrollToLevel(level, true);
+      else pendingCenter = true;
+    }
+    lastLevel = level;
+  }
+  flushCenter();
+  syncView();
+  refreshDetail();
+  renderOverlay();
+  renderVetting();
+  renderSettings();
+  renderUpdater();
+  renderBuilds();
+  syncGrade(next.lastGradedItem);
+}
+
+async function loadGame() {
+  if (gamePending) return;
+  gamePending = true;
+  const data = await call("get_game_data");
+  gamePending = false;
+  if (!data) return;
+  game = indexGame(data);
+  if (snap) onState(snap);
+}
+
+function route() {
+  const view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "journey";
+  document.body.dataset.view = view;
+  journey.hidden = view !== "journey";
+  $("content").hidden = view === "journey";
+  for (const page of document.querySelectorAll(".pw-page")) page.hidden = page.dataset.page !== view;
+  for (const link of document.querySelectorAll("[data-nav]")) {
+    if (link.dataset.nav === view) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  if (view === "journey") requestAnimationFrame(() => {
+    flushCenter();
+    syncView();
+  });
+}
+
+function bindJourney() {
+  $("tick-all").addEventListener("click", async () => applySnapshot(await call("tick_all_due")));
+  const setLevel = async (level) => applySnapshot(await call("set_manual_level", { level }));
+  $("lvl-down").addEventListener("click", () => setLevel(Math.max(1, (snap?.run?.level ?? 1) - 1)));
+  $("lvl-up").addEventListener("click", () => setLevel(Math.min(100, (snap?.run?.level ?? 1) + 1)));
+  $("lvl-auto").addEventListener("click", () => setLevel(null));
+  $("jx-back").addEventListener("click", () => scrollToLevel(snap?.run?.level ?? 1, true));
+
+  tape.addEventListener("wheel", (event) => {
+    if (event.ctrlKey) return;
+    event.preventDefault();
+    tape.scrollLeft += event.deltaX + event.deltaY;
+  }, { passive: false });
+  tape.addEventListener("scroll", () => requestAnimationFrame(syncView), { passive: true });
+
+  let pan = null;
+  let suppress = false;
+  tape.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || event.target.closest("label, input")) return;
+    pan = { x: event.clientX, left: tape.scrollLeft, moved: false, id: event.pointerId };
+  });
+  tape.addEventListener("pointermove", (event) => {
+    if (!pan) return;
+    const dx = event.clientX - pan.x;
+    if (!pan.moved && Math.abs(dx) > 5) {
+      pan.moved = true;
+      tape.dataset.panning = "";
+      tape.setPointerCapture(pan.id);
+    }
+    if (pan.moved) tape.scrollLeft = pan.left - dx;
+  });
+  const endPan = () => {
+    if (pan?.moved) {
+      suppress = true;
+      setTimeout(() => (suppress = false), 0);
+    }
+    delete tape.dataset.panning;
+    pan = null;
+  };
+  tape.addEventListener("pointerup", endPan);
+  tape.addEventListener("pointercancel", endPan);
+  tape.addEventListener("click", (event) => {
+    if (suppress) {
+      event.stopPropagation();
+      event.preventDefault();
+    }
+  }, true);
+
+  const map = $("jx-map");
+  const jump = (event) => {
+    const box = map.getBoundingClientRect();
+    scrollToLevel(Math.round(((event.clientX - box.left) / box.width) * 100 + 0.5), false);
+  };
+  map.addEventListener("pointerdown", (event) => {
+    map.setPointerCapture(event.pointerId);
+    jump(event);
+    const move = (step) => jump(step);
+    const stop = () => {
+      map.removeEventListener("pointermove", move);
+      map.removeEventListener("pointerup", stop);
+      map.removeEventListener("pointercancel", stop);
+    };
+    map.addEventListener("pointermove", move);
+    map.addEventListener("pointerup", stop);
+    map.addEventListener("pointercancel", stop);
+  });
+  map.addEventListener("keydown", (event) => {
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const { first, width } = viewLevels();
+    scrollToLevel(Math.round(first + width / 2) + step * 4, false);
+  });
+}
+
+function bindChrome() {
+  for (const node of document.querySelectorAll("[data-icon-btn]")) node.append(icon(node.dataset.iconBtn));
+  $("banner-close").addEventListener("click", () => {
+    $("banner").hidden = true;
+  });
+  $("scan-btn").addEventListener("click", async () => {
+    const button = $("scan-btn");
+    button.disabled = true;
+    applySnapshot(await call("ingest_now"));
+    button.disabled = false;
+  });
+  window.addEventListener("hashchange", route);
+  window.addEventListener("resize", () => requestAnimationFrame(syncView));
+}
+
+function bindVetting() {
+  $("vt-export-btn").addEventListener("click", async () => {
+    const path = await call("export_vetting_report");
+    if (typeof path === "string") {
+      setText($("vt-export-path"), `Saved to ${path}`);
+      toast("Vetting report saved", { tone: "success" });
+    }
+  });
+  mountGrader($("vt-grader-slot"));
+  mountGrader($("builds-grader-slot"));
+}
+
+function bindSettings() {
+  for (const id of ["st-game", "st-docs", "st-pob", "st-data", "sy-server"]) $(id).addEventListener("input", () => dirtyInputs.add(id));
+  const patchSettings = async (patch) => applySnapshot(await call("set_settings", { patch }));
+  const upload = () => ({ ...snap.settings.upload, groups: { ...snap.settings.upload.groups } });
+
+  $("st-discover").addEventListener("click", async () => {
+    const found = await call("discover_paths");
+    if (!found) return;
+    const fill = (id, value) => {
+      if (value) {
+        $(id).value = value;
+        dirtyInputs.add(id);
+      }
+    };
+    fill("st-game", found.gameDir);
+    fill("st-docs", found.docsDir);
+    fill("st-pob", found.pobDir);
+    toast("Folders detected. Review them, then save.");
+  });
+  $("st-save").addEventListener("click", async () => {
+    const value = (id) => $(id).value.trim() || null;
+    const patch = { gameDir: value("st-game"), docsDir: value("st-docs"), pobDir: value("st-pob") };
+    if (value("st-data")) patch.dataDir = value("st-data");
+    for (const id of ["st-game", "st-docs", "st-pob", "st-data"]) dirtyInputs.delete(id);
+    await patchSettings(patch);
+    toast("Paths saved", { tone: "success" });
+  });
+  $("st-watch").addEventListener("change", (event) => patchSettings({ watch: event.target.checked }));
+  $("st-clip").addEventListener("change", (event) => patchSettings({ clipboardGrade: event.target.checked }));
+
+  let armed = 0;
+  $("st-reset").addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    if (!armed) {
+      setText(button, "Click again to reset progress");
+      armed = setTimeout(() => {
+        armed = 0;
+        setText(button, "Reset local progress");
+      }, 4000);
+      return;
+    }
+    clearTimeout(armed);
+    armed = 0;
+    setText(button, "Reset local progress");
+    applySnapshot(await call("reset_progress"));
+    toast("Local progress reset", { tone: "success" });
+  });
+
+  $("sy-enabled").addEventListener("change", (event) => patchSettings({ upload: { ...upload(), enabled: event.target.checked } }));
+  $("sy-server").addEventListener("change", async (event) => {
+    dirtyInputs.delete("sy-server");
+    await patchSettings({ upload: { ...upload(), server: event.target.value.trim() } });
+  });
+  $("sy-groups").append(...GROUPS.map(([key, label]) => h("label", { class: "sd-check" }, h("input", {
+    type: "checkbox",
+    role: "switch",
+    dataset: { group: key },
+    onchange: (event) => {
+      const next = upload();
+      next.groups[key] = event.target.checked;
+      patchSettings({ upload: next });
+    },
+  }), label)));
+
+  const setStatus = (next) => {
+    if (next) {
+      updater = next;
+      renderUpdater();
+    }
+  };
+  $("up-check").addEventListener("click", async () => setStatus(await call("update_check")));
+  $("up-track").addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-track]");
+    if (button) setStatus(await call("update_set_track", { track: button.dataset.track }));
+  });
+  $("up-install").addEventListener("click", async () => {
+    await call("update_install");
+  });
+}
+
+async function boot() {
+  init();
+  bindChrome();
+  bindJourney();
+  bindSettings();
+  buildOverlayView();
+  bindVetting();
+  route();
+  if (!window.__TAURI__?.core?.invoke) showError("The Tauri bridge is missing. Open Pathway through the desktop app.");
+  await tauriListen("pathway:state", onState);
+  await tauriListen("pathway:overlay", (cfg) => {
+    overlayCfg = cfg;
+    renderOverlay();
+  });
+  await tauriListen("pathway:item-graded", (grade) => {
+    syncGrade(grade);
+  });
+  await tauriListen("pathway:updater", (status) => {
+    updater = status;
+    renderUpdater();
+  });
+  const [data, state] = await Promise.all([call("get_game_data"), call("app_state")]);
+  if (data) game = indexGame(data);
+  if (state) onState(state);
+}
+
+boot();
