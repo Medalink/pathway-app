@@ -126,6 +126,10 @@ pub struct HealthInfo {
     pub client_log_path: Option<String>,
     pub dialogue_to_chat_on: bool,
     pub config_ini_found: bool,
+    #[serde(default)]
+    pub config_filter_id: Option<String>,
+    #[serde(default)]
+    pub local_filters: Vec<String>,
     pub build_count: u32,
     pub pob_count: u32,
     pub art_pack_count: u32,
@@ -316,6 +320,7 @@ pub struct RunState {
 pub enum BuildFormat {
     Build,
     Pob2,
+    Maxroll,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -330,6 +335,10 @@ pub struct BuildSummary {
     pub skill_count: u32,
     pub item_count: u32,
     pub passive_count: u32,
+    #[serde(default)]
+    pub imported: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -366,6 +375,21 @@ pub struct BuildStep {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct VendorRegex {
+    pub label: String,
+    pub pattern: String,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LootFilterRef {
+    pub label: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ActiveBuild {
     pub id: String,
     pub name: String,
@@ -374,6 +398,10 @@ pub struct ActiveBuild {
     pub ascendancy: String,
     pub ascendancy_art_key: Option<String>,
     pub steps: Vec<BuildStep>,
+    #[serde(default)]
+    pub vendor_regexes: Vec<VendorRegex>,
+    #[serde(default)]
+    pub loot_filters: Vec<LootFilterRef>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -387,6 +415,8 @@ pub struct ProgressState {
     pub manual_level_override: Option<u8>,
     pub manual_level_set_ms: Option<i64>,
     pub recent_keys: Vec<String>,
+    pub custom_vendor_regexes: BTreeMap<String, String>,
+    pub custom_loot_filters: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -406,6 +436,8 @@ pub struct OverlayConfig {
     pub edit_mode: bool,
     pub opacity: u8,
     pub snap_grid: bool,
+    pub vendor_town_only: bool,
+    pub auto_copy_vendor_in_town: bool,
     pub widgets: BTreeMap<String, WidgetPlacement>,
 }
 
@@ -415,8 +447,9 @@ impl Default for OverlayConfig {
             ("where", 2.0, 3.0),
             ("xp", 2.0, 29.0),
             ("donow", 2.0, 56.0),
-            ("next", 74.0, 3.0),
-            ("item", 74.0, 29.0),
+            ("next", 70.0, 3.0),
+            ("item", 70.0, 29.0),
+            ("vendor", 70.0, 55.0),
         ];
         let widgets = placements
             .into_iter()
@@ -437,6 +470,8 @@ impl Default for OverlayConfig {
             edit_mode: false,
             opacity: 92,
             snap_grid: true,
+            vendor_town_only: true,
+            auto_copy_vendor_in_town: false,
             widgets,
         }
     }

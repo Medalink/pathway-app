@@ -104,6 +104,44 @@
           </dl>
         </div>
         <div class="jx-lists">
+          <section class="jx-list jx-prep" id="jx-prep" aria-labelledby="jx-prep-h">
+            <header class="jx-list-head"><h3 id="jx-prep-h">Town &amp; filter</h3><span class="sd-badge" id="jx-prep-badge" data-tone="neutral"></span></header>
+            <div class="jx-prep-card" id="jx-vendor-box">
+              <div class="jx-prep-row">
+                <span class="jx-prep-label" id="jx-vendor-label">Vendor regex</span>
+                <span class="sd-badge" id="jx-vendor-src" data-tone="neutral" hidden></span>
+                <div class="jx-prep-actions">
+                  <button class="sd-btn sd-btn-sm" type="button" id="jx-vendor-copy" hidden>Copy</button>
+                  <button class="sd-btn sd-btn-ghost sd-btn-sm" type="button" id="jx-vendor-edit" aria-expanded="false" aria-controls="jx-vendor-form" hidden>Edit</button>
+                </div>
+              </div>
+              <p class="jx-prep-meta" id="jx-vendor-empty">Select or import a build for a vendor search regex</p>
+              <code class="jx-regex-code" id="jx-vendor-code" hidden></code>
+              <form class="jx-prep-edit" id="jx-vendor-form" hidden>
+                <input class="sd-input" id="jx-vendor-input" type="text" maxlength="250" spellcheck="false" autocomplete="off" placeholder='e.g. "movement speed|spirit|minion skills"' aria-label="Custom vendor regex">
+                <div class="sd-actions">
+                  <button class="sd-btn sd-btn-primary sd-btn-sm" type="submit" id="jx-vendor-save">Save regex</button>
+                  <button class="sd-btn sd-btn-ghost sd-btn-sm" type="button" id="jx-vendor-clear">Reset</button>
+                </div>
+              </form>
+            </div>
+            <div class="jx-prep-card" id="jx-filter-box">
+              <div class="jx-prep-row">
+                <span class="jx-prep-label">Loot filter</span>
+                <span class="sd-badge" id="jx-filter-status" data-tone="neutral">None</span>
+                <button class="sd-btn sd-btn-ghost sd-btn-sm" type="button" id="jx-filter-edit" aria-label="Set custom loot filter link" aria-expanded="false" aria-controls="jx-filter-form" hidden>Set link</button>
+              </div>
+              <p class="jx-prep-meta" id="jx-filter-stage"></p>
+              <div class="jx-filter-links" id="jx-filter-links"></div>
+              <form class="jx-prep-edit" id="jx-filter-form" hidden>
+                <input class="sd-input" id="jx-filter-input" type="url" maxlength="300" spellcheck="false" autocomplete="off" placeholder="https://www.filterblade.xyz/..." aria-label="Custom loot filter link">
+                <div class="sd-actions">
+                  <button class="sd-btn sd-btn-primary sd-btn-sm" type="submit" id="jx-filter-save">Save link</button>
+                  <button class="sd-btn sd-btn-ghost sd-btn-sm" type="button" id="jx-filter-clear">Clear</button>
+                </div>
+              </form>
+            </div>
+          </section>
           <section class="jx-list jx-donow" id="jx-donow-box" aria-labelledby="jx-donow-h">
             <header class="jx-list-head"><h3 id="jx-donow-h">Do now</h3><span class="jx-count" id="jx-donow-n"></span><button class="sd-btn sd-btn-sm" type="button" id="tick-all">Tick all</button></header>
             <ol class="jx-rows jx-scrollrows" id="jx-donow" tabindex="0" aria-labelledby="jx-donow-h"></ol>
@@ -154,6 +192,8 @@
               <label class="sd-check"><input type="checkbox" role="switch" id="ov-edit"> Edit Mode (Unlock &amp; Drag)</label>
               <p class="sd-field-hint">Edit Mode makes the overlay window clickable so you can drag widgets in the game. Lock it again for click-through.</p>
               <label class="sd-check"><input type="checkbox" role="switch" id="ov-snap"> Snap to 20px grid</label>
+              <label class="sd-check"><input type="checkbox" role="switch" id="ov-vendor-town"> Show vendor regex only in town</label>
+              <label class="sd-check"><input type="checkbox" role="switch" id="ov-vendor-autocopy"> Auto-copy vendor regex when entering town</label>
               <div class="sd-field">
                 <label class="sd-field-label" for="ov-opacity">Opacity <output id="ov-opacity-out" for="ov-opacity">92%</output></label>
                 <input type="range" id="ov-opacity" min="40" max="100" step="1" value="92">
@@ -302,8 +342,32 @@
   <div class="sd-dialog-head"><h2 class="sd-dialog-title" id="builds-title">Choose a build</h2>
     <button class="sd-btn sd-btn-ghost sd-btn-sm" type="button" data-sd-close>Close</button></div>
   <div class="sd-dialog-body">
+    <section class="pw-import" aria-labelledby="import-h">
+      <h3 class="jx-h pw-import-h" id="import-h">Import build</h3>
+      <form class="pw-import-form" id="import-form">
+        <label class="sd-field-label" for="import-source">Maxroll URL, pobb.in link, PoB2 code, or .build JSON</label>
+        <div class="pw-import-row">
+          <textarea class="sd-input pw-import-input" id="import-source" rows="2" spellcheck="false" autocomplete="off" placeholder="https://maxroll.gg/poe2/build-guides/... or paste PoB2 code"></textarea>
+          <div class="pw-import-btns">
+            <button class="sd-btn sd-btn-primary" type="submit" id="import-btn">Import</button>
+            <button class="sd-btn" type="button" id="import-file-btn">Import file</button>
+            <input type="file" id="import-file" accept=".zip,.build,.xml,.json,.txt" hidden>
+          </div>
+        </div>
+      </form>
+      <div class="pw-import-profiles" id="import-profiles" hidden>
+        <div class="pw-import-meta"><b id="import-guide-title"></b><span id="import-guide-author"></span></div>
+        <div class="pw-import-pick">
+          <select class="sd-input" id="import-profile-select" aria-label="Choose a profile"></select>
+          <button class="sd-btn sd-btn-primary" type="button" id="import-profile-btn">Import profile</button>
+          <button class="sd-btn sd-btn-ghost" type="button" id="import-profile-cancel">Cancel</button>
+        </div>
+      </div>
+      <p class="pw-import-status" id="import-status" role="status" aria-live="polite" hidden></p>
+    </section>
+    <h3 class="jx-h">Saved builds</h3>
     <ul class="pw-builds" id="builds-list"></ul>
-    <p class="sd-field-hint" id="builds-empty" hidden>No builds found. Set the Documents and PoB2 folders in Settings, then scan again.</p>
+    <p class="sd-field-hint" id="builds-empty" hidden>No builds found. Import a build above or set the Documents and PoB2 folders in Settings, then scan again.</p>
     <h3 class="jx-h">Ctrl+C item grader</h3>
     <div id="builds-grader-slot"></div>
   </div>

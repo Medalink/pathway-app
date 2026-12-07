@@ -38,10 +38,11 @@ pub struct IngestReport {
     pub unmatched_added: usize,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ConfigIniStatus {
     pub found: bool,
     pub dialogue_to_chat: bool,
+    pub item_filter: Option<String>,
 }
 
 struct Batch {
@@ -245,15 +246,27 @@ pub fn read_config_ini(docs_dir: &Path) -> ConfigIniStatus {
     let Ok(bytes) = fs::read(&path) else {
         return ConfigIniStatus::default();
     };
-    let dialogue_to_chat = decode_text(&bytes).lines().any(|line| {
-        line.split_once('=').is_some_and(|(key, value)| {
-            key.trim()
-                .eq_ignore_ascii_case("output_all_dialogue_to_chat")
-                && value.trim().eq_ignore_ascii_case("true")
-        })
-    });
+    let text = decode_text(&bytes);
+    let mut dialogue_to_chat = false;
+    let mut active_filter: Option<String> = None;
+    let mut loaded_filter: Option<String> = None;
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        let value = value.trim();
+        if key.eq_ignore_ascii_case("output_all_dialogue_to_chat") {
+            dialogue_to_chat |= value.eq_ignore_ascii_case("true");
+        } else if key.eq_ignore_ascii_case("item_filter") && !value.is_empty() {
+            active_filter = Some(value.to_owned());
+        } else if key.eq_ignore_ascii_case("item_filter_loaded_successfully") && !value.is_empty() {
+            loaded_filter = Some(value.to_owned());
+        }
+    }
     ConfigIniStatus {
         found: true,
         dialogue_to_chat,
+        item_filter: active_filter.or(loaded_filter),
     }
 }

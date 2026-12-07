@@ -4,10 +4,14 @@ mod imp {
 
     use tauri::{AppHandle, Manager};
     use wayofexile_core::Workspace;
+    use windows_sys::Win32::Foundation::{GlobalFree, HANDLE, HWND};
     use windows_sys::Win32::System::DataExchange::{
-        CloseClipboard, GetClipboardData, GetClipboardSequenceNumber, OpenClipboard,
+        CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber,
+        OpenClipboard, SetClipboardData,
     };
-    use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+    use windows_sys::Win32::System::Memory::{
+        GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
+    };
 
     use crate::{commands, home};
 
@@ -60,6 +64,72 @@ mod imp {
         None
     }
 
+    fn alloc_unicode_block(text: &str) -> Option<HANDLE> {
+        let units: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+        let bytes = units.len().saturating_mul(std::mem::size_of::<u16>());
+        if bytes == 0 || bytes > MAX_BYTES {
+            return None;
+        }
+        // SAFETY: GlobalAlloc returns null on OOM or a valid movable handle of `bytes` bytes.
+        let mem = unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes) };
+        if mem.is_null() {
+            return None;
+        }
+        // SAFETY: `mem` is a valid newly allocated movable block.
+        let locked = unsafe { GlobalLock(mem) }.cast::<u16>();
+        if locked.is_null() {
+            // SAFETY: `mem` was allocated above and never transferred to the clipboard.
+            unsafe { GlobalFree(mem) };
+            return None;
+        }
+        // SAFETY: `locked` points to `units.len()` writable u16 elements inside the locked allocation.
+        unsafe { std::ptr::copy_nonoverlapping(units.as_ptr(), locked, units.len()) };
+        // SAFETY: `mem` was locked above by this thread.
+        unsafe { GlobalUnlock(mem) };
+        Some(mem)
+    }
+
+    fn owner_hwnd(app: Option<&AppHandle>) -> HWND {
+        app.and_then(|handle| handle.get_webview_window("main"))
+            .and_then(|window| window.hwnd().ok())
+            .map_or(std::ptr::null_mut(), |hwnd| hwnd.0)
+    }
+
+    pub fn write_text(app: Option<&AppHandle>, text: &str) -> bool {
+        if home::is_isolated() {
+            return true;
+        }
+        let Some(mem) = alloc_unicode_block(text) else {
+            return false;
+        };
+        let owner = owner_hwnd(app);
+        for _ in 0..OPEN_TRIES {
+            // SAFETY: `owner` is either null or the live main window HWND for this process.
+            if unsafe { OpenClipboard(owner) } != 0 {
+                // SAFETY: caller holds the clipboard open; EmptyClipboard takes no pointers.
+                let emptied = unsafe { EmptyClipboard() } != 0;
+                let set: HANDLE = if emptied {
+                    // SAFETY: `mem` is a valid unlocked GMEM_MOVEABLE block containing NUL-terminated UTF-16 text.
+                    unsafe { SetClipboardData(CF_UNICODETEXT, mem) }
+                } else {
+                    std::ptr::null_mut()
+                };
+                // SAFETY: this thread opened the clipboard just above.
+                unsafe { CloseClipboard() };
+                if set.is_null() {
+                    // SAFETY: SetClipboardData did not take ownership of `mem`.
+                    unsafe { GlobalFree(mem) };
+                    return false;
+                }
+                return true;
+            }
+            std::thread::sleep(OPEN_RETRY);
+        }
+        // SAFETY: clipboard was never opened, so ownership of `mem` remains with this thread.
+        unsafe { GlobalFree(mem) };
+        false
+    }
+
     fn grading_enabled(app: &AppHandle) -> bool {
         app.state::<Workspace>()
             .load_settings()
@@ -95,11 +165,16 @@ mod imp {
 }
 
 #[cfg(windows)]
-pub use imp::{read_text, start};
+pub use imp::{read_text, start, write_text};
 
 #[cfg(not(windows))]
 pub fn read_text() -> Option<String> {
     None
+}
+
+#[cfg(not(windows))]
+pub fn write_text(_app: Option<&tauri::AppHandle>, _text: &str) -> bool {
+    false
 }
 
 #[cfg(not(windows))]

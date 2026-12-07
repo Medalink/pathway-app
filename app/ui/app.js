@@ -1,7 +1,7 @@
 import { init, openDialog, closeDialog, place, toast } from "./signal/signal.js";
 import {
   WIDGETS, PRESETS, h, icon, errorText, tauriInvoke, tauriListen, num, finite, compact, duration,
-  indexGame, partForRun, stepLists, applyPreset, withWidget, createWidgetNode, fillWidget, placeWidgetNode, attachDrag,
+  indexGame, partForRun, stepLists, primaryVendorRegex, filterAdvice, applyPreset, withWidget, createWidgetNode, fillWidget, placeWidgetNode, attachDrag,
 } from "./shared.js";
 import { initTitlebar } from "./titlebar.js";
 import { initTelemetry } from "./telemetry.js";
@@ -57,6 +57,9 @@ const tileInfo = new WeakMap();
 const graders = [];
 let lastGradeSig = "";
 let ruler = null;
+let vendorEditBuildId = null;
+let filterEditBuildId = null;
+let removeArmed = null;
 
 const journey = $("journey");
 const tape = $("jx-tape");
@@ -643,6 +646,80 @@ function renderStage() {
     map.removeAttribute("aria-valuenow");
     setText($("jx-map-level"), "");
   }
+  renderPrep();
+}
+
+function renderPrep() {
+  const run = snap.run;
+  const build = snap.activeBuild;
+  const prep = $("jx-prep");
+  const inTown = Boolean(run.inTown);
+  setData(prep, "town", String(inTown));
+  setText($("jx-prep-h"), inTown ? "Town stop" : "Town & filter");
+  const advice = filterAdvice(snap, game);
+  const badge = $("jx-prep-badge");
+  setText(badge, inTown ? "In town" : advice.stage);
+  setData(badge, "tone", inTown ? "accent" : "neutral");
+
+  const regex = primaryVendorRegex(snap);
+  setText($("jx-vendor-label"), regex?.label ?? "Vendor regex");
+  setText($("jx-vendor-code"), regex ? regex.pattern : "");
+  $("jx-vendor-code").hidden = !regex;
+  $("jx-vendor-empty").hidden = Boolean(regex);
+  const srcBadge = $("jx-vendor-src");
+  if (regex) {
+    setText(srcBadge, regex.source === "custom" ? "Custom" : regex.source === "suggested" ? "Suggested" : "Guide");
+    setData(srcBadge, "tone", regex.source === "custom" ? "accent" : regex.source === "suggested" ? "neutral" : "success");
+    srcBadge.hidden = false;
+  } else {
+    srcBadge.hidden = true;
+  }
+  $("jx-vendor-copy").hidden = !regex;
+  $("jx-vendor-edit").hidden = !build;
+  if (!build || (vendorEditBuildId && build.id !== vendorEditBuildId)) {
+    $("jx-vendor-form").hidden = true;
+    $("jx-vendor-edit").setAttribute("aria-expanded", "false");
+    vendorEditBuildId = null;
+  }
+
+  const filterBadge = $("jx-filter-status");
+  if (advice.failed) {
+    setText(filterBadge, `${advice.activeId ?? "Filter"} (failed)`);
+    setData(filterBadge, "tone", "danger");
+  } else if (advice.activeId) {
+    setText(filterBadge, advice.activeId);
+    setData(filterBadge, "tone", "success");
+  } else {
+    setText(filterBadge, "None detected");
+    setData(filterBadge, "tone", advice.stage === "Maps" || advice.stage === "To level 100" ? "pending" : "neutral");
+  }
+  setText($("jx-filter-stage"), `${advice.stage} strictness: ${advice.strictness}. ${advice.note}.`);
+  $("jx-filter-edit").hidden = !build;
+  if (!build || (filterEditBuildId && build.id !== filterEditBuildId)) {
+    $("jx-filter-form").hidden = true;
+    $("jx-filter-edit").setAttribute("aria-expanded", "false");
+    filterEditBuildId = null;
+  }
+
+  const linksSig = JSON.stringify([advice.localFilters, advice.guideFilters]);
+  renderIf("prep-filters", linksSig, () => {
+    const rows = [];
+    for (const filter of advice.guideFilters) {
+      rows.push(h(
+        "div",
+        { class: "jx-filter-row" },
+        h("span", { title: filter.url }, filter.label),
+        h("button", { class: "sd-btn sd-btn-sm", type: "button", "aria-label": `Copy link for ${filter.label}`, onclick: async () => {
+          const ok = await call("copy_text", { text: filter.url });
+          if (ok !== undefined) toast("Filter link copied", { tone: "success" });
+        } }, "Copy link"),
+      ));
+    }
+    if (advice.localFilters.length) {
+      rows.push(h("div", { class: "jx-filter-row" }, h("span", null, `Local .filter files: ${advice.localFilters.slice(0, 3).join(", ")}`)));
+    }
+    $("jx-filter-links").replaceChildren(...rows);
+  });
 }
 
 function renderChrome() {
@@ -660,7 +737,8 @@ function renderChrome() {
   setText($("build-btn-sub"), build ? [build.author, build.ascendancy].filter(Boolean).join(" · ") : "Choose a build");
   renderPortrait(false);
   setText($("sb-build"), run.buildLoadedName ?? (build ? "selected" : "none"));
-  setText($("sb-filter"), run.filterLoadedId ? `${run.filterLoadedId}${run.filterLoadedOk === false ? " (failed)" : ""}` : "none");
+  const filterId = run.filterLoadedId ?? health.configFilterId;
+  setText($("sb-filter"), filterId ? `${filterId}${run.filterLoadedOk === false ? " (failed)" : ""}` : "none");
   const log = run.recentLog ?? [];
   const latest = log[log.length - 1];
   setText($("sb-last"), latest ? `${latest.ts} ${latest.text}` : "No log line yet");
@@ -710,6 +788,8 @@ function buildOverlayView() {
     renderOverlay();
   });
   $("ov-snap").addEventListener("change", (event) => saveOverlay({ ...overlayState(), snapGrid: event.target.checked }));
+  $("ov-vendor-town").addEventListener("change", (event) => saveOverlay({ ...overlayState(), vendorTownOnly: event.target.checked }));
+  $("ov-vendor-autocopy").addEventListener("change", (event) => saveOverlay({ ...overlayState(), autoCopyVendorInTown: event.target.checked }));
   let timer = 0;
   $("ov-opacity").addEventListener("input", (event) => {
     const opacity = Number(event.target.value);
@@ -740,6 +820,8 @@ function renderOverlay() {
   $("ov-visible").checked = Boolean(cfg.visible);
   $("ov-edit").checked = Boolean(cfg.editMode);
   $("ov-snap").checked = Boolean(cfg.snapGrid);
+  $("ov-vendor-town").checked = cfg.vendorTownOnly !== false;
+  $("ov-vendor-autocopy").checked = Boolean(cfg.autoCopyVendorInTown);
   if (document.activeElement !== $("ov-opacity")) $("ov-opacity").value = String(cfg.opacity);
   setText($("ov-opacity-out"), `${cfg.opacity}%`);
 }
@@ -872,26 +954,63 @@ function renderUpdater() {
   setText($("up-notes"), offer ? updater.offerNotes ?? "" : "");
 }
 
+function buildFormatLabel(format) {
+  if (format === "pob2") return "Path of Building 2";
+  if (format === "maxroll") return "Maxroll";
+  return "Build Planner";
+}
+
+function disarmRemove() {
+  if (!removeArmed) return;
+  clearTimeout(removeArmed.timer);
+  if (removeArmed.button.isConnected) setText(removeArmed.button, "Remove");
+  removeArmed = null;
+}
+
 function renderBuilds() {
   const builds = snap.builds ?? [];
   const active = snap.activeBuild?.id ?? snap.progress?.selectedBuildId;
   $("builds-empty").hidden = builds.length > 0;
-  renderIf("builds", JSON.stringify([builds.map((build) => build.id), active]), () => {
-    $("builds-list").replaceChildren(...builds.map((build) => h(
-      "li",
-      { class: "pw-build", dataset: { active: String(build.id === active) } },
-      h("div", { class: "pw-build-main" },
-        h("b", null, build.name),
-        h("span", null, [build.author, build.ascendancy, `${build.skillCount} skills`, `${build.itemCount} items`, `${build.passiveCount} passives`].filter(Boolean).join(" · "))),
-      h("span", { class: "sd-badge" }, build.format === "pob2" ? "Path of Building 2" : "Build Planner"),
-      h("button", { class: "sd-btn sd-btn-sm", type: "button", disabled: build.id === active, onclick: async () => {
-        const next = await call("select_build", { buildId: build.id });
-        if (next) {
-          applySnapshot(next);
-          closeDialog("builds");
-        }
-      } }, build.id === active ? "In use" : "Use"),
-    )));
+  renderIf("builds", JSON.stringify([builds.map((build) => [build.id, build.name, build.imported]), active]), () => {
+    disarmRemove();
+    $("builds-list").replaceChildren(...builds.map((build) => {
+      const actions = [
+        h("button", { class: "sd-btn sd-btn-sm", type: "button", disabled: build.id === active, onclick: async () => {
+          const next = await call("select_build", { buildId: build.id });
+          if (next) {
+            applySnapshot(next);
+            closeDialog("builds");
+          }
+        } }, build.id === active ? "In use" : "Use"),
+      ];
+      if (build.imported) {
+        actions.push(h("button", { class: "sd-btn sd-btn-ghost sd-btn-sm", type: "button", dataset: { removeBuild: build.id }, onclick: async (event) => {
+          const button = event.currentTarget;
+          if (removeArmed?.id !== build.id) {
+            disarmRemove();
+            setText(button, "Confirm?");
+            const timer = setTimeout(disarmRemove, 4000);
+            removeArmed = { id: build.id, button, timer };
+            return;
+          }
+          disarmRemove();
+          const next = await call("delete_imported_build", { buildId: build.id });
+          if (next) {
+            applySnapshot(next);
+            toast(`Removed ${build.name}`);
+          }
+        } }, "Remove"));
+      }
+      return h(
+        "li",
+        { class: "pw-build", dataset: { active: String(build.id === active), imported: String(Boolean(build.imported)) } },
+        h("div", { class: "pw-build-main" },
+          h("b", null, build.name),
+          h("span", null, [build.author, build.ascendancy, `${build.skillCount} skills`, `${build.itemCount} items`, `${build.passiveCount} passives`].filter(Boolean).join(" · "))),
+        h("span", { class: "sd-badge" }, buildFormatLabel(build.format)),
+        h("div", { class: "pw-build-actions" }, ...actions),
+      );
+    }));
   });
 }
 
@@ -1088,6 +1207,216 @@ function bindChrome() {
   window.addEventListener("resize", () => requestAnimationFrame(syncView));
 }
 
+function bindBuilds() {
+  const dialog = $("builds");
+  const form = $("import-form");
+  const input = $("import-source");
+  const button = $("import-btn");
+  const fileBtn = $("import-file-btn");
+  const fileInput = $("import-file");
+  const profilesBox = $("import-profiles");
+  const profileSelect = $("import-profile-select");
+  const profileBtn = $("import-profile-btn");
+  const profileCancel = $("import-profile-cancel");
+  const status = $("import-status");
+  let pendingSource = null;
+
+  const setStatus = (message, tone = "") => {
+    setText(status, message);
+    status.hidden = !message;
+    if (tone) setData(status, "tone", tone);
+    else delete status.dataset.tone;
+  };
+
+  const clearProfiles = () => {
+    pendingSource = null;
+    profilesBox.hidden = true;
+    profileSelect.replaceChildren();
+  };
+
+  const setBusy = (busy, label = "Import") => {
+    button.disabled = busy;
+    fileBtn.disabled = busy;
+    profileBtn.disabled = busy;
+    profileCancel.disabled = busy;
+    setText(button, busy ? "Importing..." : label);
+  };
+
+  dialog.addEventListener("close", disarmRemove);
+
+  const submitImport = async (source, profileIndex = null) => {
+    const trimmed = source.trim();
+    if (!trimmed) {
+      setStatus("Paste a Maxroll URL, pobb.in link, PoB2 share code, or .build JSON.", "danger");
+      return;
+    }
+    setBusy(true);
+    setStatus(profileIndex == null ? "Importing build..." : "Saving profile...");
+    try {
+      const args = profileIndex == null ? { source: trimmed } : { source: trimmed, profileIndex };
+      const result = await tauriInvoke("import_build", args);
+      if (result?.status === "chooseProfile") {
+        pendingSource = trimmed;
+        setText($("import-guide-title"), result.title || "Maxroll Build");
+        setText($("import-guide-author"), result.author ? `by ${result.author}` : "");
+        profileSelect.replaceChildren(...(result.profiles ?? []).map((profile) => {
+          const detail = [
+            profile.ascendancy,
+            profile.skillSteps ? `${profile.skillSteps} steps` : "",
+            profile.passiveCount ? `${profile.passiveCount} passives` : "",
+          ].filter(Boolean).join(", ");
+          return h("option", { value: String(profile.index) }, detail ? `${profile.name} (${detail})` : profile.name);
+        }));
+        profilesBox.hidden = false;
+        setStatus("Choose which profile to import.");
+      } else if (result?.status === "imported") {
+        clearProfiles();
+        input.value = "";
+        setStatus("");
+        applySnapshot(result.snapshot);
+        closeDialog("builds");
+        toast(`Imported ${result.build?.name ?? "build"}`, { tone: "success" });
+      }
+    } catch (err) {
+      setStatus(errorText(err), "danger");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  fileBtn.addEventListener("click", () => fileInput.click());
+  fileInput.addEventListener("change", async () => {
+    const file = fileInput.files?.[0];
+    if (!file) return;
+    if (file.size > 8 * 1024 * 1024) {
+      setStatus("Build file exceeds 8 MB size limit.", "danger");
+      fileInput.value = "";
+      return;
+    }
+    clearProfiles();
+    setBusy(true);
+    setStatus(`Importing ${file.name}...`);
+    try {
+      const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
+      const result = await tauriInvoke("import_build_file", { fileName: file.name, bytes });
+      input.value = "";
+      setStatus("");
+      applySnapshot(result.snapshot);
+      closeDialog("builds");
+      const importedCount = result?.builds?.length ?? 1;
+      const chosen = result?.selected?.name ?? "build";
+      toast(importedCount > 1 ? `Imported ${importedCount} builds (${chosen})` : `Imported ${chosen}`, { tone: "success" });
+    } catch (err) {
+      setStatus(errorText(err), "danger");
+    } finally {
+      fileInput.value = "";
+      setBusy(false);
+    }
+  });
+
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    clearProfiles();
+    submitImport(input.value);
+  });
+  input.addEventListener("input", () => {
+    if (!profilesBox.hidden) clearProfiles();
+    if (!status.hidden) setStatus("");
+  });
+  profileBtn.addEventListener("click", () => {
+    if (!pendingSource) return;
+    const index = Number(profileSelect.value);
+    if (Number.isInteger(index) && index >= 0) submitImport(pendingSource, index);
+  });
+  profileCancel.addEventListener("click", () => {
+    clearProfiles();
+    setStatus("");
+  });
+}
+
+function bindPrep() {
+  const setVendorFormOpen = (open) => {
+    $("jx-vendor-form").hidden = !open;
+    $("jx-vendor-edit").setAttribute("aria-expanded", String(open));
+    vendorEditBuildId = open ? (snap?.activeBuild?.id ?? null) : null;
+  };
+  const setFilterFormOpen = (open) => {
+    $("jx-filter-form").hidden = !open;
+    $("jx-filter-edit").setAttribute("aria-expanded", String(open));
+    filterEditBuildId = open ? (snap?.activeBuild?.id ?? null) : null;
+  };
+
+  $("jx-vendor-copy").addEventListener("click", async () => {
+    const regex = primaryVendorRegex(snap);
+    if (!regex) return;
+    const ok = await call("copy_text", { text: regex.pattern });
+    if (ok !== undefined) toast("Vendor regex copied", { tone: "success" });
+  });
+  $("jx-vendor-edit").addEventListener("click", () => {
+    const open = $("jx-vendor-form").hidden;
+    setVendorFormOpen(open);
+    if (open) {
+      const regex = primaryVendorRegex(snap);
+      $("jx-vendor-input").value = regex?.pattern ?? "";
+      $("jx-vendor-input").focus();
+    }
+  });
+  $("jx-vendor-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const buildId = vendorEditBuildId ?? snap?.activeBuild?.id;
+    if (!buildId) return;
+    const pattern = $("jx-vendor-input").value.trim() || null;
+    const next = await call("set_build_vendor_regex", { buildId, pattern });
+    if (next) {
+      applySnapshot(next);
+      setVendorFormOpen(false);
+      toast(pattern ? "Vendor regex saved" : "Vendor regex reset", { tone: "success" });
+    }
+  });
+  $("jx-vendor-clear").addEventListener("click", async () => {
+    const buildId = vendorEditBuildId ?? snap?.activeBuild?.id;
+    if (!buildId) return;
+    const next = await call("set_build_vendor_regex", { buildId, pattern: null });
+    if (next) {
+      applySnapshot(next);
+      setVendorFormOpen(false);
+      toast("Vendor regex reset", { tone: "success" });
+    }
+  });
+
+  $("jx-filter-edit").addEventListener("click", () => {
+    const open = $("jx-filter-form").hidden;
+    setFilterFormOpen(open);
+    if (open) {
+      const existing = snap?.progress?.customLootFilters?.[filterEditBuildId] ?? "";
+      $("jx-filter-input").value = existing;
+      $("jx-filter-input").focus();
+    }
+  });
+  $("jx-filter-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const buildId = filterEditBuildId ?? snap?.activeBuild?.id;
+    if (!buildId) return;
+    const url = $("jx-filter-input").value.trim() || null;
+    const next = await call("set_build_loot_filter", { buildId, url });
+    if (next) {
+      applySnapshot(next);
+      setFilterFormOpen(false);
+      toast(url ? "Loot filter link saved" : "Loot filter link cleared", { tone: "success" });
+    }
+  });
+  $("jx-filter-clear").addEventListener("click", async () => {
+    const buildId = filterEditBuildId ?? snap?.activeBuild?.id;
+    if (!buildId) return;
+    const next = await call("set_build_loot_filter", { buildId, url: null });
+    if (next) {
+      applySnapshot(next);
+      setFilterFormOpen(false);
+      toast("Loot filter link cleared", { tone: "success" });
+    }
+  });
+}
+
 function bindVetting() {
   $("vt-export-btn").addEventListener("click", async () => {
     const path = await call("export_vetting_report");
@@ -1190,8 +1519,10 @@ async function boot() {
   initTelemetry();
   bindChrome();
   bindJourney();
+  bindPrep();
   bindSettings();
   buildOverlayView();
+  bindBuilds();
   bindVetting();
   route();
   if (!window.__TAURI__?.core?.invoke) showError("The Tauri bridge is missing. Open Way of Exile through the desktop app.");

@@ -8,10 +8,12 @@ use crate::discover;
 use crate::error::{Error, Result};
 use crate::game_data::GameData;
 use crate::grader;
+use crate::import::{self, ImportSource, ImportedMaxrollBuild};
 use crate::model::{
     ActiveBuild, AppSnapshot, BuildFormat, BuildSummary, DiscoveredPaths, HealthInfo, ItemGrade,
-    LogEvent, LogEventKind, OverlayConfig, ProgressState, RunState, Settings, SettingsPatch,
-    UnmatchedLine, UpdaterStatus, VettingEntry, VettingReport,
+    LogEvent, LogEventKind, LootFilterRef, OverlayConfig, ProgressState, RunState, Settings,
+    SettingsPatch, UnmatchedLine, UpdaterStatus, VendorRegex, VettingEntry, VettingReport,
+    WidgetPlacement,
 };
 use crate::reducer;
 use crate::store::{self, Paths};
@@ -87,6 +89,67 @@ fn valid_art_key(key: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
 }
 
+fn is_windows_reserved_stem(stem: &str) -> bool {
+    let base = stem.split('.').next().unwrap_or(stem);
+    matches!(
+        base.to_ascii_uppercase().as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+fn safe_display_stem(raw: &str, fallback: &str) -> String {
+    let mut out = String::new();
+    let mut prev_space = false;
+    for ch in raw.chars() {
+        if out.len() >= 80 {
+            break;
+        }
+        if ch.is_control() || matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
+            if !prev_space && !out.is_empty() {
+                out.push(' ');
+                prev_space = true;
+            }
+            continue;
+        }
+        if ch.is_whitespace() {
+            if !prev_space && !out.is_empty() {
+                out.push(' ');
+                prev_space = true;
+            }
+        } else {
+            out.push(ch);
+            prev_space = false;
+        }
+    }
+    let trimmed = out.trim_matches(|ch: char| ch.is_whitespace() || ch == '.');
+    if trimmed.is_empty() || is_windows_reserved_stem(trimmed) {
+        fallback.to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
 fn count_image_files(dir: &Path) -> u32 {
     let Ok(entries) = fs::read_dir(dir) else {
         return 0;
@@ -101,6 +164,27 @@ fn count_image_files(dir: &Path) -> u32 {
                     .is_some_and(|name| art_mime(name).is_some())
         })
         .count() as u32
+}
+
+fn list_local_filters(docs_dir: Option<&Path>) -> Vec<String> {
+    let Some(dir) = docs_dir else {
+        return Vec::new();
+    };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(std::result::Result::ok)
+        .filter(|entry| entry.file_type().is_ok_and(|kind| !kind.is_dir()))
+        .filter_map(|entry| {
+            let name = entry.file_name().to_str()?.to_owned();
+            name.to_ascii_lowercase()
+                .ends_with(".filter")
+                .then_some(name)
+        })
+        .collect();
+    names.sort();
+    names
 }
 
 fn count_art_files(dir: &Path) -> u32 {
@@ -172,7 +256,17 @@ impl Workspace {
     }
 
     pub fn load_overlay(&self) -> Result<OverlayConfig> {
-        store::read_json_or_default(&self.paths.overlay())
+        let mut config: OverlayConfig = store::read_json_or_default(&self.paths.overlay())?;
+        config
+            .widgets
+            .entry("vendor".to_owned())
+            .or_insert(WidgetPlacement {
+                enabled: true,
+                x: 70.0,
+                y: 55.0,
+                width: None,
+            });
+        Ok(config)
     }
 
     pub fn set_overlay_config(&self, config: OverlayConfig) -> Result<OverlayConfig> {
@@ -288,13 +382,19 @@ impl Workspace {
     fn refresh_builds_for(&self, settings: &Settings) -> Vec<BuildSummary> {
         let docs = settings.docs_dir.as_deref().map(Path::new);
         let pob = settings.pob_dir.as_deref().map(Path::new);
+        let imported = self.paths.builds_dir();
         let mut catalog = self.catalog.lock().unwrap_or_else(PoisonError::into_inner);
-        catalog.refresh(self.game, docs, pob)
+        catalog.refresh(self.game, docs, pob, Some(&imported))
     }
 
     fn catalog_active(&self, build_id: &str) -> Option<ActiveBuild> {
         let catalog = self.catalog.lock().unwrap_or_else(PoisonError::into_inner);
         catalog.active(build_id)
+    }
+
+    fn catalog_path(&self, build_id: &str) -> Option<PathBuf> {
+        let catalog = self.catalog.lock().unwrap_or_else(PoisonError::into_inner);
+        catalog.path_for(build_id)
     }
 
     pub fn active_build(&self) -> Result<Option<ActiveBuild>> {
@@ -330,13 +430,18 @@ impl Workspace {
             store::read_json_or_default(&self.paths.tail_state()).unwrap_or_default();
         let art_pack_count = count_art_files(&self.paths.art_dir());
         let count_of = |format: BuildFormat| {
-            builds.iter().filter(|build| build.format == format).count() as u32
+            builds
+                .iter()
+                .filter(|build| !build.imported && build.format == format)
+                .count() as u32
         };
         HealthInfo {
             client_log_found,
             client_log_path: log.map(|path| path.to_string_lossy().into_owned()),
             dialogue_to_chat_on: ini.dialogue_to_chat,
             config_ini_found: ini.found,
+            config_filter_id: ini.item_filter,
+            local_filters: list_local_filters(settings.docs_dir.as_deref().map(Path::new)),
             build_count: count_of(BuildFormat::Build),
             pob_count: count_of(BuildFormat::Pob2),
             art_pack_count,
@@ -358,6 +463,27 @@ impl Workspace {
             .and_then(|id| self.catalog_active(id))
             .map(|mut build| {
                 builds::apply_auto_ticks(&mut build, &run);
+                if let Some(custom) = progress.custom_vendor_regexes.get(&build.id) {
+                    build.vendor_regexes.retain(|item| item.pattern != *custom);
+                    build.vendor_regexes.insert(
+                        0,
+                        VendorRegex {
+                            label: "Vendor regex".to_owned(),
+                            pattern: custom.clone(),
+                            source: "custom".to_owned(),
+                        },
+                    );
+                }
+                if let Some(custom_filter) = progress.custom_loot_filters.get(&build.id) {
+                    build.loot_filters.retain(|item| item.url != *custom_filter);
+                    build.loot_filters.insert(
+                        0,
+                        LootFilterRef {
+                            label: "Custom loot filter".to_owned(),
+                            url: custom_filter.clone(),
+                        },
+                    );
+                }
                 build
             });
         for tree in &self.game.atlas {
@@ -387,6 +513,385 @@ impl Workspace {
         let mut progress = self.load_progress()?;
         progress.selected_build_id = Some(build_id.to_owned());
         progress.ticked_step_ids.clear();
+        self.save_progress(&progress)?;
+        Ok(progress)
+    }
+
+    fn select_imported_file(&self, path: &Path) -> Result<BuildSummary> {
+        let settings = self.load_settings()?;
+        let builds = self.refresh_builds_for(&settings);
+        let id = builds::build_id(path);
+        let summary = builds
+            .into_iter()
+            .find(|build| build.id == id)
+            .ok_or_else(|| Error::message("Imported build could not be loaded after saving."))?;
+        let mut progress = self.load_progress()?;
+        progress.selected_build_id = Some(summary.id.clone());
+        progress.ticked_step_ids.clear();
+        self.save_progress(&progress)?;
+        Ok(summary)
+    }
+
+    fn save_pob_xml_locked(
+        &self,
+        xml: &str,
+        name: Option<&str>,
+        source_key: Option<&str>,
+    ) -> Result<PathBuf> {
+        let trimmed = xml.trim_start_matches('\u{feff}').trim();
+        let title = name
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| import::derive_pob_name(trimmed, "Imported PoB2 Build"));
+        let stem = safe_display_stem(&title, "Imported PoB2 Build");
+        let tag = builds::short_hash(source_key.unwrap_or(trimmed));
+        let path = self.paths.builds_dir().join(format!("{stem}--{tag}.xml"));
+        builds::load_pob_text(
+            self.game,
+            trimmed,
+            builds::build_id(&path),
+            path.to_string_lossy().into_owned(),
+            stem,
+        )?;
+        store::write_atomic(&path, trimmed.as_bytes())?;
+        Ok(path)
+    }
+
+    pub fn import_pob_xml(
+        &self,
+        xml: &str,
+        name: Option<&str>,
+        source_key: Option<&str>,
+    ) -> Result<BuildSummary> {
+        let _guard = self.guard();
+        let path = self.save_pob_xml_locked(xml, name, source_key)?;
+        self.select_imported_file(&path)
+    }
+
+    pub fn import_pob_code(
+        &self,
+        code: &str,
+        name: Option<&str>,
+        source_key: Option<&str>,
+    ) -> Result<BuildSummary> {
+        let xml = import::decode_pob_code(code)?;
+        self.import_pob_xml(&xml, name, source_key)
+    }
+
+    fn save_planner_json_locked(&self, json: &str, name: Option<&str>) -> Result<PathBuf> {
+        let trimmed = json.trim_start_matches('\u{feff}').trim();
+        let mut parsed: serde_json::Value =
+            serde_json::from_str(trimmed).map_err(|err| Error::json("parsing .build JSON", err))?;
+        if let Some(custom) = name.map(str::trim).filter(|value| !value.is_empty())
+            && let Some(obj) = parsed.as_object_mut()
+        {
+            obj.insert(
+                "name".to_owned(),
+                serde_json::Value::String(custom.to_owned()),
+            );
+        }
+        let derived = parsed
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or("Imported Build");
+        let stem = safe_display_stem(derived, "Imported Build");
+        let serialized = serde_json::to_string_pretty(&parsed)
+            .map_err(|err| Error::json("encoding .build JSON", err))?;
+        let tag = builds::short_hash(&serialized);
+        let path = self.paths.builds_dir().join(format!("{stem}--{tag}.build"));
+        builds::load_planner_text(
+            self.game,
+            &serialized,
+            builds::build_id(&path),
+            path.to_string_lossy().into_owned(),
+            stem,
+        )?;
+        store::write_atomic(&path, serialized.as_bytes())?;
+        Ok(path)
+    }
+
+    pub fn import_planner_json(&self, json: &str, name: Option<&str>) -> Result<BuildSummary> {
+        let _guard = self.guard();
+        let path = self.save_planner_json_locked(json, name)?;
+        self.select_imported_file(&path)
+    }
+
+    pub fn import_maxroll_build(&self, imported: &ImportedMaxrollBuild) -> Result<BuildSummary> {
+        let id_slug = import::safe_file_slug(&imported.planner_id);
+        let prof_slug = import::safe_file_slug(&imported.profile_name);
+        let identity = format!(
+            "{}|{}|{}|{}",
+            imported
+                .source_url
+                .as_deref()
+                .unwrap_or(&imported.planner_id),
+            imported.profile_index,
+            imported.name,
+            imported.profile_name
+        );
+        let tag = builds::short_hash(&identity);
+        let path = self.paths.builds_dir().join(format!(
+            "maxroll-{id_slug}-p{}-{prof_slug}--{tag}.maxroll.json",
+            imported.profile_index
+        ));
+        builds::load_maxroll_value(
+            self.game,
+            imported,
+            builds::build_id(&path),
+            path.to_string_lossy().into_owned(),
+        )?;
+        let _guard = self.guard();
+        store::write_json(&path, imported)?;
+        self.select_imported_file(&path)
+    }
+
+    pub fn import_file_bytes(
+        &self,
+        file_name: &str,
+        bytes: &[u8],
+    ) -> Result<(Vec<BuildSummary>, BuildSummary)> {
+        if bytes.len() > import::MAX_IMPORT_XML_BYTES {
+            return Err(Error::message(
+                "Uploaded build file exceeds 8 MB size limit.",
+            ));
+        }
+        let is_zip = Path::new(file_name)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
+            || bytes.starts_with(&[0x50, 0x4b, 0x03, 0x04]);
+        if !is_zip {
+            let text = std::str::from_utf8(bytes)
+                .map_err(|_| Error::message("Uploaded build file is not valid UTF-8 text."))?;
+            let stem = Path::new(file_name)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .filter(|s| !s.trim().is_empty());
+            let trimmed = text.trim_start_matches('\u{feff}').trim();
+            let fallback = if trimmed.starts_with('{') && json_has_name(trimmed) {
+                None
+            } else {
+                stem
+            };
+            let summary = self.import_inline(text, fallback, None)?;
+            return Ok((vec![summary.clone()], summary));
+        }
+
+        let entries = import::extract_zip_build_entries(bytes)?;
+        let _guard = self.guard();
+        let mut saved_paths = Vec::new();
+        for (entry_name, text) in entries {
+            let stem = Path::new(&entry_name)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .filter(|s| !s.trim().is_empty());
+            let trimmed = text.trim_start_matches('\u{feff}').trim();
+            let saved = if trimmed.starts_with("<PathOfBuilding2")
+                || (trimmed.starts_with("<?xml") && trimmed.contains("<PathOfBuilding2"))
+            {
+                self.save_pob_xml_locked(trimmed, stem, None).ok()
+            } else if trimmed.starts_with('{') {
+                let fallback = if json_has_name(trimmed) { None } else { stem };
+                self.save_planner_json_locked(trimmed, fallback).ok()
+            } else {
+                None
+            };
+            if let Some(path) = saved
+                && !saved_paths.contains(&path)
+            {
+                saved_paths.push(path);
+            }
+        }
+        if saved_paths.is_empty() {
+            return Err(Error::message(
+                "No valid Path of Exile 2 .build or PoB2 .xml files found inside ZIP archive.",
+            ));
+        }
+        let settings = self.load_settings()?;
+        let catalog = self.refresh_builds_for(&settings);
+        let mut imported = Vec::new();
+        for path in &saved_paths {
+            let id = builds::build_id(path);
+            if let Some(summary) = catalog.iter().find(|build| build.id == id) {
+                imported.push(summary.clone());
+            }
+        }
+        if imported.is_empty() {
+            return Err(Error::message("Imported builds could not be loaded."));
+        }
+        let current_level = self.load_progress().ok().and_then(|progress| {
+            let events = self.load_events().ok()?;
+            reducer::reduce(&events, self.game, &progress, self.log_now_ms()).level
+        });
+        let chosen = current_level
+            .and_then(|lvl| {
+                imported.iter().find(|build| {
+                    import::parse_level_range_hint(&build.name)
+                        .is_some_and(|(lo, hi)| lvl >= lo && lvl <= hi)
+                })
+            })
+            .or_else(|| imported.first())
+            .cloned()
+            .ok_or_else(|| Error::message("Imported builds list was empty."))?;
+        let mut progress = self.load_progress()?;
+        progress.selected_build_id = Some(chosen.id.clone());
+        progress.ticked_step_ids.clear();
+        self.save_progress(&progress)?;
+        Ok((imported, chosen))
+    }
+
+    pub fn import_inline(
+        &self,
+        input: &str,
+        name: Option<&str>,
+        profile: Option<&str>,
+    ) -> Result<BuildSummary> {
+        match import::classify_source(input)? {
+            ImportSource::InlinePobXml(xml) => self.import_pob_xml(&xml, name, None),
+            ImportSource::InlinePobCode(code) => self.import_pob_code(&code, name, None),
+            ImportSource::InlineJson(json) => {
+                if let Ok(guide) = import::parse_maxroll_planner_json(&json, None) {
+                    let profiles = import::list_maxroll_profiles(self.game, &guide);
+                    let index = match profile.map(str::trim).filter(|value| !value.is_empty()) {
+                        None => 0,
+                        Some(wanted) => wanted
+                            .parse::<usize>()
+                            .ok()
+                            .filter(|&idx| idx < profiles.len())
+                            .or_else(|| {
+                                profiles
+                                    .iter()
+                                    .find(|p| p.name.eq_ignore_ascii_case(wanted))
+                                    .map(|p| p.index)
+                            })
+                            .ok_or_else(|| {
+                                Error::message(format!("unknown Maxroll profile {wanted}"))
+                            })?,
+                    };
+                    let mut selected = import::select_maxroll_profile(&guide, index)?;
+                    if let Some(custom) = name.map(str::trim).filter(|value| !value.is_empty()) {
+                        selected.name = custom.to_owned();
+                    }
+                    self.import_maxroll_build(&selected)
+                } else {
+                    self.import_planner_json(&json, name)
+                }
+            }
+            ImportSource::MobalyticsBlocked => Err(Error::message(import::MOBALYTICS_BLOCKED_MSG)),
+            ImportSource::UnsupportedUrl { host } => Err(Error::message(format!(
+                "Direct URL import is not supported for {host}. Use a Maxroll PoE2 URL, a pobb.in link, a PoB2 share code, or .build JSON."
+            ))),
+            ImportSource::MaxrollGuideUrl { .. }
+            | ImportSource::MaxrollPlannerUrl { .. }
+            | ImportSource::PobbinUrl { .. } => Err(Error::message(
+                "Remote URL imports run in the desktop app; pipe PoB2 code, XML, .build JSON, or Maxroll planner JSON to stdin for the CLI.",
+            )),
+        }
+    }
+
+    pub fn delete_imported_build(&self, build_id: &str) -> Result<()> {
+        let _guard = self.guard();
+        let settings = self.load_settings()?;
+        self.refresh_builds_for(&settings);
+        let path = self
+            .catalog_path(build_id)
+            .ok_or_else(|| Error::message(format!("unknown build id {build_id}")))?;
+        let builds_root = fs::canonicalize(self.paths.builds_dir())
+            .map_err(|_| Error::message("Only imported builds can be removed."))?;
+        let target = fs::canonicalize(&path)
+            .map_err(|err| Error::io(format!("locating {}", path.display()), err))?;
+        if target.parent() != Some(builds_root.as_path()) {
+            return Err(Error::message("Only imported builds can be removed."));
+        }
+        fs::remove_file(&target)
+            .map_err(|err| Error::io(format!("removing {}", target.display()), err))?;
+        let mut progress = self.load_progress()?;
+        if progress.selected_build_id.as_deref() == Some(build_id) {
+            progress.selected_build_id = None;
+            progress.ticked_step_ids.clear();
+        }
+        progress.custom_vendor_regexes.remove(build_id);
+        progress.custom_loot_filters.remove(build_id);
+        self.save_progress(&progress)?;
+        self.refresh_builds_for(&settings);
+        Ok(())
+    }
+
+    pub fn set_build_vendor_regex(
+        &self,
+        build_id: &str,
+        pattern: Option<String>,
+    ) -> Result<ProgressState> {
+        let _guard = self.guard();
+        let settings = self.load_settings()?;
+        self.refresh_builds_for(&settings);
+        if self.catalog_active(build_id).is_none() {
+            return Err(Error::message(format!("unknown build id {build_id}")));
+        }
+        let mut progress = self.load_progress()?;
+        match pattern
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            Some(trimmed) => {
+                if trimmed.chars().count() > 250 {
+                    return Err(Error::message(
+                        "Vendor regex must be 250 characters or fewer (Path of Exile 2 search bar limit).",
+                    ));
+                }
+                if trimmed.chars().any(char::is_control) {
+                    return Err(Error::message(
+                        "Vendor regex cannot contain control characters or line breaks.",
+                    ));
+                }
+                progress
+                    .custom_vendor_regexes
+                    .insert(build_id.to_owned(), trimmed.to_owned());
+            }
+            None => {
+                progress.custom_vendor_regexes.remove(build_id);
+            }
+        }
+        self.save_progress(&progress)?;
+        Ok(progress)
+    }
+
+    pub fn set_build_loot_filter(
+        &self,
+        build_id: &str,
+        url: Option<String>,
+    ) -> Result<ProgressState> {
+        let _guard = self.guard();
+        let settings = self.load_settings()?;
+        self.refresh_builds_for(&settings);
+        if self.catalog_active(build_id).is_none() {
+            return Err(Error::message(format!("unknown build id {build_id}")));
+        }
+        let mut progress = self.load_progress()?;
+        match url
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            Some(trimmed) => {
+                if trimmed.chars().count() > 300
+                    || trimmed.chars().any(char::is_control)
+                    || !trimmed.to_ascii_lowercase().starts_with("https://")
+                {
+                    return Err(Error::message(
+                        "Loot filter link must be an https:// URL (300 characters or fewer).",
+                    ));
+                }
+                progress
+                    .custom_loot_filters
+                    .insert(build_id.to_owned(), trimmed.to_owned());
+            }
+            None => {
+                progress.custom_loot_filters.remove(build_id);
+            }
+        }
         self.save_progress(&progress)?;
         Ok(progress)
     }
@@ -557,4 +1062,15 @@ impl Workspace {
             base64_encode(&bytes)
         )))
     }
+}
+
+fn json_has_name(raw: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(raw)
+        .ok()
+        .and_then(|val| {
+            val.get("name")
+                .and_then(serde_json::Value::as_str)
+                .map(|name| !name.trim().is_empty())
+        })
+        .unwrap_or(false)
 }

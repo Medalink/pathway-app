@@ -3,10 +3,12 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 use wayofexile_core::game_data::GameDataView;
 use wayofexile_core::model::{
-    AppSnapshot, DiscoveredPaths, ItemGrade, OverlayConfig, SettingsPatch, UpdaterStatus,
+    AppSnapshot, BuildSummary, DiscoveredPaths, ItemGrade, OverlayConfig, SettingsPatch,
+    UpdaterStatus,
 };
 use wayofexile_core::{GameData, Workspace};
 
+use crate::build_import::{self, ImportBuildResult};
 use crate::state::{publish, snapshot, text};
 use crate::{art, clipboard, overlay, updater, watch};
 
@@ -97,6 +99,82 @@ pub fn select_build(
     let outcome = state.select_build(&build_id);
     art::trigger();
     publish_after(&app, outcome)
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportFileResult {
+    pub builds: Vec<BuildSummary>,
+    pub selected: BuildSummary,
+    pub snapshot: Box<AppSnapshot>,
+}
+
+#[tauri::command]
+pub async fn import_build(
+    app: AppHandle,
+    source: String,
+    name: Option<String>,
+    profile_index: Option<usize>,
+) -> Result<ImportBuildResult, String> {
+    build_import::run(&app, source, name, profile_index).await
+}
+
+#[tauri::command(async)]
+pub fn import_build_file(
+    app: AppHandle,
+    state: State<'_, Workspace>,
+    file_name: String,
+    bytes: Vec<u8>,
+) -> Result<ImportFileResult, String> {
+    let (builds, selected) = state.import_file_bytes(&file_name, &bytes).map_err(text)?;
+    art::trigger();
+    let snapshot = publish(&app)?;
+    Ok(ImportFileResult {
+        builds,
+        selected,
+        snapshot: Box::new(snapshot),
+    })
+}
+
+#[tauri::command(async)]
+pub fn delete_imported_build(
+    app: AppHandle,
+    state: State<'_, Workspace>,
+    build_id: String,
+) -> Result<AppSnapshot, String> {
+    publish_after(&app, state.delete_imported_build(&build_id))
+}
+
+#[tauri::command(async)]
+pub fn set_build_vendor_regex(
+    app: AppHandle,
+    state: State<'_, Workspace>,
+    build_id: String,
+    pattern: Option<String>,
+) -> Result<AppSnapshot, String> {
+    publish_after(&app, state.set_build_vendor_regex(&build_id, pattern))
+}
+
+#[tauri::command(async)]
+pub fn set_build_loot_filter(
+    app: AppHandle,
+    state: State<'_, Workspace>,
+    build_id: String,
+    url: Option<String>,
+) -> Result<AppSnapshot, String> {
+    publish_after(&app, state.set_build_loot_filter(&build_id, url))
+}
+
+#[tauri::command(async)]
+pub fn copy_text(app: AppHandle, text: String) -> Result<(), String> {
+    if text.is_empty() || text.len() > 4096 {
+        return Err("Clipboard text is empty or exceeds limit.".to_owned());
+    }
+    if clipboard::write_text(Some(&app), &text) {
+        Ok(())
+    } else {
+        Err("Could not copy text to clipboard.".to_owned())
+    }
 }
 
 #[tauri::command(async)]

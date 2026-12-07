@@ -15,6 +15,7 @@ Each actor owns its own file (no mixed writes):
 - `progress.json`: `ProgressState` (`selectedBuildId`, `pinnedCharacter`, `tickedStepIds`, `atlasCounts`, `manualLevelOverride`, `recentKeys`).
 - `overlay.json`: `OverlayConfig` (`visible`, `editMode`, `opacity`, `snapGrid`, `widgets` map of `id -> { enabled, x, y, width }`).
 - `art/`: Cached official PoE2 icons (`ggg/` skilltree sprites and signed URL index, `items/` cached `web.poecdn.com` PNGs) plus optional local overrides. Dark-masked zone banners live in `app/ui/art/zones/`.
+- `builds/`: Imported builds (`.xml` PoB2 exports, `.build` Build Planner files, `.maxroll.json` Maxroll profiles) plus `cache/` (24h local cache for fetched Maxroll guides/planners and `pobb.in` pastes).
 
 ## Game data (`GameData` embedded in `wayofexile-core`)
 
@@ -52,6 +53,8 @@ Each actor owns its own file (no mixed writes):
     "clientLogPath": "string | null",
     "dialogueToChatOn": true,
     "configIniFound": true,
+    "configFilterId": "string | null",
+    "localFilters": ["NeverSink.filter"],
     "buildCount": 2,
     "pobCount": 5,
     "artPackCount": 0,
@@ -92,15 +95,17 @@ Each actor owns its own file (no mixed writes):
     "recentLog": [{ "ts": "19:04:18", "kind": "area", "text": "Generating level 11 area \"G1_12\"" }]
   },
   "builds": [
-    { "id": "path-hash", "path": "string", "name": "string", "author": "string", "format": "build | pob2", "ascendancy": "string", "skillCount": 11, "itemCount": 13, "passiveCount": 104 }
+    { "id": "path-hash", "path": "string", "name": "string", "author": "string", "format": "build | pob2 | maxroll", "ascendancy": "string", "skillCount": 11, "itemCount": 13, "passiveCount": 104, "imported": false, "sourceUrl": "string?" }
   ],
   "activeBuild": {
     "id": "string",
     "name": "string",
     "author": "string",
-    "format": "build | pob2",
+    "format": "build | pob2 | maxroll",
     "ascendancy": "string",
     "ascendancyArtKey": "string | null",
+    "vendorRegexes": [{ "label": "string", "pattern": "string", "source": "guide | notes | suggested | custom" }],
+    "lootFilters": [{ "label": "string", "url": "https://..." }],
     "steps": [
       {
         "id": "skill-0",
@@ -124,19 +129,24 @@ Each actor owns its own file (no mixed writes):
     "tickedStepIds": ["string"],
     "atlasCounts": { "Generic": 0 },
     "manualLevelOverride": null,
-    "recentKeys": ["string"]
+    "recentKeys": ["string"],
+    "customVendorRegexes": { "build-id": "\"movement speed|spirit\"" },
+    "customLootFilters": { "build-id": "https://www.filterblade.xyz/..." }
   },
   "overlay": {
     "visible": false,
     "editMode": false,
     "opacity": 92,
     "snapGrid": true,
+    "vendorTownOnly": true,
+    "autoCopyVendorInTown": false,
     "widgets": {
-      "where": { "enabled": true, "x": 2, "y": 4 },
-      "xp": { "enabled": true, "x": 2, "y": 14 },
-      "donow": { "enabled": true, "x": 2, "y": 24 },
-      "next": { "enabled": true, "x": 78, "y": 4 },
-      "item": { "enabled": true, "x": 76, "y": 16 }
+      "where": { "enabled": true, "x": 2, "y": 3 },
+      "xp": { "enabled": true, "x": 2, "y": 29 },
+      "donow": { "enabled": true, "x": 2, "y": 56 },
+      "next": { "enabled": true, "x": 70, "y": 3 },
+      "item": { "enabled": true, "x": 70, "y": 29 },
+      "vendor": { "enabled": true, "x": 70, "y": 55 }
     }
   },
   "lastGradedItem": {
@@ -192,6 +202,12 @@ Each actor owns its own file (no mixed writes):
 - `set_settings(patch: SettingsPatch) -> AppSnapshot`
 - `ingest_now() -> AppSnapshot`
 - `select_build(build_id: String) -> AppSnapshot`
+- `import_build(source: String, name: Option<String>, profile_index: Option<usize>) -> ImportBuildResult` (`{ status: "imported", build, snapshot }` or `{ status: "chooseProfile", title, author, sourceUrl, profiles }`; supports Maxroll PoE2 guide/planner URLs, `pobb.in` links, PoB2 share codes, PoB2 XML, `.build` JSON, and Maxroll planner JSON; refuses Cloudflare-gated Mobalytics URLs with an actionable paste/export hint)
+- `import_build_file(file_name: String, bytes: Vec<u8>) -> ImportFileResult` (imports uploaded `.zip` multi-variant Build Planner archives such as Mobalytics exports, `.build`, or `.xml` files; auto-selects the variant matching the player's current level when known)
+- `delete_imported_build(build_id: String) -> AppSnapshot` (deletes only files under `<data>/builds/`)
+- `set_build_vendor_regex(build_id: String, pattern: Option<String>) -> AppSnapshot` (sets or resets custom vendor search regex, max 250 chars)
+- `set_build_loot_filter(build_id: String, url: Option<String>) -> AppSnapshot` (sets or clears custom `https://` loot filter link for the build)
+- `copy_text(text: String) -> Result<(), String>` (copies text to the Windows clipboard; no-op in isolated test mode)
 - `tick_step(step_id: String, on: bool) -> AppSnapshot`
 - `tick_all_due() -> AppSnapshot`
 - `set_atlas(tree_id: String, delta: i32) -> AppSnapshot`

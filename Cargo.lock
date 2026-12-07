@@ -4189,6 +4189,7 @@ dependencies = [
 name = "wayofexile-core"
 version = "0.0.0-dev"
 dependencies = [
+ "flate2",
  "roxmltree",
  "serde",
  "serde_json",

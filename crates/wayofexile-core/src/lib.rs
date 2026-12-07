@@ -3,6 +3,7 @@ pub mod discover;
 pub mod error;
 pub mod game_data;
 pub mod grader;
+pub mod import;
 pub mod model;
 pub mod parser;
 pub mod reducer;

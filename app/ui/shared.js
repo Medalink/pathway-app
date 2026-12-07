@@ -124,20 +124,22 @@ export const WIDGETS = [
   { id: "donow", label: "Due build steps" },
   { id: "next", label: "Upcoming unlock" },
   { id: "item", label: "Ctrl+C item grade" },
+  { id: "vendor", label: "Vendor regex (town)" },
 ];
 
 const DEFAULT_POSITIONS = {
   where: { x: 2, y: 3 },
   xp: { x: 2, y: 29 },
   donow: { x: 2, y: 56 },
-  next: { x: 74, y: 3 },
-  item: { x: 74, y: 29 },
+  next: { x: 70, y: 3 },
+  item: { x: 70, y: 29 },
+  vendor: { x: 70, y: 55 },
 };
 
 export const PRESETS = {
-  rush: { label: "Campaign Rush", opacity: 92, widgets: { where: true, xp: true, donow: true, next: true, item: true } },
-  minimal: { label: "Minimal", opacity: 80, widgets: { where: true, xp: true, donow: false, next: false, item: false } },
-  full: { label: "Full", opacity: 100, widgets: { where: true, xp: true, donow: true, next: true, item: true } },
+  rush: { label: "Campaign Rush", opacity: 92, widgets: { where: true, xp: true, donow: true, next: true, item: true, vendor: true } },
+  minimal: { label: "Minimal", opacity: 80, widgets: { where: true, xp: true, donow: false, next: false, item: false, vendor: false } },
+  full: { label: "Full", opacity: 100, widgets: { where: true, xp: true, donow: true, next: true, item: true, vendor: true } },
 };
 
 export function applyPreset(config, key) {
@@ -226,7 +228,57 @@ function itemContent(snap) {
   ];
 }
 
-const CONTENT = { where: whereContent, xp: xpContent, donow: donowContent, next: nextContent, item: itemContent };
+export function primaryVendorRegex(snap) {
+  return snap?.activeBuild?.vendorRegexes?.[0] ?? null;
+}
+
+export function filterAdvice(snap, game) {
+  const run = snap?.run ?? {};
+  const health = snap?.health ?? {};
+  const part = partForRun(game, run);
+  const level = finite(run.level) ? run.level : null;
+  let strictness = "Regular / Leveling";
+  let note = "Keep magic/rare bases and socket or quality gear to salvage";
+  if (part?.name === "Maps" || part?.name === "To level 100" || (level != null && level >= 65)) {
+    strictness = "Strict or Very Strict";
+    note = "Hide campaign bases and low-tier currency in maps";
+  } else if (["Act 3", "Act 4", "Interlude"].includes(part?.name) || (level != null && level >= 32)) {
+    strictness = "Semi-Strict";
+    note = "Trim low bases while keeping weapon upgrades and runes";
+  }
+  return {
+    activeId: run.filterLoadedId ?? health.configFilterId ?? null,
+    failed: run.filterLoadedOk === false,
+    localFilters: health.localFilters ?? [],
+    guideFilters: snap?.activeBuild?.lootFilters ?? [],
+    strictness,
+    note,
+    stage: part?.name ?? "Campaign",
+  };
+}
+
+function vendorContent(snap) {
+  const run = snap?.run ?? {};
+  const regex = primaryVendorRegex(snap);
+  const header = run.inTown ? "Vendor regex · In town" : "Vendor regex · Town stop";
+  if (!regex) {
+    return [
+      h("p", { class: "pw-label" }, header),
+      row("Select or import a build to see its vendor search regex"),
+    ];
+  }
+  const sourceLabel = regex.source === "custom" ? "Custom" : regex.source === "suggested" ? "Suggested" : "Guide";
+  const hint = snap?.overlay?.autoCopyVendorInTown
+    ? "Auto-copied on town entry · Ctrl+F then Ctrl+V at vendor"
+    : "Copy in Way of Exile · Ctrl+F then Ctrl+V at vendor";
+  return [
+    h("p", { class: "pw-label" }, `${header} · ${sourceLabel}`),
+    h("code", { class: "pw-regex" }, regex.pattern),
+    h("p", { class: "pw-meta" }, hint),
+  ];
+}
+
+const CONTENT = { where: whereContent, xp: xpContent, donow: donowContent, next: nextContent, item: itemContent, vendor: vendorContent };
 
 export function widgetContent(id, snap, game) {
   return CONTENT[id](snap, game).filter(Boolean);

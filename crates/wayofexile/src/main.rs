@@ -10,6 +10,7 @@ const USAGE: &str = "usage:
   wayofexile version
   wayofexile scan --game <dir> [--docs <dir>] [--pob <dir>] [--build <id|name>] --out <dir>
   wayofexile status --out <dir>
+  wayofexile import-build --out <dir> [--file <path>] [--name <name>] [--profile <name|index>]   (stdin or --file)
   wayofexile parse-item --out <dir>   (item text on stdin)
   wayofexile export-vetting --out <dir>";
 
@@ -79,6 +80,7 @@ fn run(args: &[String]) -> CliResult {
         }
         "scan" => scan(rest),
         "status" => status(rest),
+        "import-build" => import_build(rest),
         "parse-item" => parse_item(rest),
         "export-vetting" => export_vetting(rest),
         other => Err(CliError::Usage(format!("unknown command {other}"))),
@@ -157,6 +159,36 @@ fn status(args: &[String]) -> CliResult {
     let workspace = open_workspace(&flags)?;
     workspace.ingest_now()?;
     emit_json(&serde_json::to_value(workspace.load_snapshot()?)?)
+}
+
+fn import_build(args: &[String]) -> CliResult {
+    let flags = parse_flags(args, &["--out", "--file", "--name", "--profile"])?;
+    let workspace = open_workspace(&flags)?;
+    if let Some(file_path) = flags.get("--file") {
+        let path = absolute(file_path);
+        let bytes = std::fs::read(&path)?;
+        let file_name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("import.build");
+        let (builds, build) = workspace.import_file_bytes(file_name, &bytes)?;
+        return emit_json(&serde_json::json!({
+            "build": build,
+            "builds": builds,
+            "selectedBuildId": workspace.load_progress()?.selected_build_id,
+        }));
+    }
+    let mut raw = String::new();
+    io::stdin().read_to_string(&mut raw)?;
+    let build = workspace.import_inline(
+        &raw,
+        flags.get("--name").map(String::as_str),
+        flags.get("--profile").map(String::as_str),
+    )?;
+    emit_json(&serde_json::json!({
+        "build": build,
+        "selectedBuildId": workspace.load_progress()?.selected_build_id,
+    }))
 }
 
 fn parse_item(args: &[String]) -> CliResult {

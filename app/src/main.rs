@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod art;
+mod build_import;
 mod clipboard;
 mod commands;
 mod home;
@@ -99,6 +100,12 @@ fn main() {
             commands::set_settings,
             commands::ingest_now,
             commands::select_build,
+            commands::import_build,
+            commands::import_build_file,
+            commands::delete_imported_build,
+            commands::set_build_vendor_regex,
+            commands::set_build_loot_filter,
+            commands::copy_text,
             commands::tick_step,
             commands::tick_all_due,
             commands::set_atlas,

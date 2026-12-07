@@ -4,6 +4,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import zlib from "node:zlib";
 import { EXIT_WINDOW_ON_ACTIVE_DESKTOP, js, launch } from "./cdp.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "..");
@@ -156,10 +157,10 @@ function appendedLog(at, { notice }) {
   return log.text();
 }
 
-function buildPlannerJson() {
+function buildPlannerJson(name = BUILD_NAME) {
   const gems = "Metadata/Items/Gems/";
-  return `﻿${JSON.stringify({
-    name: BUILD_NAME,
+  return `\ufeff${JSON.stringify({
+    name,
     author: "Fixture Author",
     ascendancy: "Warrior1",
     skills: [
@@ -225,7 +226,8 @@ function writeFixture(root, customLog = null) {
   const clientTxt = path.join(dirs.game, "logs", "Client.txt");
   fs.writeFileSync(clientTxt, log.text);
   fs.writeFileSync(path.join(dirs.docs, "BuildPlanner", "Demo.build"), buildPlannerJson());
-  fs.writeFileSync(path.join(dirs.docs, "poe2_production_Config.ini"), "[UI]\noutput_all_dialogue_to_chat=true\n");
+  fs.writeFileSync(path.join(dirs.docs, "poe2_production_Config.ini"), "[UI]\noutput_all_dialogue_to_chat=true\nitem_filter=DemoConfigFilter\n");
+  fs.writeFileSync(path.join(dirs.docs, "DemoLocal.filter"), "Show\n  Rarity Unique\n");
   fs.writeFileSync(path.join(dirs.pob, `${POB_NAME}.xml`), pobXml());
   return { ...dirs, clientTxt, lastMs: log.lastMs };
 }
@@ -482,6 +484,284 @@ async function cliLane(ctx) {
     expectEqual("matching /whois does not fake levelTimes", synced.run.levelTimes, []);
     expectEqual("/deaths syncs confirmed deaths", synced.run.deaths, 3);
   });
+
+  await check("cli: `wayofexile import-build` imports PoB2 share codes, Maxroll planner JSON, multi-variant ZIPs, extracts vendor regexes and filters, and rejects bad inputs", () => {
+    const importOut = path.join(ctx.root, "cli-import");
+    fs.mkdirSync(importOut, { recursive: true });
+    const pobWithNotes = pobXmlWithAscendancy("Blood Mage").replace(
+      "</PathOfBuilding2>",
+      "  <Notes>\nVendor Regex:\n^xFF8800Use \"movement speed|fire skills|grenade|maximum life\" at vendors!\nLoot filter: https://www.filterblade.xyz/?game=Poe2&amp;demo=notes\n</Notes>\n</PathOfBuilding2>",
+    );
+    const code = pobShareCode(pobWithNotes);
+    const pobRun = runCli(cli, ["import-build", "--out", importOut], code);
+    expectEqual(`import PoB2 exit code (stderr ${pobRun.err.trim()})`, pobRun.code, 0);
+    const pobRes = JSON.parse(pobRun.out);
+    expectEqual("imported PoB2 format", pobRes.build.format, "pob2");
+    expectEqual("imported PoB2 flag", pobRes.build.imported, true);
+    expectEqual("imported PoB2 name", pobRes.build.name, "Blood Mage - Ice Nova");
+    expectEqual("imported PoB2 selected", pobRes.selectedBuildId, pobRes.build.id);
+
+    const pobSnap = JSON.parse(runCli(cli, ["status", "--out", importOut]).out);
+    expectEqual("extracted PoB2 vendor regex", pobSnap.activeBuild.vendorRegexes[0]?.pattern, "\"movement speed|fire skills|grenade|maximum life\"");
+    expectEqual("extracted PoB2 vendor source", pobSnap.activeBuild.vendorRegexes[0]?.source, "notes");
+    expectEqual("extracted PoB2 loot filter", pobSnap.activeBuild.lootFilters[0]?.url, "https://www.filterblade.xyz/?game=Poe2&demo=notes");
+
+    const pobSecond = pobXmlWithAscendancy("Blood Mage").replace(
+      "</PathOfBuilding2>",
+      "  <Notes>Second distinct variant</Notes>\n</PathOfBuilding2>",
+    );
+    const pobSecondRun = runCli(cli, ["import-build", "--out", importOut], pobShareCode(pobSecond));
+    expectEqual(`import duplicate-name PoB2 exit code (stderr ${pobSecondRun.err.trim()})`, pobSecondRun.code, 0);
+    const pobSecondRes = JSON.parse(pobSecondRun.out);
+    expectTrue("distinct PoB2 codes get distinct build IDs", pobSecondRes.build.id !== pobRes.build.id);
+    const afterDupSnap = JSON.parse(runCli(cli, ["status", "--out", importOut]).out);
+    expectEqual("duplicate-name PoB2 imports coexist", afterDupSnap.builds.filter((b) => b.name === "Blood Mage - Ice Nova").length, 2);
+
+    const maxrollRaw = JSON.stringify(maxrollPlannerEnvelope());
+    const maxRun = runCli(cli, ["import-build", "--out", importOut, "--profile", "Early Mapping"], maxrollRaw);
+    expectEqual(`import Maxroll exit code (stderr ${maxRun.err.trim()})`, maxRun.code, 0);
+    const maxRes = JSON.parse(maxRun.out);
+    expectEqual("imported Maxroll format", maxRes.build.format, "maxroll");
+    expectEqual("imported Maxroll ascendancy", maxRes.build.ascendancy, "Disciple of Varashta");
+    expectEqual("imported Maxroll name", maxRes.build.name, "Demo Varashta Guide (Early Mapping)");
+    expectTrue("imported Maxroll has skills, items, passives", maxRes.build.skillCount >= 1 && maxRes.build.itemCount >= 1 && maxRes.build.passiveCount >= 3);
+    const maxSnap = JSON.parse(runCli(cli, ["status", "--out", importOut]).out);
+    expectEqual("Maxroll fallback suggested vendor regex", maxSnap.activeBuild.vendorRegexes[0]?.source, "suggested");
+
+    const zipPath = path.join(ctx.root, "demo-bundle.zip");
+    fs.writeFileSync(zipPath, makeZip([
+      { name: "lvl 1-14 - Flameblast.build", data: buildPlannerJson("lvl 1-14 - Flameblast"), compress: false },
+      { name: "lvl 15-32 - Flameblast.build", data: buildPlannerJson("lvl 15-32 - Flameblast"), compress: true },
+      { name: "__MACOSX/._junk.build", data: Buffer.from([0xff, 0xfe, 0x00, 0x01]), compress: false },
+    ]));
+    const zipRun = runCli(cli, ["import-build", "--out", importOut, "--file", zipPath]);
+    expectEqual(`import ZIP exit code (stderr ${zipRun.err.trim()})`, zipRun.code, 0);
+    const zipRes = JSON.parse(zipRun.out);
+    expectEqual("imported ZIP variant count", zipRes.builds.length, 2);
+    expectEqual("imported ZIP first variant selected", zipRes.build.name, "lvl 1-14 - Flameblast");
+
+    const mobalytics = runCli(cli, ["import-build", "--out", importOut], "https://mobalytics.gg/poe-2/builds/fubgun-flameblast-oil-grenade");
+    expectEqual("mobalytics URL exits 1", mobalytics.code, 1);
+    expectTrue("mobalytics error explains Cloudflare", mobalytics.err.includes("Cloudflare"));
+
+    const invalid = runCli(cli, ["import-build", "--out", importOut], "not-a-valid-code");
+    expectEqual("invalid code exits 1", invalid.code, 1);
+  });
+}
+
+function pobXmlWithAscendancy(ascendancy) {
+  return pobXml().replace('ascendClassName="None"', `ascendClassName="${ascendancy}"`);
+}
+
+function pobShareCode(xml) {
+  return zlib.deflateSync(Buffer.from(xml, "utf8")).toString("base64url");
+}
+
+function makeZip(entries) {
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const entry of entries) {
+    const nameBuf = Buffer.from(entry.name, "utf8");
+    const raw = Buffer.isBuffer(entry.data) ? entry.data : Buffer.from(entry.data, "utf8");
+    const method = entry.compress ? 8 : 0;
+    const payload = entry.compress ? zlib.deflateRawSync(raw) : raw;
+    const crc = zlib.crc32 ? zlib.crc32(raw) >>> 0 : 0;
+    const local = Buffer.alloc(30 + nameBuf.length);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(method, 8);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(payload.length, 18);
+    local.writeUInt32LE(raw.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    nameBuf.copy(local, 30);
+    locals.push(local, payload);
+
+    const central = Buffer.alloc(46 + nameBuf.length);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(method, 10);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(payload.length, 20);
+    central.writeUInt32LE(raw.length, 24);
+    central.writeUInt16LE(nameBuf.length, 28);
+    central.writeUInt32LE(offset, 42);
+    nameBuf.copy(central, 46);
+    centrals.push(central);
+    offset += local.length + payload.length;
+  }
+  const cdBuf = Buffer.concat(centrals);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(cdBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, cdBuf, eocd]);
+}
+
+function maxrollPlannerData() {
+  return {
+    profiles: [
+      {
+        name: "Campaign",
+        ascendancy: "Sorceress3",
+        skills: {
+          steps: [
+            {
+              name: "Act 1 Step 1",
+              skills: [
+                {
+                  gems: [
+                    { id: "Metadata/Items/Gems/SkillGemIceNova", level: 1 },
+                    { id: "Metadata/Items/Gems/SupportGemChanceToFreeze", level: 1 },
+                  ],
+                },
+              ],
+            },
+            {
+              name: "Act 2 & Djinns",
+              skills: [
+                {
+                  gems: [{ id: "Metadata/Items/Gems/SkillGemMoltenCrash", level: 16 }],
+                },
+              ],
+            },
+          ],
+        },
+        equipment: {
+          variants: [
+            {
+              name: "Campaign",
+              items: { Weapon: 101, Helm: 102 },
+            },
+          ],
+        },
+        passives: {
+          variants: [{ name: "Campaign", history: [32151, 25482, 58397, 5332] }],
+        },
+      },
+      {
+        name: "Early Mapping",
+        ascendancy: "Sorceress3",
+        skills: {
+          steps: [
+            {
+              name: "Early Mapping",
+              skills: [{ gems: [{ id: "Metadata/Items/Gems/SkillGemIceNova", level: 20 }] }],
+            },
+          ],
+        },
+        equipment: {
+          variants: [{ name: "Early Mapping", items: { Weapon: 101 } }],
+        },
+        passives: {
+          variants: [{ name: "Early", history: [32151, 25482, 58397] }],
+        },
+      },
+    ],
+    items: {
+      "101": {
+        base: "Metadata/Items/Weapons/OneHandWeapons/Sceptres/FourSceptre1",
+        ilvl: 20,
+        rarity: "rare",
+        stats: { explicit: { "minion_skill_gem_level_+": 2, base_spirit_from_equipment: 30 } },
+      },
+      "102": {
+        base: "Metadata/Items/Armours/Helmets/FourHelmetInt1",
+        ilvl: 100,
+        rarity: "rare",
+        stats: { explicit: { base_maximum_life: 40, "base_fire_damage_resistance_%": 20 } },
+      },
+    },
+  };
+}
+
+function maxrollPlannerEnvelope() {
+  return {
+    id: "demoplan",
+    name: "Demo Varashta Guide",
+    class: "Sorceress3",
+    data: JSON.stringify(maxrollPlannerData()),
+  };
+}
+
+function mockBuildServer() {
+  const requests = [];
+  const pobCode = pobShareCode(pobXmlWithAscendancy("Blood Mage"));
+  const remixCtx = {
+    state: {
+      loaderData: {
+        "branch-posts": {
+          post: {
+            title: "Demo Varashta Guide",
+            author: { name: "DemoAuthor" },
+            gutenbergBlock: {
+              root: {
+                children: [
+                  {
+                    type: "paragraph",
+                    children: [
+                      { type: "text", text: "Town Vendor Regex:" },
+                      { type: "text", text: "\"movement speed|minion skills|spirit|maximum life\"" },
+                      {
+                        type: "link",
+                        url: "https://www.filterblade.xyz/?game=Poe2&demo=varashta",
+                        children: [{ type: "text", text: "Varashta Campaign Filter" }],
+                      },
+                    ],
+                  },
+                  {
+                    type: "planner",
+                    id: "demoplan",
+                    name: "Demo Varashta Guide",
+                    data: maxrollPlannerData(),
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+    },
+  };
+  const guideHtml = `<!doctype html><html><body><script>window.__remixContext = ${JSON.stringify(remixCtx)};</script></body></html>`;
+  const plannerJson = JSON.stringify(maxrollPlannerEnvelope());
+  const server = http.createServer((request, response) => {
+    const url = new URL(request.url ?? "/", "http://mock");
+    requests.push(`${request.method} ${url.pathname}`);
+    if (url.pathname === "/poe2/build-guides/demo-varashta") {
+      response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      response.end(guideHtml);
+      return;
+    }
+    if (url.pathname === "/profiles/poe2/demoplan") {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(plannerJson);
+      return;
+    }
+    if (url.pathname === "/demo-pob/raw") {
+      response.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+      response.end(pobCode);
+      return;
+    }
+    response.writeHead(404);
+    response.end();
+  });
+  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    resolve({
+      server,
+      requests,
+      env: {
+        WAYOFEXILE_MAXROLL_BASE: base,
+        WAYOFEXILE_MAXROLL_PLANNER_BASE: base,
+        WAYOFEXILE_POBBIN_BASE: base,
+      },
+    });
+  }));
 }
 
 function mockFeed() {
@@ -585,6 +865,7 @@ async function appLane(ctx) {
   fs.writeFileSync(path.join(home, "settings.json"), JSON.stringify({ gameDir: fx.game, docsDir: fx.docs, pobDir: fx.pob, watch: true, track: "beta" }));
   const feed = await mockFeed();
   const art = await mockArtServer();
+  const buildSrv = await mockBuildServer();
   let app = null;
   const shot = async (name) => {
     if (ctx.shots) await app.screenshot(path.join(ctx.shots, `${name}.png`));
@@ -605,7 +886,7 @@ async function appLane(ctx) {
   try {
     await check("app: the real app starts on a hidden desktop and its page loads", async () => {
       try {
-        app = await launch({ exe: ctx.appExe, home, env: { WAYOFEXILE_UPDATE_BASE: feed.base, ...art.env } });
+        app = await launch({ exe: ctx.appExe, home, env: { WAYOFEXILE_UPDATE_BASE: feed.base, ...art.env, ...buildSrv.env } });
       } catch (error) {
         if (error.launcherExit === EXIT_WINDOW_ON_ACTIVE_DESKTOP) windowLeak = true;
         const startup = path.join(home, "startup-error.txt");
@@ -722,15 +1003,19 @@ async function appLane(ctx) {
 
     await check("app: the Overlay view opens and turns the real overlay window on and off", async () => {
       await view("overlay");
+      expectEqual("vendor town-only toggle defaults on", await app.evaluate(`document.getElementById("ov-vendor-town").checked`), true);
+      expectEqual("vendor auto-copy defaults off", await app.evaluate(`document.getElementById("ov-vendor-autocopy").checked`), false);
       await app.evaluate(click("#ov-visible"));
       await app.until(`document.getElementById("ov-visible").checked`, "Show Overlay stays on");
       await waitFile(() => overlayFile().visible === true, "overlay.json records visible");
       const overlay = await app.attach(/overlay\.html/, 10_000);
       try {
-        await overlay.until(`document.body.hidden === false`, "the overlay page shows");
+        await overlay.until(`document.body.hidden === false && Boolean(document.querySelector('#hud [data-widget="vendor"]'))`, "the overlay page shows");
+        await overlay.until(`document.querySelector('#hud [data-widget="vendor"]').hidden === true`, "vendor overlay stays hidden outside town");
         await app.evaluate(click("#ov-edit"));
         await waitFile(() => overlayFile().editMode === true, "overlay.json records edit mode");
         await overlay.until(`document.body.dataset.edit === "true" && document.getElementById("edit-bar").hidden === false`, "the overlay window enters edit mode");
+        expectEqual("vendor overlay shows in edit mode for placement", await overlay.evaluate(`document.querySelector('#hud [data-widget="vendor"]').hidden`), false);
         expectTrue("overlay widgets are drawn", (await overlay.evaluate(count("#hud .pw-widget:not([hidden])"))) >= 2);
         expectTrue("the overlay shows the level", /Level 12/.test(await overlay.evaluate(`document.getElementById("hud").innerText`)));
         await app.evaluate(click("#ov-edit"));
@@ -802,6 +1087,100 @@ async function appLane(ctx) {
       noProblems("settings");
     });
 
+    await check("app: Import build imports Maxroll profiles with caching, pobb.in codes, handles Mobalytics, and removes imported builds", async () => {
+      await view("journey");
+      await app.evaluate(click("#build-btn"));
+      await app.until(`document.getElementById("builds").open`, "builds dialog opens");
+
+      const fillImport = (val) => `(() => { const el = document.getElementById("import-source"); el.value = ${js(val)}; el.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`;
+
+      await app.evaluate(fillImport("https://mobalytics.gg/poe-2/builds/fubgun-flameblast-oil-grenade"));
+      await app.evaluate(click("#import-btn"));
+      await app.until(`!document.getElementById("import-status").hidden && document.getElementById("import-status").textContent.includes("Cloudflare")`, "Mobalytics shows Cloudflare guidance");
+      expectEqual("Mobalytics made zero remote requests", buildSrv.requests.length, 0);
+
+      await app.evaluate(fillImport("https://maxroll.gg/poe2/build-guides/demo-varashta"));
+      await app.evaluate(click("#import-btn"));
+      await app.until(`!document.getElementById("import-profiles").hidden && document.querySelectorAll("#import-profile-select option").length === 2`, "Maxroll multi-profile picker appears");
+      expectEqual("Maxroll fetched guide once", buildSrv.requests.filter((r) => r === "GET /poe2/build-guides/demo-varashta").length, 1);
+      await shot("builds-import");
+
+      await app.evaluate(click("#import-profile-btn"));
+      await app.until(`!document.getElementById("builds").open && ${text("#build-btn-name")} === "Demo Varashta Guide (Campaign)"`, "Campaign profile imports and activates");
+      expectEqual("selecting profile reused local cache", buildSrv.requests.filter((r) => r === "GET /poe2/build-guides/demo-varashta").length, 1);
+      expectEqual("guide vendor regex surfaces in Journey", await app.evaluate(text("#jx-vendor-code")), "\"movement speed|minion skills|spirit|maximum life\"");
+      expectEqual("guide vendor regex badge reads Guide", await app.evaluate(text("#jx-vendor-src")), "Guide");
+      expectTrue("guide loot filter link surfaces", (await app.evaluate(text("#jx-filter-links"))).includes("Varashta Campaign Filter"));
+      expectTrue("local .filter file surfaces", (await app.evaluate(text("#jx-filter-links"))).includes("DemoLocal.filter"));
+      await app.evaluate(click("#jx-vendor-copy"));
+      await app.evaluate(click("#jx-vendor-edit"));
+      await app.evaluate(`(() => { const el = document.getElementById("jx-vendor-input"); el.value = '"grenade|fire|movement speed"'; return true; })()`);
+      await app.evaluate(click("#jx-vendor-save"));
+      await app.until(`${text("#jx-vendor-code")} === '"grenade|fire|movement speed"' && ${text("#jx-vendor-src")} === "Custom"`, "custom vendor regex saves and shows Custom");
+
+      await view("overlay");
+      await app.evaluate(click("#ov-visible"));
+      await waitFile(() => overlayFile().visible === true, "overlay enabled for town transition");
+      const townOverlay = await app.attach(/overlay\.html/, 10_000);
+      try {
+        await townOverlay.until(`document.body.hidden === false && Boolean(document.querySelector('#hud [data-widget="vendor"]'))`, "overlay visible before entering town");
+        await townOverlay.until(`document.querySelector('#hud [data-widget="vendor"]').hidden === true`, "vendor overlay hidden before entering town");
+        const toTown = logWriter();
+        areaLines(toTown, Date.now() + 2000, "G2_town", 16);
+        fs.appendFileSync(fx.clientTxt, toTown.text());
+        await app.until(`document.getElementById("jx-prep").dataset.town === "true"`, "Journey enters town mode", 8000);
+        expectEqual("Journey town heading", await app.evaluate(text("#jx-prep-h")), "Town stop");
+        await townOverlay.until(`document.querySelector('#hud [data-widget="vendor"]').hidden === false`, "vendor overlay pops up in town", 8000);
+        expectTrue("vendor overlay shows custom regex in town", (await townOverlay.evaluate(`document.querySelector('#hud [data-widget="vendor"]').innerText`)).includes("grenade|fire|movement speed"));
+        await view("journey");
+        await shot("journey-town");
+        await view("overlay");
+        await app.evaluate(click("#ov-visible"));
+        await waitFile(() => overlayFile().visible === false, "overlay disabled after town test");
+      } finally {
+        townOverlay.detach();
+      }
+      await view("journey");
+
+      await app.evaluate(click("#build-btn"));
+      await app.until(`document.getElementById("builds").open`, "builds dialog re-opens");
+      await app.evaluate(fillImport("https://pobb.in/demo-pob"));
+      await app.evaluate(click("#import-btn"));
+      await app.until(`!document.getElementById("builds").open && ${text("#build-btn-name")} === "Blood Mage - Ice Nova"`, "pobb.in build imports and activates");
+      expectEqual("pobb.in fetched raw paste once", buildSrv.requests.filter((r) => r === "GET /demo-pob/raw").length, 1);
+
+      await app.evaluate(click("#build-btn"));
+      await app.until(`document.getElementById("builds").open`, "builds dialog opens for ZIP upload");
+      const uiZipB64 = makeZip([
+        { name: "lvl 1-11 - Zip Demo.build", data: buildPlannerJson("lvl 1-11 - Zip Demo"), compress: false },
+        { name: "lvl 12-30 - Zip Demo.build", data: buildPlannerJson("lvl 12-30 - Zip Demo"), compress: true },
+      ]).toString("base64");
+      await app.evaluate(`(() => {
+        const bin = atob(${js(uiZipB64)});
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const dt = new DataTransfer();
+        dt.items.add(new File([bytes], "zip-demo.zip", { type: "application/zip" }));
+        const input = document.getElementById("import-file");
+        input.files = dt.files;
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+        return true;
+      })()`);
+      await app.until(`!document.getElementById("builds").open && ${text("#build-btn-name")} === "lvl 12-30 - Zip Demo"`, "ZIP upload auto-selects level 12-30 variant");
+
+      await app.evaluate(click("#build-btn"));
+      await app.until(`${count("#builds-list li")} === 6`, "local, Maxroll, pobb.in, and both ZIP variants appear");
+      expectEqual("imported builds have Remove buttons only", await app.evaluate(count("#builds-list [data-remove-build]")), 4);
+      await app.evaluate(click("#builds-list [data-remove-build]"));
+      expectEqual("first Remove click arms confirmation", await app.evaluate(text("#builds-list [data-remove-build]")), "Confirm?");
+      expectEqual("first Remove click does not delete yet", await app.evaluate(count("#builds-list li")), 6);
+      await app.evaluate(click("#builds-list [data-remove-build]"));
+      await app.until(`${count("#builds-list li")} === 5`, "second Remove click deletes the imported build");
+      await app.evaluate(`document.getElementById("builds").close()`);
+      await noBanner("import build");
+      noProblems("import build");
+    });
+
     await check("app: the window closes like a user closes it, with exit 0 and no process left", async () => {
       noProblems("whole run");
       noWindowOnDesktopInUse("whole run");
@@ -819,6 +1198,7 @@ async function appLane(ctx) {
     }
     await new Promise((resolve) => feed.server.close(resolve));
     await new Promise((resolve) => art.server.close(resolve));
+    await new Promise((resolve) => buildSrv.server.close(resolve));
   }
 }
 

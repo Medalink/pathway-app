@@ -5,9 +5,14 @@ use std::time::UNIX_EPOCH;
 
 use roxmltree::{Document, Node};
 use serde::Deserialize;
+use serde_json::Value;
 
 use crate::error::{Error, Result};
 use crate::game_data::{GameData, Gem};
+use crate::import::{
+    ImportedMaxrollBuild, extract_text_resources, format_maxroll_stat, maxroll_item_title,
+    maxroll_slot_label, suggest_vendor_regex,
+};
 use crate::model::{
     ActiveBuild, BuildFormat, BuildStep, BuildSummary, RunState, StepKind, SupportGemRef,
 };
@@ -21,6 +26,7 @@ const BUILD_PLANNER_FOLDER: &str = "BuildPlanner";
 #[serde(default)]
 struct RawBuild {
     author: Option<String>,
+    link: Option<String>,
     ascendancy: Option<String>,
     name: Option<String>,
     inventory_slots: Vec<RawSlot>,
@@ -88,21 +94,22 @@ impl BuildCatalog {
         game: &GameData,
         docs_dir: Option<&Path>,
         pob_dir: Option<&Path>,
+        imported_dir: Option<&Path>,
     ) -> Vec<BuildSummary> {
-        let files = discover_build_files(docs_dir, pob_dir);
-        let present: HashSet<&PathBuf> = files.iter().collect();
+        let files = discover_build_files(docs_dir, pob_dir, imported_dir);
+        let present: HashSet<&PathBuf> = files.iter().map(|(path, _)| path).collect();
         self.entries.retain(|path, _| present.contains(path));
-        for path in &files {
+        for (path, imported) in &files {
             let stamp = file_stamp(path);
-            if self
-                .entries
-                .get(path)
-                .is_some_and(|entry| entry.stamp == stamp)
+            if let Some(existing) = self.entries.get_mut(path)
+                && existing.stamp == stamp
             {
+                existing.summary.imported = *imported;
                 continue;
             }
             match load_build(game, path) {
-                Ok(loaded) => {
+                Ok(mut loaded) => {
+                    loaded.summary.imported = *imported;
                     self.entries.insert(
                         path.clone(),
                         CatalogEntry {
@@ -137,6 +144,13 @@ impl BuildCatalog {
             .find(|entry| entry.summary.id == build_id)
             .map(|entry| entry.active.clone())
     }
+
+    pub fn path_for(&self, build_id: &str) -> Option<PathBuf> {
+        self.entries
+            .iter()
+            .find(|(_, entry)| entry.summary.id == build_id)
+            .map(|(path, _)| path.clone())
+    }
 }
 
 pub fn scan_builds(
@@ -144,7 +158,7 @@ pub fn scan_builds(
     docs_dir: Option<&Path>,
     pob_dir: Option<&Path>,
 ) -> Vec<BuildSummary> {
-    BuildCatalog::default().refresh(game, docs_dir, pob_dir)
+    BuildCatalog::default().refresh(game, docs_dir, pob_dir, None)
 }
 
 fn file_stamp(path: &Path) -> (u64, i64) {
@@ -185,7 +199,17 @@ fn collect_xml_files(dir: &Path, depth: u8, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn discover_build_files(docs_dir: Option<&Path>, pob_dir: Option<&Path>) -> Vec<PathBuf> {
+fn is_maxroll_file(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.to_ascii_lowercase().ends_with(".maxroll.json"))
+}
+
+fn discover_build_files(
+    docs_dir: Option<&Path>,
+    pob_dir: Option<&Path>,
+    imported_dir: Option<&Path>,
+) -> Vec<(PathBuf, bool)> {
     let mut files = Vec::new();
     if let Some(docs) = docs_dir {
         let planner = docs.join(BUILD_PLANNER_FOLDER);
@@ -195,11 +219,28 @@ fn discover_build_files(docs_dir: Option<&Path>, pob_dir: Option<&Path>) -> Vec<
                 .filter(|path| path.is_file() && has_extension(path, "build"))
                 .collect();
             found.sort();
-            files.extend(found);
+            files.extend(found.into_iter().map(|path| (path, false)));
         }
     }
     if let Some(pob) = pob_dir {
-        collect_xml_files(pob, 0, &mut files);
+        let mut found = Vec::new();
+        collect_xml_files(pob, 0, &mut found);
+        files.extend(found.into_iter().map(|path| (path, false)));
+    }
+    if let Some(imported) = imported_dir
+        && let Ok(read) = fs::read_dir(imported)
+    {
+        let mut found: Vec<PathBuf> = read
+            .filter_map(|entry| entry.ok().map(|e| e.path()))
+            .filter(|path| {
+                path.is_file()
+                    && (has_extension(path, "build")
+                        || has_extension(path, "xml")
+                        || is_maxroll_file(path))
+            })
+            .collect();
+        found.sort();
+        files.extend(found.into_iter().map(|path| (path, true)));
     }
     files
 }
@@ -226,18 +267,43 @@ fn read_text(path: &Path) -> Result<String> {
     Ok(text.trim_start_matches('\u{feff}').to_owned())
 }
 
+pub fn short_hash(text: &str) -> String {
+    format!("{:08x}", fnv1a(text) & 0xffff_ffff)
+}
+
+fn strip_hash_suffix(stem: &str) -> &str {
+    let Some((head, tail)) = stem.rsplit_once("--") else {
+        return stem;
+    };
+    if !head.is_empty()
+        && tail.len() == 8
+        && tail
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+    {
+        head
+    } else {
+        stem
+    }
+}
+
 pub fn load_build(game: &GameData, path: &Path) -> Result<LoadedBuild> {
     let text = read_text(path)?;
     let id = build_id(path);
-    let fallback_name = path
+    let raw_stem = path
         .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
         .unwrap_or_default();
+    let fallback_name = strip_hash_suffix(&raw_stem).to_owned();
     let path_text = path.to_string_lossy().into_owned();
     let loaded = if has_extension(path, "xml") {
-        load_pob(game, &text, id, path_text, fallback_name)?
+        load_pob_text(game, &text, id, path_text, fallback_name)?
+    } else if is_maxroll_file(path) {
+        let imported: ImportedMaxrollBuild = serde_json::from_str(&text)
+            .map_err(|err| Error::json(format!("parsing {path_text}"), err))?;
+        load_maxroll_value(game, &imported, id, path_text)?
     } else {
-        load_planner(game, &text, id, path_text, fallback_name)?
+        load_planner_text(game, &text, id, path_text, fallback_name)?
     };
     Ok(loaded)
 }
@@ -470,7 +536,7 @@ fn first_interval_level(interval: &[u32]) -> u32 {
     interval.first().copied().unwrap_or(1)
 }
 
-fn load_planner(
+pub fn load_planner_text(
     game: &GameData,
     text: &str,
     id: String,
@@ -557,6 +623,11 @@ fn load_planner(
         .filter(|name| !name.trim().is_empty())
         .unwrap_or(fallback_name);
     let author = raw.author.clone().unwrap_or_default();
+    let source_url = raw
+        .link
+        .clone()
+        .filter(|link| link.trim().to_ascii_lowercase().starts_with("https://"));
+    let vendor_regexes = suggest_vendor_regex(&steps).into_iter().collect();
     Ok(LoadedBuild {
         summary: BuildSummary {
             id: id.clone(),
@@ -568,6 +639,8 @@ fn load_planner(
             skill_count: raw.skills.len() as u32,
             item_count: raw.inventory_slots.len() as u32,
             passive_count: passive_ids.len() as u32,
+            imported: false,
+            source_url,
         },
         active: ActiveBuild {
             id,
@@ -579,6 +652,8 @@ fn load_planner(
                 .or_else(|| art_slug("asc", &ascendancy, "webp")),
             ascendancy,
             steps,
+            vendor_regexes,
+            loot_filters: Vec::new(),
         },
     })
 }
@@ -785,7 +860,7 @@ fn pob_item_steps(game: &GameData, root: Node<'_, '_>) -> Vec<BuildStep> {
     steps
 }
 
-fn load_pob(
+pub fn load_pob_text(
     game: &GameData,
     text: &str,
     id: String,
@@ -852,6 +927,14 @@ fn load_pob(
     steps.extend(passive_steps(game, &passive_ids, plan_cap));
     order_steps(&mut steps);
 
+    let notes_text = child(root, "Notes").map(pob_item_text).unwrap_or_default();
+    let (mut vendor_regexes, loot_filters) = extract_text_resources(&notes_text, "notes");
+    if vendor_regexes.is_empty()
+        && let Some(suggested) = suggest_vendor_regex(&steps)
+    {
+        vendor_regexes.push(suggested);
+    }
+
     let name = fallback_name;
     Ok(LoadedBuild {
         summary: BuildSummary {
@@ -864,6 +947,8 @@ fn load_pob(
             skill_count,
             item_count,
             passive_count: graph_ids,
+            imported: false,
+            source_url: None,
         },
         active: ActiveBuild {
             id,
@@ -875,6 +960,389 @@ fn load_pob(
                 .or_else(|| art_slug("asc", &ascendancy, "webp")),
             ascendancy,
             steps,
+            vendor_regexes,
+            loot_filters,
+        },
+    })
+}
+
+fn has_word(lower: &str, wanted: &str) -> bool {
+    lower
+        .split(|ch: char| !ch.is_ascii_alphanumeric())
+        .any(|word| word == wanted)
+}
+
+fn maxroll_step_band(name: &str) -> Option<(u32, u32)> {
+    let lower = name.to_ascii_lowercase();
+    if lower.contains("act 1") {
+        Some((1, 15))
+    } else if lower.contains("act 2") {
+        Some((16, 31))
+    } else if lower.contains("act 3") {
+        Some((32, 44))
+    } else if lower.contains("act 4") {
+        Some((45, 52))
+    } else if lower.contains("act 5") || lower.contains("act 6") || has_word(&lower, "interlude") {
+        Some((53, 64))
+    } else if has_word(&lower, "map")
+        || has_word(&lower, "maps")
+        || has_word(&lower, "mapping")
+        || has_word(&lower, "endgame")
+        || has_word(&lower, "late")
+        || has_word(&lower, "mid")
+        || lower.contains("min-max")
+    {
+        Some((65, 80))
+    } else {
+        None
+    }
+}
+
+fn maxroll_step_levels(steps: &[Value], campaign: bool) -> Vec<u32> {
+    let bands: Vec<Option<(u32, u32)>> = steps
+        .iter()
+        .map(|step| {
+            step.get("name")
+                .and_then(Value::as_str)
+                .and_then(maxroll_step_band)
+        })
+        .collect();
+    let mut band_counts: HashMap<(u32, u32), usize> = HashMap::new();
+    for band in bands.iter().flatten() {
+        *band_counts.entry(*band).or_insert(0) += 1;
+    }
+    let mut band_seen: HashMap<(u32, u32), usize> = HashMap::new();
+    let total = steps.len().max(1);
+    let fallback_cap = if campaign { 55_u32 } else { 65_u32 };
+    bands
+        .into_iter()
+        .enumerate()
+        .map(|(index, band)| match band {
+            Some(range) => {
+                let count = band_counts.get(&range).copied().unwrap_or(1);
+                let seen = band_seen.entry(range).or_insert(0);
+                let slot = *seen;
+                *seen += 1;
+                if count <= 1 {
+                    range.0
+                } else {
+                    range.0 + (slot as u32 * (range.1 - range.0)) / (count as u32)
+                }
+            }
+            None if !campaign => 65,
+            None => 1 + (index as u32 * fallback_cap.saturating_sub(1)) / total as u32,
+        })
+        .collect()
+}
+
+fn maxroll_skill_steps(game: &GameData, profile: &Value, campaign: bool) -> Vec<BuildStep> {
+    let Some(raw_steps) = profile
+        .get("skills")
+        .and_then(|skills| skills.get("steps"))
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    let levels = maxroll_step_levels(raw_steps, campaign);
+    let mut order: Vec<(String, u32, Vec<SupportGemRef>)> = Vec::new();
+    let mut index_by_id: HashMap<String, usize> = HashMap::new();
+
+    for (step, step_level) in raw_steps.iter().zip(levels) {
+        let Some(groups) = step.get("skills").and_then(Value::as_array) else {
+            continue;
+        };
+        for group in groups {
+            let Some(gems) = group.get("gems").and_then(Value::as_array) else {
+                continue;
+            };
+            let ids: Vec<&str> = gems
+                .iter()
+                .filter_map(|gem| gem.get("id").and_then(Value::as_str))
+                .filter(|id| !id.trim().is_empty())
+                .collect();
+            let is_support = |gem_id: &str| match game.gem_by_id(gem_id) {
+                Some(known) => known.kind == "support",
+                None => gem_id.contains("SupportGem"),
+            };
+            let supports: Vec<SupportGemRef> = ids
+                .iter()
+                .copied()
+                .filter(|id| is_support(id))
+                .map(|id| gem_ref(game, Some(id), None))
+                .collect();
+            for gem_id in ids.into_iter().filter(|id| !is_support(id)) {
+                let norm = gem_id.to_ascii_lowercase().replace("/gems/", "/gem/");
+                if let Some(&existing) = index_by_id.get(&norm) {
+                    if !supports.is_empty() {
+                        order[existing].2 = supports.clone();
+                    }
+                } else {
+                    index_by_id.insert(norm, order.len());
+                    order.push((gem_id.to_owned(), step_level, supports.clone()));
+                }
+            }
+        }
+    }
+
+    order
+        .into_iter()
+        .enumerate()
+        .map(|(index, (gem_id, level, supports))| {
+            skill_step(game, index, Some(&gem_id), None, level, supports)
+        })
+        .collect()
+}
+
+fn maxroll_item_mods(item: &Value, priority: Option<&Value>) -> Vec<String> {
+    let mut mods = Vec::new();
+    let mut seen = HashSet::new();
+    if let Some(stats) = item.get("stats").and_then(Value::as_object) {
+        for bucket in [
+            "implicit",
+            "explicit",
+            "rune",
+            "enchant",
+            "crafted",
+            "fractured",
+        ] {
+            let Some(map) = stats.get(bucket).and_then(Value::as_object) else {
+                continue;
+            };
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            for key in keys {
+                if mods.len() >= 8 {
+                    break;
+                }
+                let val = map.get(key).and_then(Value::as_f64);
+                if let Some(line) = format_maxroll_stat(key, val)
+                    && seen.insert(line.clone())
+                {
+                    mods.push(line);
+                }
+            }
+        }
+    }
+    if mods.is_empty()
+        && let Some(prio) = priority.and_then(Value::as_object)
+    {
+        for group in ["required", "optional"] {
+            let Some(entries) = prio.get(group).and_then(Value::as_array) else {
+                continue;
+            };
+            for entry in entries {
+                if mods.len() >= 6 {
+                    break;
+                }
+                if let Some(id) = entry.get("id").and_then(Value::as_str)
+                    && let Some(line) = format_maxroll_stat(id, None)
+                    && seen.insert(line.clone())
+                {
+                    mods.push(line);
+                }
+            }
+        }
+    }
+    mods
+}
+
+fn maxroll_item_steps(
+    game: &GameData,
+    imported: &ImportedMaxrollBuild,
+    campaign: bool,
+) -> Vec<BuildStep> {
+    let Some(variant) = imported
+        .profile
+        .get("equipment")
+        .and_then(|eq| eq.get("variants"))
+        .and_then(Value::as_array)
+        .and_then(|variants| variants.first())
+    else {
+        return Vec::new();
+    };
+    let Some(slot_map) = variant.get("items").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let priorities = variant.get("priority").and_then(Value::as_object);
+    let slot_order = [
+        "Weapon",
+        "Weapon1",
+        "Offhand",
+        "Offhand1",
+        "Helm",
+        "BodyArmour",
+        "Gloves",
+        "Boots",
+        "Belt",
+        "Amulet",
+        "Ring",
+        "Ring1",
+        "Ring2",
+        "Weapon2",
+        "Offhand2",
+        "Flask1",
+        "Flask2",
+        "Charm1",
+        "Charm2",
+        "Charm3",
+    ];
+    let default_level = if campaign { 1_u8 } else { 65_u8 };
+    let mut steps = Vec::new();
+    let mut used_labels = HashSet::new();
+    for slot in slot_order {
+        let Some(label) = maxroll_slot_label(slot) else {
+            continue;
+        };
+        let Some(raw_id) = slot_map.get(slot) else {
+            continue;
+        };
+        if !used_labels.insert(label) {
+            continue;
+        }
+        let item_id = if let Some(num) = raw_id.as_u64() {
+            num.to_string()
+        } else if let Some(text) = raw_id.as_str() {
+            text.to_owned()
+        } else {
+            continue;
+        };
+        let Some(item) = imported.items.get(&item_id) else {
+            continue;
+        };
+        let base = item.get("base").and_then(Value::as_str).unwrap_or_default();
+        let unique = item.get("unique").and_then(Value::as_str);
+        let rarity = item.get("rarity").and_then(Value::as_str);
+        let (title, sub) = maxroll_item_title(base, unique, rarity);
+        let mods = maxroll_item_mods(item, priorities.and_then(|p| p.get(slot)));
+        let ilvl = item
+            .get("ilvl")
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok());
+        let level = match ilvl {
+            Some(lvl) if (2..=64).contains(&lvl) => clamp_level(lvl),
+            _ => default_level,
+        };
+        steps.push(item_step(
+            game,
+            steps.len(),
+            ItemDraft {
+                label: label.to_owned(),
+                title,
+                sub,
+                art_key: None,
+                mods,
+                level,
+            },
+        ));
+    }
+    steps
+}
+
+pub fn load_maxroll_value(
+    game: &GameData,
+    imported: &ImportedMaxrollBuild,
+    id: String,
+    path: String,
+) -> Result<LoadedBuild> {
+    let profile = &imported.profile;
+    let lower_profile = imported.profile_name.to_ascii_lowercase();
+    let campaign = lower_profile.contains("campaign") || lower_profile.contains("leveling");
+    let ascendancy_id = profile
+        .get("ascendancy")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let ascendancy = game
+        .ascendancies
+        .get(&ascendancy_id)
+        .cloned()
+        .unwrap_or_else(|| ascendancy_id.clone());
+
+    let mut seen = HashSet::new();
+    let mut graph_ids = 0_u32;
+    let mut passive_ids = Vec::new();
+    if let Some(nodes) = profile
+        .get("passives")
+        .and_then(|passives| passives.get("variants"))
+        .and_then(Value::as_array)
+        .and_then(|variants| variants.first())
+        .and_then(|variant| {
+            variant
+                .get("history")
+                .or_else(|| variant.get("nodes"))
+                .and_then(Value::as_array)
+        })
+    {
+        for raw in nodes {
+            let Some(graph_id) = raw.as_u64().and_then(|n| u32::try_from(n).ok()) else {
+                continue;
+            };
+            if !seen.insert(graph_id) {
+                continue;
+            }
+            graph_ids += 1;
+            if let Some((passive_id, _)) = game.passive_by_graph(graph_id) {
+                passive_ids.push(passive_id.to_owned());
+            }
+        }
+    }
+
+    let mut steps = maxroll_skill_steps(game, profile, campaign);
+    let skill_count = steps.len() as u32;
+    let item_steps = maxroll_item_steps(game, imported, campaign);
+    let item_count = item_steps.len() as u32;
+    let plan_cap = if campaign {
+        65_u32
+    } else {
+        u32::from(MAX_PASSIVE_PLAN_LEVEL)
+    };
+    steps.extend(item_steps);
+    steps.extend(passive_steps(game, &passive_ids, plan_cap));
+    if steps.is_empty() && graph_ids == 0 {
+        return Err(Error::message(format!(
+            "{path} is not a valid Maxroll PoE2 build"
+        )));
+    }
+    order_steps(&mut steps);
+
+    let mut vendor_regexes = imported.vendor_regexes.clone();
+    if vendor_regexes.is_empty()
+        && let Some(suggested) = suggest_vendor_regex(&steps)
+    {
+        vendor_regexes.push(suggested);
+    }
+
+    let name = if imported.name.trim().is_empty() {
+        "Maxroll Build".to_owned()
+    } else {
+        imported.name.clone()
+    };
+    Ok(LoadedBuild {
+        summary: BuildSummary {
+            id: id.clone(),
+            path,
+            name: name.clone(),
+            author: imported.author.clone(),
+            format: BuildFormat::Maxroll,
+            ascendancy: ascendancy.clone(),
+            skill_count,
+            item_count,
+            passive_count: graph_ids,
+            imported: true,
+            source_url: imported.source_url.clone(),
+        },
+        active: ActiveBuild {
+            id,
+            name,
+            author: imported.author.clone(),
+            format: BuildFormat::Maxroll,
+            ascendancy_art_key: game
+                .ascendancy_art_key(&ascendancy_id)
+                .or_else(|| art_slug("asc", &ascendancy, "webp")),
+            ascendancy,
+            steps,
+            vendor_regexes,
+            loot_filters: imported.loot_filters.clone(),
         },
     })
 }

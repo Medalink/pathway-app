@@ -20,6 +20,7 @@ const OVERLAY_FILE: &str = "overlay.json";
 const LAST_ITEM_FILE: &str = "last-item.json";
 const VETTING_REPORT_FILE: &str = "vetting-report.json";
 const ART_DIR: &str = "art";
+const BUILDS_DIR: &str = "builds";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Paths {
@@ -77,6 +78,10 @@ impl Paths {
 
     pub fn art_dir(&self) -> PathBuf {
         self.data_dir.join(ART_DIR)
+    }
+
+    pub fn builds_dir(&self) -> PathBuf {
+        self.data_dir.join(BUILDS_DIR)
     }
 }
 

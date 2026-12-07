@@ -32,11 +32,10 @@ fn sync(app: &AppHandle, mark: &mut Option<LogMark>, force: bool) {
         if mark
             .as_ref()
             .is_none_or(|known| known.path != path || known.len != len)
+            && let Ok(report) = workspace.ingest_now()
         {
             *mark = Some(LogMark { path, len });
-            if let Ok(report) = workspace.ingest_now()
-                && (report.reset || report.lines_read > 0)
-            {
+            if report.reset || report.lines_read > 0 {
                 changed = true;
             }
         }

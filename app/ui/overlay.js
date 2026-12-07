@@ -45,8 +45,10 @@ function render() {
   for (const widget of WIDGETS) {
     const node = nodes.get(widget.id);
     const state = cfg.widgets?.[widget.id];
-    node.hidden = !state?.enabled;
-    if (!state?.enabled) continue;
+    const townAllowed = widget.id !== "vendor" || Boolean(cfg.editMode) || cfg.vendorTownOnly === false || Boolean(snap?.run?.inTown);
+    const shown = Boolean(state?.enabled) && townAllowed;
+    node.hidden = !shown;
+    if (!shown) continue;
     if (!drag.isDragging(widget.id)) placeWidgetNode(node, state);
     if (snap && game) fillWidget(node, widget.id, snap, game);
   }
