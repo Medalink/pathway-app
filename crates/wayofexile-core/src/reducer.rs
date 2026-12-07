@@ -26,7 +26,7 @@ pub const SIGNAL_TABLE: [(&str, &str); 15] = [
     ("points_received", "Skill or Atlas points"),
     ("reward_received", "Permanent reward"),
     ("npc_dialogue", "NPC dialogue"),
-    ("chat_command", "/played, /deaths, /kills"),
+    ("chat_command", "/played, /deaths, /kills, /whois"),
     ("build_loaded", "BuildPlanner load"),
     ("filter_loaded", "Item Filter reload"),
     ("window_focus", "Window focus"),
@@ -40,6 +40,7 @@ pub fn signal_of(kind: &LogEventKind) -> (&'static str, Option<String>) {
         LogEventKind::SceneChanged { name } => ("scene_changed", Some(name.clone())),
         LogEventKind::LoadingScreen { name, .. } => ("loading_screen", Some(name.clone())),
         LogEventKind::LevelUp { level, .. } => ("level_up", Some(format!("level {level}"))),
+        LogEventKind::CharacterWhois { .. } => ("chat_command", Some("whois".to_owned())),
         LogEventKind::Death { .. } => ("death", None),
         LogEventKind::PassiveAllocated { name, .. }
         | LogEventKind::PassiveUnallocated { name, .. } => {
@@ -109,6 +110,9 @@ pub fn describe(kind: &LogEventKind) -> (&'static str, String) {
         LogEventKind::LevelUp { name, class, level } => {
             ("level", format!("{name} ({class}) is now level {level}"))
         }
+        LogEventKind::CharacterWhois {
+            name, class, level, ..
+        } => ("whois", format!("{name} ({class}) is level {level}")),
         LogEventKind::Death { name } => ("death", format!("{name} has been slain.")),
         LogEventKind::PassiveAllocated { name, .. } => ("passive", format!("Allocated {name}")),
         LogEventKind::PassiveUnallocated { name, .. } => ("passive", format!("Unallocated {name}")),
@@ -132,12 +136,14 @@ struct LevelRecord {
 struct Machine<'a> {
     game: &'a GameData,
     pinned: Option<String>,
+    identified: bool,
     foreign_seen: bool,
+    active_is_foreign: bool,
     any_event: bool,
     patch: Option<String>,
     character: Option<String>,
     class: Option<String>,
-    level: u8,
+    level: Option<u8>,
     level_from_log: bool,
     level_start_certain: bool,
     own_levelups: u32,
@@ -156,6 +162,8 @@ struct Machine<'a> {
     visited: Vec<String>,
     load_secs: f64,
     deaths: u32,
+    deaths_confirmed: bool,
+    marker_deaths: Option<u32>,
     level_deaths: u32,
     records: Vec<LevelRecord>,
     rewards: Vec<String>,
@@ -173,11 +181,13 @@ impl<'a> Machine<'a> {
             game,
             character: pinned.clone(),
             pinned,
+            identified: false,
             foreign_seen: false,
+            active_is_foreign: false,
             any_event: false,
             patch: None,
             class: None,
-            level: 1,
+            level: None,
             level_from_log: false,
             level_start_certain: false,
             own_levelups: 0,
@@ -196,6 +206,8 @@ impl<'a> Machine<'a> {
             visited: Vec::new(),
             load_secs: 0.0,
             deaths: 0,
+            deaths_confirmed: false,
+            marker_deaths: None,
             level_deaths: 0,
             records: Vec::new(),
             rewards: Vec::new(),
@@ -239,14 +251,17 @@ impl<'a> Machine<'a> {
     }
 
     fn reset_character_stats(&mut self) {
-        self.level = 1;
+        self.level = None;
         self.level_from_log = false;
         self.level_start_certain = false;
         self.own_levelups = 0;
         self.last_own_levelup_ts = None;
         self.records.clear();
-        self.deaths = 0;
-        self.level_deaths = 0;
+        if self.pinned.is_none() {
+            self.deaths = self.marker_deaths.unwrap_or(0);
+            self.deaths_confirmed = self.marker_deaths.is_some();
+            self.level_deaths = 0;
+        }
         self.rewards.clear();
         self.passives.clear();
         self.visited.clear();
@@ -288,6 +303,15 @@ impl<'a> Machine<'a> {
             LogEventKind::LevelUp { name, class, level } => {
                 show_recent = self.level_up(event.ts_ms, name, class, *level);
             }
+            LogEventKind::CharacterWhois {
+                name,
+                class,
+                level,
+                area,
+                ..
+            } => {
+                show_recent = self.whois(event.ts_ms, name, class, *level, area.as_deref());
+            }
             LogEventKind::Death { name } => show_recent = self.death(name),
             LogEventKind::PassiveAllocated { id, .. } => {
                 if !self.passives.contains(id) {
@@ -298,6 +322,18 @@ impl<'a> Machine<'a> {
                 self.passives.retain(|known| known != id)
             }
             LogEventKind::RewardReceived { bonus } => self.rewards.push(bonus.clone()),
+            LogEventKind::ChatCommandReply {
+                command: ChatCommandKind::Deaths,
+                value,
+            } => {
+                if !self.active_is_foreign
+                    && let Ok(count) = value.parse::<u32>()
+                {
+                    self.deaths = count;
+                    self.deaths_confirmed = true;
+                    self.marker_deaths = Some(count);
+                }
+            }
             LogEventKind::PointsReceived { .. }
             | LogEventKind::ChatCommandReply { .. }
             | LogEventKind::NpcDialogue { .. } => {}
@@ -310,6 +346,8 @@ impl<'a> Machine<'a> {
     fn start_session(&mut self) {
         self.session_active_ms = 0;
         self.marker_active_ms = 0;
+        self.marker_deaths = None;
+        self.active_is_foreign = false;
         self.area_active_ms = 0;
         self.load_secs = 0.0;
         self.focused = true;
@@ -327,6 +365,8 @@ impl<'a> Machine<'a> {
         if area_id == CHARACTER_SELECT_AREA {
             self.pending_reset = true;
             self.marker_active_ms = 0;
+            self.marker_deaths = None;
+            self.active_is_foreign = false;
         }
         let known = self.visited.iter().any(|seen| seen == area_id);
         if !known && !self.is_safe_or_blank_area(area_id) && area_id != CHARACTER_SELECT_AREA {
@@ -337,13 +377,14 @@ impl<'a> Machine<'a> {
     fn level_up(&mut self, ts_ms: i64, name: &str, class: &str, level: u8) -> bool {
         if let Some(pinned) = &self.pinned {
             if name != pinned {
-                if self.own_levelups == 0 {
+                if !self.identified {
                     self.foreign_seen = true;
                 }
+                self.active_is_foreign = true;
                 return false;
             }
             self.character = Some(pinned.clone());
-            if self.own_levelups == 0 && self.foreign_seen {
+            if !self.identified && self.foreign_seen {
                 self.reset_character_stats();
             }
         } else {
@@ -360,10 +401,12 @@ impl<'a> Machine<'a> {
                 }
             }
         }
+        self.identified = true;
+        self.active_is_foreign = false;
         self.pending_reset = false;
         self.class = Some(class.to_owned());
         let finished = level.saturating_sub(1);
-        let elapsed = if self.level_start_certain && self.level == finished {
+        let elapsed = if self.level_start_certain && self.level == Some(finished) {
             Some(self.level_active_ms)
         } else if level == 2 && self.own_levelups == 0 {
             Some(self.marker_active_ms)
@@ -381,12 +424,87 @@ impl<'a> Machine<'a> {
                 deaths: self.level_deaths,
             });
         }
-        self.level = level.clamp(1, MAX_LEVEL);
+        if level <= 2 && self.own_levelups == 0 {
+            self.deaths_confirmed = true;
+        }
+        self.level = Some(level.clamp(1, MAX_LEVEL));
         self.level_from_log = true;
         self.level_start_certain = true;
         self.level_active_ms = 0;
         self.level_deaths = 0;
         self.own_levelups += 1;
+        self.last_own_levelup_ts = Some(ts_ms);
+        true
+    }
+
+    fn matches_current_area(&self, area: Option<&str>) -> bool {
+        let Some(area) = area else {
+            return false;
+        };
+        let current_area_name = self
+            .area_id
+            .as_deref()
+            .and_then(|id| self.game.area(id))
+            .map(|entry| entry.name.as_str());
+        [current_area_name, self.scene_name.as_deref()]
+            .into_iter()
+            .flatten()
+            .any(|known| known.eq_ignore_ascii_case(area))
+    }
+
+    fn current_area_is_safe(&self) -> bool {
+        self.area_id
+            .as_deref()
+            .is_some_and(|id| self.is_safe_or_blank_area(id))
+    }
+
+    fn whois(
+        &mut self,
+        ts_ms: i64,
+        name: &str,
+        class: &str,
+        level: u8,
+        area: Option<&str>,
+    ) -> bool {
+        if let Some(pinned) = &self.pinned {
+            if name != pinned {
+                return false;
+            }
+            self.character = Some(pinned.clone());
+            if !self.identified && self.foreign_seen {
+                self.reset_character_stats();
+            }
+        } else {
+            let known_name = self.character.as_deref() == Some(name);
+            let same_area = self.matches_current_area(area);
+            let can_switch = self.pending_reset && same_area && !self.current_area_is_safe();
+            let ours = known_name || (self.character.is_none() && same_area) || can_switch;
+            if !ours {
+                return false;
+            }
+            if !known_name {
+                let switching = self.character.is_some();
+                self.character = Some(name.to_owned());
+                if switching {
+                    self.reset_character_stats();
+                }
+            }
+        }
+        let clamped = level.clamp(1, MAX_LEVEL);
+        let same_level = self.level == Some(clamped);
+        self.identified = true;
+        self.active_is_foreign = false;
+        self.pending_reset = false;
+        self.class = Some(class.to_owned());
+        self.level = Some(clamped);
+        self.level_from_log = true;
+        if !same_level {
+            self.level_start_certain = false;
+            self.level_active_ms = 0;
+        }
+        if clamped == 1 {
+            self.deaths_confirmed = true;
+        }
         self.last_own_levelup_ts = Some(ts_ms);
         true
     }
@@ -397,6 +515,9 @@ impl<'a> Machine<'a> {
         if ours {
             self.deaths += 1;
             self.level_deaths += 1;
+            if let Some(count) = self.marker_deaths.as_mut() {
+                *count += 1;
+            }
         }
         ours
     }
@@ -450,13 +571,13 @@ pub fn reduce(
     }
 
     let manual = manual_override_active(&machine, progress);
-    let level = manual.unwrap_or(machine.level);
+    let level = manual.or(machine.level);
     let level_source = if manual.is_some() {
         LevelSource::Manual
-    } else if machine.level_from_log {
+    } else if machine.level_from_log && machine.level.is_some() {
         LevelSource::Log
     } else {
-        LevelSource::Default
+        LevelSource::Unknown
     };
 
     let tail_ms = machine.live_tail_ms(now_ms);
@@ -464,33 +585,42 @@ pub fn reduce(
         None
     } else if machine.level_start_certain {
         Some(machine.level_active_ms + tail_ms)
-    } else if machine.own_levelups == 0 && machine.level == 1 && machine.session_active_ms > 0 {
-        Some(machine.marker_active_ms + tail_ms)
     } else {
         None
     };
 
-    let xp_per_hour = rate_from_records(game, &machine.records);
-    let xp_needed = game.xp_to_next(level);
-    let projected = match elapsed_in_level_ms {
-        Some(elapsed) if xp_per_hour > 0 => {
-            let gained = xp_per_hour as f64 * elapsed as f64 / 3_600_000.0;
-            (gained.round() as u64).min(xp_needed)
+    let rate = rate_from_records(game, &machine.records);
+    let xp_per_hour = (rate > 0).then_some(rate);
+    let xp_needed = level.map(|lvl| game.xp_to_next(lvl));
+    let projected = match (elapsed_in_level_ms, xp_per_hour, xp_needed) {
+        (Some(elapsed), Some(rate), Some(needed)) => {
+            let gained = rate as f64 * elapsed as f64 / 3_600_000.0;
+            Some((gained.round() as u64).min(needed))
         }
-        _ => 0,
+        _ => None,
     };
-    let ttl_secs = (xp_per_hour > 0 && xp_needed > projected)
-        .then(|| (xp_needed - projected) * 3600 / xp_per_hour);
+    let ttl_secs = match (xp_per_hour, xp_needed, projected) {
+        (Some(rate), Some(needed), Some(have)) if needed > have => {
+            Some((needed - have) * 3600 / rate)
+        }
+        _ => None,
+    };
 
     let in_town = machine
         .area_id
         .as_deref()
         .is_some_and(|id| game.is_safe_area(id) || id.to_ascii_lowercase().ends_with("_town"));
-    let xp_penalty = match (machine.area_level, in_town) {
-        (Some(area_level), false) => xp_penalty_pct(level, area_level),
-        _ => 100,
+    let xp_penalty = match (level, machine.area_level, in_town) {
+        (Some(lvl), Some(area_level), false) => Some(xp_penalty_pct(lvl, area_level)),
+        _ => None,
     };
-    let (safe_min, safe_max) = safe_band(level);
+    let (safe_min, safe_max) = match level {
+        Some(lvl) => {
+            let (min, max) = safe_band(lvl);
+            (Some(min), Some(max))
+        }
+        None => (None, None),
+    };
 
     let mut level_times: Vec<LevelTime> = machine
         .records
@@ -502,9 +632,9 @@ pub fn reduce(
             done: true,
         })
         .collect();
-    if let Some(elapsed) = elapsed_in_level_ms {
+    if let (Some(lvl), Some(elapsed)) = (level, elapsed_in_level_ms) {
         level_times.push(LevelTime {
-            level,
+            level: lvl,
             secs: (elapsed / 1000).max(0) as u64,
             deaths: machine.level_deaths,
             done: false,
@@ -516,6 +646,16 @@ pub fn reduce(
         .as_deref()
         .and_then(|id| game.area(id).map(|area| area.name.clone()))
         .or_else(|| machine.scene_name.clone());
+    let area_part = machine
+        .area_id
+        .as_deref()
+        .and_then(|id| game.part_name_for_area(id))
+        .map(str::to_owned);
+    let area_art_key = machine
+        .area_id
+        .as_deref()
+        .and_then(|id| game.area_art_key(id))
+        .map(str::to_owned);
     let patch = machine
         .patch
         .clone()
@@ -531,6 +671,8 @@ pub fn reduce(
         area_id: machine.area_id.clone(),
         area_name,
         area_level: machine.area_level,
+        area_part,
+        area_art_key,
         visited_areas: machine.visited.clone(),
         in_town,
         xp_per_hour,
@@ -543,7 +685,7 @@ pub fn reduce(
         session_secs: ((machine.session_active_ms + tail_ms) / 1000).max(0) as u64,
         area_secs: ((machine.area_active_ms + tail_ms) / 1000).max(0) as u64,
         load_secs: machine.load_secs,
-        deaths: machine.deaths,
+        deaths: machine.deaths_confirmed.then_some(machine.deaths),
         level_times,
         build_loaded_name: machine.build_loaded.clone(),
         filter_loaded_id: machine.filter_id.clone(),

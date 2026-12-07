@@ -1,7 +1,7 @@
 const TREE_BASE = "https://raw.githubusercontent.com/grindinggear/poe2-skilltree-export/main";
 const TRADE_BASE = "https://www.pathofexile.com";
 const CDN_BASE = "https://web.poecdn.com";
-const USER_AGENT = "Pathway/art-drift (+https://github.com/Medalink/pathway-app)";
+const USER_AGENT = "WayOfExile/art-drift (+https://wayofexile.com)";
 const IMAGE_CAP = 4 * 1024 * 1024;
 const NODE_PREFIXES = ["notableActive", "keystoneActive", "normalActive"];
 

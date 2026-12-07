@@ -2,8 +2,8 @@
 mod imp {
     use std::time::Duration;
 
-    use pathway_core::Workspace;
     use tauri::{AppHandle, Manager};
+    use wayofexile_core::Workspace;
     use windows_sys::Win32::System::DataExchange::{
         CloseClipboard, GetClipboardData, GetClipboardSequenceNumber, OpenClipboard,
     };

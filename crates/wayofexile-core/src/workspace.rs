@@ -210,13 +210,15 @@ impl Workspace {
                 let all_events = self.load_events()?;
                 let reduced = reducer::reduce(&all_events, self.game, &ProgressState::default(), 0);
                 if let Some(name) = reduced.character_name {
-                    let leveled_in_batch = added_events.iter().any(|event| {
+                    let identified_in_batch = added_events.iter().any(|event| {
                         matches!(
                             &event.kind,
-                            LogEventKind::LevelUp { name: event_name, .. } if event_name == &name
+                            LogEventKind::LevelUp { name: event_name, .. }
+                                | LogEventKind::CharacterWhois { name: event_name, .. }
+                                if event_name == &name
                         )
                     });
-                    if leveled_in_batch {
+                    if identified_in_batch {
                         progress.pinned_character = Some(name);
                         self.save_progress(&progress)?;
                     }
@@ -406,6 +408,9 @@ impl Workspace {
         self.refresh_builds_for(&settings);
         let mut progress = self.load_progress()?;
         let run = self.run_state()?;
+        let Some(level) = run.level else {
+            return Ok(progress);
+        };
         let due: Vec<String> = progress
             .selected_build_id
             .as_deref()
@@ -414,7 +419,7 @@ impl Workspace {
                 build
                     .steps
                     .into_iter()
-                    .filter(|step| step.level <= run.level)
+                    .filter(|step| step.level <= level)
                     .map(|step| step.id)
                     .collect()
             })

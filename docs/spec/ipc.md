@@ -1,10 +1,10 @@
-# Pathway IPC and Data Contract
+# Way of Exile IPC and Data Contract
 
-Single source of truth for types shared across `crates/pathway-core`, `app/src/`, and `app/ui/`. All JSON payloads over Tauri IPC use `camelCase` field names unless noted as raw file schemas.
+Single source of truth for types shared across `crates/wayofexile-core`, `app/src/`, and `app/ui/`. All JSON payloads over Tauri IPC use `camelCase` field names unless noted as raw file schemas.
 
 ## On-disk layout (`<data>` directory)
 
-Isolated under `PATHWAY_HOME` when set, next to the exe when portable (`settings.json` beside exe), otherwise `%APPDATA%\app.pathway.desktop\settings.json` and `Documents\Pathway\out\`.
+Isolated under `WAYOFEXILE_HOME` when set, next to the exe when portable (`settings.json` beside exe), otherwise `%APPDATA%\com.wayofexile.desktop\settings.json` and `Documents\Way of Exile\out\`.
 
 Each actor owns its own file (no mixed writes):
 
@@ -16,7 +16,7 @@ Each actor owns its own file (no mixed writes):
 - `overlay.json`: `OverlayConfig` (`visible`, `editMode`, `opacity`, `snapGrid`, `widgets` map of `id -> { enabled, x, y, width }`).
 - `art/`: Cached official PoE2 icons (`ggg/` skilltree sprites and signed URL index, `items/` cached `web.poecdn.com` PNGs) plus optional local overrides. Dark-masked zone banners live in `app/ui/art/zones/`.
 
-## Game data (`GameData` embedded in `pathway-core`)
+## Game data (`GameData` embedded in `wayofexile-core`)
 
 `get_game_data() -> GameDataView` returns:
 - `patch: string`
@@ -28,7 +28,7 @@ Each actor owns its own file (no mixed writes):
 - `parts: { name, note, from, to, artKey? }[]`
 - `stops: { id, kind, name, level, group, artKey?, waypoint, reward?, boss?, trial, quest: string[] }[]`
 
-## Snapshot (`AppSnapshot`, returned by `app_state` and emitted on `pathway:state`)
+## Snapshot (`AppSnapshot`, returned by `app_state` and emitted on `wayofexile:state`)
 
 ```json
 {
@@ -63,24 +63,26 @@ Each actor owns its own file (no mixed writes):
     "patch": "0.5.5h",
     "characterName": "string | null",
     "characterClass": "string | null",
-    "level": 11,
-    "levelSource": "log | manual | default",
+    "level": "number | null",
+    "levelSource": "log | manual | unknown",
     "areaId": "G1_12",
     "areaName": "Freythorn",
-    "areaLevel": 11,
+    "areaLevel": "number | null",
+    "areaPart": "string | null",
+    "areaArtKey": "string | null",
     "visitedAreas": ["G1_1", "G1_2"],
     "inTown": false,
-    "xpPerHour": 53200,
-    "ttlSecs": 2130,
-    "projectedXpInLevel": 12400,
-    "xpNeededInLevel": 31516,
-    "safeRangeMin": 8,
-    "safeRangeMax": 14,
-    "xpPenaltyPct": 100,
+    "xpPerHour": "number | null",
+    "ttlSecs": "number | null",
+    "projectedXpInLevel": "number | null",
+    "xpNeededInLevel": "number | null",
+    "safeRangeMin": "number | null",
+    "safeRangeMax": "number | null",
+    "xpPenaltyPct": "number | null",
     "sessionSecs": 11040,
     "areaSecs": 185,
     "loadSecs": 34.2,
-    "deaths": 0,
+    "deaths": "number | null",
     "levelTimes": [{ "level": 1, "secs": 420, "deaths": 0, "done": true }],
     "buildLoadedName": "string | null",
     "filterLoadedId": "string | null",
@@ -161,7 +163,7 @@ Each actor owns its own file (no mixed writes):
       { "key": "points_received", "label": "Skill or Atlas points", "count": 0, "sample": null },
       { "key": "reward_received", "label": "Permanent reward", "count": 0, "sample": null },
       { "key": "npc_dialogue", "label": "NPC dialogue", "count": 0, "sample": null },
-      { "key": "chat_command", "label": "/played, /deaths, /kills", "count": 0, "sample": null },
+      { "key": "chat_command", "label": "/played, /deaths, /kills, /whois", "count": 0, "sample": null },
       { "key": "build_loaded", "label": "BuildPlanner load", "count": 1, "sample": "string | null" },
       { "key": "filter_loaded", "label": "Item Filter reload", "count": 1, "sample": "string | null" },
       { "key": "window_focus", "label": "Window focus", "count": 2, "sample": "string | null" }
@@ -212,8 +214,8 @@ Each actor owns its own file (no mixed writes):
 
 ## Tauri Events
 
-- `pathway:state`: emits `AppSnapshot` whenever live tailing, settings, progress, or builds change.
-- `pathway:overlay`: emits `OverlayConfig` whenever overlay settings or edit mode change.
-- `pathway:item-graded`: emits `ItemGrade` whenever clipboard grading parses a valid PoE2 item.
-- `pathway:updater`: emits `UpdaterStatus` whenever update check/install status changes.
-- `pathway:art-ready`: emits `{ kind: "tree" | "item", key?: String }` whenever cached official GGG sprite sheets or `web.poecdn.com` icons finish downloading.
+- `wayofexile:state`: emits `AppSnapshot` whenever live tailing, settings, progress, or builds change.
+- `wayofexile:overlay`: emits `OverlayConfig` whenever overlay settings or edit mode change.
+- `wayofexile:item-graded`: emits `ItemGrade` whenever clipboard grading parses a valid PoE2 item.
+- `wayofexile:updater`: emits `UpdaterStatus` whenever update check/install status changes.
+- `wayofexile:art-ready`: emits `{ kind: "tree" | "item", key?: String }` whenever cached official GGG sprite sheets or `web.poecdn.com` icons finish downloading.

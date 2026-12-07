@@ -1,12 +1,12 @@
 #Requires -Version 7
 <#
 .SYNOPSIS
-Builds, signs and publishes the Pathway Windows installer to Medalink/pathway-app.
+Builds, signs and publishes the Way of Exile Windows installer to Medalink/wayofexile-app.
 .DESCRIPTION
   release.ps1 -Lane beta [-AppSha <40-hex>] [-Version x.y.z] [-DryRun]
   release.ps1 -Lane release [-From v0.0.1-beta] [-DryRun]
-Machine settings come from parameters, env vars (PATHWAY_RELEASE_ROOT, PATHWAY_SIGN_COMMAND,
-PATHWAY_TARGET_DIR, PATHWAY_UPDATER_KEY), or gitignored release.local.json. See docs/RELEASING.md.
+Machine settings come from parameters, env vars (WAYOFEXILE_RELEASE_ROOT, WAYOFEXILE_SIGN_COMMAND,
+WAYOFEXILE_TARGET_DIR, WAYOFEXILE_UPDATER_KEY), or gitignored release.local.json. See docs/RELEASING.md.
 #>
 [CmdletBinding()]
 param(
@@ -16,7 +16,7 @@ param(
     [string]$AppSha,
     [switch]$DryRun,
     [string]$Root,
-    [string]$AppRepo = 'Medalink/pathway-app',
+    [string]$AppRepo = 'Medalink/wayofexile-app',
     [string]$SignCommand,
     [string]$TargetDir,
     [string]$ToolCache,
@@ -65,12 +65,12 @@ function Resolve-Setting([string]$Value, [string]$EnvName, [string]$Key) {
     return $null
 }
 
-$Root = Resolve-Setting $Root 'PATHWAY_RELEASE_ROOT' 'scratch'
-if (-not $Root) { throw 'No working folder: pass -Root, set PATHWAY_RELEASE_ROOT, or put "scratch" in release.local.json.' }
-$SignCommand = Resolve-Setting $SignCommand 'PATHWAY_SIGN_COMMAND' 'signCommand'
-$TargetDir = Resolve-Setting $TargetDir 'PATHWAY_TARGET_DIR' 'targetDir'
+$Root = Resolve-Setting $Root 'WAYOFEXILE_RELEASE_ROOT' 'scratch'
+if (-not $Root) { throw 'No working folder: pass -Root, set WAYOFEXILE_RELEASE_ROOT, or put "scratch" in release.local.json.' }
+$SignCommand = Resolve-Setting $SignCommand 'WAYOFEXILE_SIGN_COMMAND' 'signCommand'
+$TargetDir = Resolve-Setting $TargetDir 'WAYOFEXILE_TARGET_DIR' 'targetDir'
 if (-not $TargetDir) { $TargetDir = Join-Path $Root 'target-release' }
-$UpdaterKey = Resolve-Setting $UpdaterKey 'PATHWAY_UPDATER_KEY' 'updaterKey'
+$UpdaterKey = Resolve-Setting $UpdaterKey 'WAYOFEXILE_UPDATER_KEY' 'updaterKey'
 $ToolCache = Resolve-Setting $ToolCache $null 'toolCache'
 
 
@@ -171,9 +171,9 @@ function Set-SourceVersion([string]$Src, [string]$Stamp) {
 
     $lock = Join-Path $Src 'Cargo.lock'
     $text = [IO.File]::ReadAllText($lock)
-    $pattern = "(?m)^(name = `"pathway(?:-core|-app)?`"\r?\nversion = )`"$([regex]::Escape($Placeholder))`""
+    $pattern = "(?m)^(name = `"wayofexile(?:-core|-app)?`"\r?\nversion = )`"$([regex]::Escape($Placeholder))`""
     $count = [regex]::Matches($text, $pattern).Count
-    if ($count -ne 3) { throw "Cargo.lock must list pathway, pathway-core and pathway-app at $Placeholder, found $count." }
+    if ($count -ne 3) { throw "Cargo.lock must list wayofexile, wayofexile-core and wayofexile-app at $Placeholder, found $count." }
     $text = [regex]::Replace($text, $pattern, "`${1}`"$Stamp`"")
     [IO.File]::WriteAllText($lock, $text, [Text.UTF8Encoding]::new($false))
 }
@@ -188,7 +188,7 @@ function Get-CommitTitles([string]$RepoDir, [string]$Base, [string]$Tip) {
 
 
 function Read-SignCommand {
-    if (-not $SignCommand) { throw 'Signing is not set up: pass -SignCommand, set PATHWAY_SIGN_COMMAND, or put "signCommand" in release.local.json.' }
+    if (-not $SignCommand) { throw 'Signing is not set up: pass -SignCommand, set WAYOFEXILE_SIGN_COMMAND, or put "signCommand" in release.local.json.' }
     if (-not (Test-Path -LiteralPath $SignCommand)) { throw "Signing is not set up: $SignCommand does not exist." }
     $sign = Get-Content -Raw -LiteralPath $SignCommand | ConvertFrom-Json -AsHashtable
     if ($sign -isnot [hashtable] -or $sign['cmd'] -isnot [string] -or $sign['args'] -isnot [object[]] -or @($sign['args'] | Where-Object { $_ -ceq '%1' }).Count -ne 1) {
@@ -248,12 +248,12 @@ function Read-UpdaterPubkey([string]$ConfigPath) {
 }
 
 function New-UpdaterSignature([string]$File, [string]$Pubkey) {
-    if (-not $UpdaterKey) { throw 'The updater key is not set: pass -UpdaterKey, set PATHWAY_UPDATER_KEY, or put "updaterKey" in release.local.json (docs/RELEASING.md).' }
+    if (-not $UpdaterKey) { throw 'The updater key is not set: pass -UpdaterKey, set WAYOFEXILE_UPDATER_KEY, or put "updaterKey" in release.local.json (docs/RELEASING.md).' }
     if (-not (Test-Path -LiteralPath $UpdaterKey)) { throw "The updater key $UpdaterKey does not exist (docs/RELEASING.md)." }
     $null = Invoke-Tool 'cargo' @('tauri', 'signer', 'sign', '-f', $UpdaterKey, '-p', '', $File)
     $sig = (Get-Content -Raw -LiteralPath "$File.sig").Trim()
     if ((Get-MinisignKeyId $sig) -ne (Get-MinisignKeyId $Pubkey)) {
-        throw "$UpdaterKey is not the key of the public key in app/tauri.conf.json, so no installed Pathway would accept this update."
+        throw "$UpdaterKey is not the key of the public key in app/tauri.conf.json, so no installed Way of Exile would accept this update."
     }
     return $sig
 }
@@ -272,8 +272,8 @@ function Update-BetaFeed($Plan, [string]$ManifestPath) {
     $exists = $true
     try { $null = Get-Gh @('release', 'view', $FeedTag, '-R', $AppRepo) } catch { $exists = $false }
     if (-not $exists) {
-        $feedNotes = 'The Beta track of the Pathway app reads latest.json from this release. It names the newest beta or release. There is nothing to install from here.'
-        $null = Get-Gh @('release', 'create', $FeedTag, $ManifestPath, '-R', $AppRepo, '--prerelease', '--latest=false', '--target', $Plan.AppSha, '--title', 'Pathway beta update feed', '--notes', $feedNotes)
+        $feedNotes = 'The Beta track of the Way of Exile app reads latest.json from this release. It names the newest beta or release. There is nothing to install from here.'
+        $null = Get-Gh @('release', 'create', $FeedTag, $ManifestPath, '-R', $AppRepo, '--prerelease', '--latest=false', '--target', $Plan.AppSha, '--title', 'Way of Exile beta update feed', '--notes', $feedNotes)
         return 'created'
     }
     $current = ((Get-Gh @('release', 'download', $FeedTag, '-R', $AppRepo, '-p', 'latest.json', '-O', '-')) -join "`n") | ConvertFrom-Json
@@ -286,8 +286,8 @@ function Assert-Feed([string]$Url, [string]$Version) {
     $last = $null
     foreach ($try in 1..4) {
         try {
-            $file = Join-Path ([IO.Path]::GetTempPath()) "pathway-feed-$PID.json"
-            Invoke-WebRequest -Uri $Url -Headers @{ 'User-Agent' = 'pathway-release' } -OutFile $file
+            $file = Join-Path ([IO.Path]::GetTempPath()) "wayofexile-feed-$PID.json"
+            Invoke-WebRequest -Uri $Url -Headers @{ 'User-Agent' = 'wayofexile-release' } -OutFile $file
             $feed = Get-Content -Raw -LiteralPath $file | ConvertFrom-Json
             Remove-Item -LiteralPath $file -Force
             if ($feed.version -eq $Version) { return }
@@ -359,7 +359,7 @@ else {
     if (@($releases | Where-Object { $_.tagName -eq "v$($plan.Version)" }).Count) { throw "Release v$($plan.Version) already exists. Delete it on GitHub first if it must be redone." }
 }
 $plan.Tag = "v$($plan.Version)"
-$plan.InstallerName = "Pathway_$($plan.Version)_x64-setup.exe"
+$plan.InstallerName = "WayOfExile_$($plan.Version)_x64-setup.exe"
 Write-Host "$Lane $($plan.Version): app $($plan.AppSha.Substring(0, 12))"
 
 $out = Join-Path $Root $plan.Version
@@ -369,7 +369,7 @@ New-Item -ItemType Directory -Force $work | Out-Null
 
 try {
     Write-Step 'Fetching sources'
-    $repoDir = Sync-Repo $AppRepo 'pathway-app'
+    $repoDir = Sync-Repo $AppRepo 'wayofexile-app'
     $src = Join-Path $work 'app-src'
     Export-Tree $repoDir $plan.AppSha $src
     Set-SourceVersion $src $plan.Version
@@ -413,8 +413,8 @@ try {
             Get-ChildItem -LiteralPath $bundleDir -Filter "*_$($plan.Version)_x64-setup.exe" -File
         })
     if ($found.Count -ne 1) { throw "The build did not produce one installer for $($plan.Version) in $bundleDir." }
-    $plan.InstallerName = $found[0].Name
-    if (-not $TestConfig -and $plan.InstallerName -ne "Pathway_$($plan.Version)_x64-setup.exe") { throw "The installer is named $($plan.InstallerName), not Pathway_$($plan.Version)_x64-setup.exe." }
+    if (-not $TestConfig -and $found[0].Name -ne "Way of Exile_$($plan.Version)_x64-setup.exe") { throw "The installer is named $($found[0].Name), not Way of Exile_$($plan.Version)_x64-setup.exe." }
+    if ($TestConfig) { $plan.InstallerName = $found[0].Name -replace ' ', '_' }
     $installer = Join-Path $out $plan.InstallerName
     Copy-Item -LiteralPath $found[0].FullName -Destination $installer -Force
 
@@ -444,7 +444,7 @@ try {
     }
 
     Write-Step "Creating draft $($plan.Tag) on $AppRepo"
-    $create = @('release', 'create', $plan.Tag, $installer, $sums, $manifestPath, '-R', $AppRepo, '--draft', '--target', $plan.AppSha, '--title', "Pathway $($plan.Version)", '--notes-file', $notes)
+    $create = @('release', 'create', $plan.Tag, $installer, $sums, $manifestPath, '-R', $AppRepo, '--draft', '--target', $plan.AppSha, '--title', "Way of Exile $($plan.Version)", '--notes-file', $notes)
     if ($Lane -eq 'beta') { $create += '--prerelease' }
     $null = Get-Gh $create
 

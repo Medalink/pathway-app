@@ -31,7 +31,7 @@ async function fetchVersions(name) {
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
   lastRequest = Date.now();
   const res = await fetch(`https://crates.io/api/v1/crates/${name}`, {
-    headers: { "User-Agent": "pathway-deps-age-check" },
+    headers: { "User-Agent": "wayofexile-deps-age-check" },
   });
   if (!res.ok) throw new Error(`crates.io answered ${res.status} for ${name}`);
   const data = await res.json();

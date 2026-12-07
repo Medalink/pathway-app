@@ -1,8 +1,8 @@
 use std::fmt::Display;
 
-use pathway_core::Workspace;
-use pathway_core::model::AppSnapshot;
 use tauri::{AppHandle, Emitter, Manager};
+use wayofexile_core::Workspace;
+use wayofexile_core::model::AppSnapshot;
 
 use crate::{updater, watch};
 
@@ -19,6 +19,6 @@ pub fn snapshot(app: &AppHandle) -> Result<AppSnapshot, String> {
 
 pub fn publish(app: &AppHandle) -> Result<AppSnapshot, String> {
     let snapshot = snapshot(app)?;
-    let _ = app.emit("pathway:state", &snapshot);
+    let _ = app.emit("wayofexile:state", &snapshot);
     Ok(snapshot)
 }

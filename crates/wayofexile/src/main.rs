@@ -3,15 +3,15 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use pathway_core::model::SettingsPatch;
-use pathway_core::{Error, Workspace};
+use wayofexile_core::model::SettingsPatch;
+use wayofexile_core::{Error, Workspace};
 
 const USAGE: &str = "usage:
-  pathway version
-  pathway scan --game <dir> [--docs <dir>] [--pob <dir>] [--build <id|name>] --out <dir>
-  pathway status --out <dir>
-  pathway parse-item --out <dir>   (item text on stdin)
-  pathway export-vetting --out <dir>";
+  wayofexile version
+  wayofexile scan --game <dir> [--docs <dir>] [--pob <dir>] [--build <id|name>] --out <dir>
+  wayofexile status --out <dir>
+  wayofexile parse-item --out <dir>   (item text on stdin)
+  wayofexile export-vetting --out <dir>";
 
 enum CliError {
     Usage(String),
@@ -43,11 +43,11 @@ fn main() -> ExitCode {
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(CliError::Usage(message)) => {
-            report(&format!("pathway: {message}\n{USAGE}"));
+            report(&format!("wayofexile: {message}\n{USAGE}"));
             ExitCode::from(2)
         }
         Err(CliError::Runtime(message)) => {
-            report(&format!("pathway: {message}"));
+            report(&format!("wayofexile: {message}"));
             ExitCode::from(1)
         }
     }
@@ -75,7 +75,7 @@ fn run(args: &[String]) -> CliResult {
     match command.as_str() {
         "version" => {
             parse_flags(rest, &[])?;
-            emit(&format!("pathway {}", pathway_core::VERSION))
+            emit(&format!("wayofexile {}", wayofexile_core::VERSION))
         }
         "scan" => scan(rest),
         "status" => status(rest),

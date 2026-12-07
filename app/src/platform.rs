@@ -22,7 +22,7 @@ pub fn claim_instance(settings_dir: &Path) -> bool {
         .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
             (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
         });
-    let name = wide(&format!("Local\\pathway-app-{key:016x}"));
+    let name = wide(&format!("Local\\wayofexile-app-{key:016x}"));
     // SAFETY: null security attributes are allowed and `name` is a NUL-terminated wide string that outlives the call.
     let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
     // SAFETY: GetLastError has no preconditions and is read right after the call that set it.
@@ -41,7 +41,7 @@ pub fn focus_existing() {
         FindWindowW, IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,
     };
 
-    let title = wide("Pathway");
+    let title = wide("Way of Exile");
     // SAFETY: a null class is allowed and `title` is a NUL-terminated wide string that outlives the call.
     let window = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) };
     if window.is_null() {
@@ -60,7 +60,7 @@ pub fn focus_existing() {
 fn show_fatal(text: &str) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
 
-    let title = wide("Pathway");
+    let title = wide("Way of Exile");
     let body = wide(text);
     // SAFETY: a null owner window is allowed and both strings are NUL-terminated wide strings that outlive the call.
     unsafe {

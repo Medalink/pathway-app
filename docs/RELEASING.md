@@ -1,7 +1,7 @@
-# Releasing Pathway
+# Releasing Way of Exile
 
 `scripts/release.ps1` (PowerShell 7) builds the Windows installer, signs it, and publishes it as a GitHub release on
-`Medalink/pathway-app`. It has two lanes: a beta you can test, and a release that is the same commit promoted.
+`Medalink/wayofexile-app`. It has two lanes: a beta you can test, and a release that is the same commit promoted.
 
 ## Cut a beta
 
@@ -9,7 +9,7 @@
 pwsh scripts/release.ps1 -Lane beta
 ```
 
-- Takes the current `main` of `Medalink/pathway-app`. Ship what you want in the beta first.
+- Takes the current `main` of `Medalink/wayofexile-app`. Ship what you want in the beta first.
 - `-AppSha <40-hex>` builds that commit instead of `main`. The script refuses a commit that is not an ancestor of
   `main` before it builds.
 - Names it `<next>-beta`. `<next>` is the highest `x.y.z` over every version tag (releases, betas, drafts, bare tags)
@@ -20,7 +20,7 @@ pwsh scripts/release.ps1 -Lane beta
 
 ## Test it
 
-1. Download `Pathway_<version>_x64-setup.exe` from the release page and run it. It installs for your user only and
+1. Download `WayOfExile_<version>_x64-setup.exe` from the release page and run it. It installs for your user only and
    needs no administrator rights.
 2. Open the app. Settings shows the version (`dev` for a build nobody released).
 
@@ -41,7 +41,7 @@ fresh signature. It stops if `v<x>` already exists.
 Versions come from tags only. No committed file holds one:
 
 - `Cargo.toml` (`workspace.package`) and `Cargo.lock` keep the placeholder `0.0.0-dev`. The script stamps the version
-  into both in the exported source, so `pathway-core`, `pathway` and `pathway-app` carry it too.
+  into both in the exported source, so `wayofexile-core`, `wayofexile` and `wayofexile-app` carry it too.
 - The version is also passed to `cargo tauri build --config` as `{"version": "<version>"}`. A build that keeps
   `0.0.0-dev` shows `dev` as its version and never offers updates.
 - The build runs from a `git archive` export of the commit, never from a working copy, with `cargo tauri build --ci
@@ -54,19 +54,19 @@ environment variable, then `release.local.json` in the repository root (ignored 
 
 | Parameter | Environment variable | `release.local.json` key | Meaning |
 | --- | --- | --- | --- |
-| `-Root` | `PATHWAY_RELEASE_ROOT` | `scratch` | Working copies and output (`<Root>\<version>`). Required. |
-| `-SignCommand` | `PATHWAY_SIGN_COMMAND` | `signCommand` | A `sign-command.json` file. Required. |
-| `-UpdaterKey` | `PATHWAY_UPDATER_KEY` | `updaterKey` | The private updater key. Required. |
-| `-TargetDir` | `PATHWAY_TARGET_DIR` | `targetDir` | Cargo target folder. Default `<Root>\target-release`. |
+| `-Root` | `WAYOFEXILE_RELEASE_ROOT` | `scratch` | Working copies and output (`<Root>\<version>`). Required. |
+| `-SignCommand` | `WAYOFEXILE_SIGN_COMMAND` | `signCommand` | A `sign-command.json` file. Required. |
+| `-UpdaterKey` | `WAYOFEXILE_UPDATER_KEY` | `updaterKey` | The private updater key. Required. |
+| `-TargetDir` | `WAYOFEXILE_TARGET_DIR` | `targetDir` | Cargo target folder. Default `<Root>\target-release`. |
 | `-ToolCache` | none | `toolCache` | Folder `%LOCALAPPDATA%\tauri` must be a junction to; unset skips the check. `-AllowToolCacheOnC` skips it too. |
 
 Example `release.local.json` (the paths are yours):
 
 ```json
 {
-  "scratch": "D:\\release\\pathway",
-  "targetDir": "D:\\caches\\pathway\\target-release",
-  "updaterKey": "D:\\secrets\\pathway-updater.key",
+  "scratch": "D:\\release\\wayofexile",
+  "targetDir": "D:\\caches\\wayofexile\\target-release",
+  "updaterKey": "D:\\secrets\\wayofexile-updater.key",
   "signCommand": "D:\\secrets\\sign-command.json",
   "toolCache": "D:\\caches\\tauri"
 }
@@ -93,7 +93,7 @@ The installer is signed with Azure Artifact Signing.
 
 | Asset | What it is |
 | --- | --- |
-| `Pathway_<version>_x64-setup.exe` | The signed NSIS installer (per user). MSI is not built: it rejects text prerelease ids such as `-beta`. |
+| `WayOfExile_<version>_x64-setup.exe` | The signed NSIS installer (per user). MSI is not built: it rejects text prerelease ids such as `-beta`. |
 | `SHA256SUMS.txt` | SHA-256 of the installer. |
 | `latest.json` | The update manifest: `version`, `notes`, `pub_date`, and `platforms.windows-x86_64` with the installer's updater `signature` and `url`. The app reads it. |
 
@@ -111,8 +111,8 @@ Each track reads one `latest.json`:
 
 | Track | Feed |
 | --- | --- |
-| Release | `https://github.com/Medalink/pathway-app/releases/latest/download/latest.json`, the asset of the latest release. It is a 404 until the first release exists; the app reads that as "nothing published". |
-| Beta | `https://github.com/Medalink/pathway-app/releases/download/beta-channel/latest.json`, the asset of the fixed `beta-channel` prerelease. |
+| Release | `https://github.com/Medalink/wayofexile-app/releases/latest/download/latest.json`, the asset of the latest release. It is a 404 until the first release exists; the app reads that as "nothing published". |
+| Beta | `https://github.com/Medalink/wayofexile-app/releases/download/beta-channel/latest.json`, the asset of the fixed `beta-channel` prerelease. |
 
 `release.ps1` attaches `latest.json` to every release it publishes. After publishing it also puts the manifest in the
 `beta-channel` release (creating it the first time), unless that release already names a newer version. So the Beta
@@ -120,7 +120,7 @@ feed names the newest of the betas and the releases, and a release outranks the 
 `beta-channel` by hand.
 
 If the script fails after publishing, at the `beta-channel` step, the release itself is complete. Finish the feed by
-hand with `gh release upload beta-channel <Root>\<version>\latest.json --clobber -R Medalink/pathway-app`
+hand with `gh release upload beta-channel <Root>\<version>\latest.json --clobber -R Medalink/wayofexile-app`
 (`gh release create beta-channel` with the same file when the release does not exist yet; see `Update-BetaFeed`).
 
 ### The updater key
@@ -129,7 +129,7 @@ The installer is signed with a minisign key made by `cargo tauri signer generate
 `app/tauri.conf.json` (`plugins.updater.pubkey`); the app refuses anything the key did not sign.
 
 - The private key lives outside every repository, with no password, at the path given by `-UpdaterKey`,
-  `PATHWAY_UPDATER_KEY` or `updaterKey`. It never goes in a repository, a log or a chat.
+  `WAYOFEXILE_UPDATER_KEY` or `updaterKey`. It never goes in a repository, a log or a chat.
 - Back it up. A build signed with another key is rejected by every installed copy, so losing the key means every user
   installs the next version by hand.
 - `release.ps1` signs after the Authenticode signature, because the updater signature covers the installer's exact

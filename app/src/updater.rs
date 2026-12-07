@@ -2,15 +2,15 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use fleet_updater::{FeedLayout, Track, UpdaterConfig};
-use pathway_core::Workspace;
-use pathway_core::model::{SettingsPatch, UpdaterStatus};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::Update;
+use wayofexile_core::Workspace;
+use wayofexile_core::model::{SettingsPatch, UpdaterStatus};
 
 use crate::state::{self, text};
 
-const BASE_ENV: &str = "PATHWAY_UPDATE_BASE";
-const FEED_BASE: &str = "https://github.com/Medalink/pathway-app/releases";
+const BASE_ENV: &str = "WAYOFEXILE_UPDATE_BASE";
+const FEED_BASE: &str = "https://github.com/Medalink/wayofexile-app/releases";
 const BETA_CHANNEL: &str = "beta-channel";
 const FIRST_CHECK: Duration = Duration::from_secs(15);
 const RECHECK: Duration = Duration::from_secs(15 * 60);
@@ -87,7 +87,7 @@ pub fn status(app: &AppHandle) -> UpdaterStatus {
 }
 
 fn announce(app: &AppHandle) {
-    let _ = app.emit("pathway:updater", status(app));
+    let _ = app.emit("wayofexile:updater", status(app));
 }
 
 pub async fn refresh(app: &AppHandle) {

@@ -87,7 +87,7 @@ fn env_path(name: &str) -> Option<PathBuf> {
 }
 
 pub fn default_locations() -> Paths {
-    if let Some(home) = env_path("PATHWAY_HOME") {
+    if let Some(home) = env_path("WAYOFEXILE_HOME") {
         return Paths::new(home.clone(), home);
     }
     let exe_dir = std::env::current_exe()
@@ -103,8 +103,8 @@ pub fn default_locations() -> Paths {
         .or_else(|| env_path("XDG_CONFIG_HOME"))
         .unwrap_or_else(|| home.join(".config"));
     Paths::new(
-        config_root.join("app.pathway.desktop"),
-        home.join("Documents").join("Pathway").join("out"),
+        config_root.join("com.wayofexile.desktop"),
+        home.join("Documents").join("Way of Exile").join("out"),
     )
 }
 

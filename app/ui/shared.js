@@ -94,17 +94,27 @@ export function indexGame(game) {
 }
 
 export function partFor(game, level) {
+  if (!finite(level)) return null;
   return game?.parts?.find((part) => level >= part.from && level <= part.to) ?? null;
+}
+
+export function partForRun(game, run) {
+  if (run?.areaPart) {
+    const name = run.areaPart === "Maps" && finite(run.level) && run.level >= 81 ? "To level 100" : run.areaPart;
+    const found = game?.parts?.find((part) => part.name === name);
+    if (found) return found;
+  }
+  return partFor(game, run?.level);
 }
 
 export function stepLists(snap) {
   const steps = snap?.activeBuild?.steps ?? [];
-  const level = snap?.run?.level ?? 1;
+  const level = finite(snap?.run?.level) ? snap.run.level : null;
   const ticked = new Set([...(snap?.progress?.tickedStepIds ?? []), ...steps.filter((step) => step.autoTicked).map((step) => step.id)]);
-  const stateOf = (step) => (ticked.has(step.id) ? "done" : step.level <= level ? "due" : "next");
+  const stateOf = (step) => (ticked.has(step.id) ? "done" : level != null && step.level <= level ? "due" : "next");
   const due = steps.filter((step) => stateOf(step) === "due").sort((a, b) => b.level - a.level);
   const upcoming = steps.filter((step) => stateOf(step) === "next").sort((a, b) => a.level - b.level);
-  const done = steps.filter((step) => ticked.has(step.id) && step.level <= level);
+  const done = steps.filter((step) => ticked.has(step.id) && (level == null || step.level <= level));
   return { steps, ticked, stateOf, due, upcoming, done };
 }
 
@@ -148,7 +158,7 @@ const row = (...kids) => h("p", { class: "pw-line" }, ...kids);
 function whereContent(snap, game) {
   const run = snap?.run ?? {};
   const stop = game?.stopById?.get(run.areaId);
-  const part = partFor(game, run.level ?? 1);
+  const part = partForRun(game, run);
   const objective = stop?.boss ? `Boss: ${stop.boss}` : stop?.quest?.[0] ?? (stop?.reward ? `Reward: ${stop.reward}` : "No objective listed");
   return [
     h("p", { class: "pw-label" }, run.inTown ? "Town" : "Zone"),
@@ -160,23 +170,38 @@ function whereContent(snap, game) {
 
 function xpContent(snap) {
   const run = snap?.run ?? {};
-  const needed = run.xpNeededInLevel || 0;
-  const ratio = needed > 0 ? Math.min(1, Math.max(0, (run.projectedXpInLevel ?? 0) / needed)) : 0;
+  const level = finite(run.level) ? run.level : null;
+  if (level == null) {
+    return [
+      h("p", { class: "pw-label" }, "Level not synced"),
+      h("p", { class: "pw-title" }, "-"),
+      h("div", { class: "pw-bar", style: { "--p": 0 } }, h("i")),
+      h("p", { class: "pw-meta" }, "Set your level in Journey, level up, or run /whois"),
+    ];
+  }
+  const needed = finite(run.xpNeededInLevel) ? run.xpNeededInLevel : 0;
+  const have = finite(run.projectedXpInLevel) ? run.projectedXpInLevel : null;
+  const ratio = needed > 0 && have != null ? Math.min(1, Math.max(0, have / needed)) : 0;
+  const rate = finite(run.xpPerHour) ? `${compact(run.xpPerHour)} XP/h` : "-";
+  const band = finite(run.safeRangeMin) && finite(run.safeRangeMax) ? `Full experience ${run.safeRangeMin} to ${run.safeRangeMax}` : null;
+  const penalty = finite(run.xpPenaltyPct) && run.xpPenaltyPct < 100 ? `${run.xpPenaltyPct}% XP here` : null;
   return [
-    h("p", { class: "pw-label" }, `Level ${run.level ?? 1}`),
-    h("p", { class: "pw-title" }, `${compact(run.xpPerHour)} XP/h`),
+    h("p", { class: "pw-label" }, `Level ${level}`),
+    h("p", { class: "pw-title" }, rate),
     h("div", { class: "pw-bar", style: { "--p": ratio } }, h("i")),
-    h("p", { class: "pw-meta" }, `Full experience ${run.safeRangeMin ?? "-"} to ${run.safeRangeMax ?? "-"}${run.xpPenaltyPct != null && run.xpPenaltyPct < 100 ? ` · ${run.xpPenaltyPct}% XP here` : ""}`),
+    band || penalty ? h("p", { class: "pw-meta" }, [band, penalty].filter(Boolean).join(" · ")) : null,
     h("p", { class: "pw-meta" }, `Next level in ${duration(run.ttlSecs)}`),
   ];
 }
 
 function donowContent(snap) {
+  const level = finite(snap?.run?.level) ? snap.run.level : null;
   const { due } = stepLists(snap);
   const shown = due.slice(0, 4);
+  const emptyText = level == null && snap?.activeBuild ? "Set your level to track steps" : "Nothing due";
   return [
     h("p", { class: "pw-label" }, due.length ? `Do now (${due.length})` : "Do now"),
-    shown.length ? h("ul", { class: "pw-list" }, shown.map((step) => h("li", null, h("b", null, `Lv ${step.level}`), ` ${step.title}`))) : row("Nothing due"),
+    shown.length ? h("ul", { class: "pw-list" }, shown.map((step) => h("li", null, h("b", null, `Lv ${step.level}`), ` ${step.title}`))) : row(emptyText),
     due.length > shown.length ? h("p", { class: "pw-meta" }, `${due.length - shown.length} more`) : null,
   ];
 }

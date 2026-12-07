@@ -36,8 +36,8 @@ const ANSWER_MS = 2000;
 const CLOSE_MS = 10000;
 
 const ownEnvironment = (home, port) => {
-  const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(PATHWAY_.*|WEBVIEW2_.*)$/i.test(name)));
-  return { ...inherited, PATHWAY_HOME: home, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --lang=en-US --force-prefers-reduced-motion` };
+  const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(WAYOFEXILE_.*|WEBVIEW2_.*)$/i.test(name)));
+  return { ...inherited, WAYOFEXILE_HOME: home, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --lang=en-US --force-prefers-reduced-motion` };
 };
 
 async function connect(port, wanted, giveUpAfter, fail) {

@@ -1,7 +1,7 @@
 use std::sync::{Mutex, PoisonError};
 
-use pathway_core::model::OverlayConfig;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use wayofexile_core::model::OverlayConfig;
 
 use crate::home;
 use crate::state::text;
@@ -28,7 +28,7 @@ fn window(app: &AppHandle) -> Result<WebviewWindow, String> {
     }
     let (x, y, width, height) = monitor_bounds(app);
     let mut builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("overlay.html".into()))
-        .title("Pathway Overlay")
+        .title("Way of Exile Overlay")
         .decorations(false)
         .transparent(true)
         .always_on_top(true)

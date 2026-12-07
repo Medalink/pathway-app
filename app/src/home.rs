@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-const HOME_ENV: &str = "PATHWAY_HOME";
+const HOME_ENV: &str = "WAYOFEXILE_HOME";
 
 pub fn dir() -> Option<PathBuf> {
     std::env::var_os(HOME_ENV)

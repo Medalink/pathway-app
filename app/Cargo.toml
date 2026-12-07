@@ -1,17 +1,17 @@
 [package]
-name = "pathway-app"
+name = "wayofexile-app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "Pathway desktop companion and overlay for Path of Exile 2"
+description = "Way of Exile desktop companion and overlay for Path of Exile 2"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
 fleet-updater = { git = "https://github.com/Medalink/fleet-kit", tag = "fleet-updater-v0.4.0" }
-pathway-core = { path = "../crates/pathway-core" }
+wayofexile-core = { path = "../crates/wayofexile-core" }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider", "system-proxy"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }

@@ -10,9 +10,9 @@ mod state;
 mod updater;
 mod watch;
 
-use pathway_core::Workspace;
-use pathway_core::model::SettingsPatch;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use wayofexile_core::Workspace;
+use wayofexile_core::model::SettingsPatch;
 
 const MAIN_LABEL: &str = "main";
 
@@ -44,7 +44,7 @@ fn discover_first_run(workspace: &Workspace) {
 fn open_main_window(app: &AppHandle) -> tauri::Result<()> {
     let mut builder =
         WebviewWindowBuilder::new(app, MAIN_LABEL, WebviewUrl::App("index.html".into()))
-            .title("Pathway")
+            .title("Way of Exile")
             .inner_size(1420.0, 860.0)
             .min_inner_size(960.0, 620.0)
             .resizable(true);
@@ -69,7 +69,9 @@ fn main() {
     let workspace = match Workspace::open_default() {
         Ok(workspace) => workspace,
         Err(err) => {
-            platform::report_fatal(&format!("Pathway could not open its data folder: {err}"));
+            platform::report_fatal(&format!(
+                "Way of Exile could not open its data folder: {err}"
+            ));
             return;
         }
     };
@@ -133,7 +135,7 @@ fn main() {
     match built {
         Ok(app) => app.run(|_, _| {}),
         Err(err) => platform::report_fatal(&format!(
-            "Pathway failed to start: {err}\n\nIf the Microsoft Edge WebView2 Runtime is not installed, install it and start Pathway again."
+            "Way of Exile failed to start: {err}\n\nIf the Microsoft Edge WebView2 Runtime is not installed, install it and start Way of Exile again."
         )),
     }
 }

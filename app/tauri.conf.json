@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Pathway",
+  "productName": "Way of Exile",
   "version": "0.0.0-dev",
-  "identifier": "app.pathway.desktop",
+  "identifier": "com.wayofexile.desktop",
   "build": {
     "frontendDist": "ui"
   },

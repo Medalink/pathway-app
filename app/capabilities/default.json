@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Pathway main and overlay windows",
+  "description": "Way of Exile main and overlay windows",
   "windows": ["main", "overlay"],
   "permissions": ["core:default"]
 }

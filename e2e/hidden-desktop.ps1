@@ -130,7 +130,7 @@ public static class HiddenDesktop
             if (owner != process || !IsWindowVisible(window)) return true;
             var title = new StringBuilder(64);
             GetWindowTextW(window, title, title.Capacity);
-            if (title.ToString() == "Pathway") PostMessageW(window, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+            if (title.ToString() == "Way of Exile") PostMessageW(window, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
             return true;
         }, IntPtr.Zero);
     }
@@ -158,7 +158,7 @@ public static class HiddenDesktop
 
     public static int Run(string commandLine, int parent, string closeFile)
     {
-        string name = "pathway-e2e-" + Process.GetCurrentProcess().Id;
+        string name = "wayofexile-e2e-" + Process.GetCurrentProcess().Id;
         IntPtr desktop = CreateDesktopW(name, IntPtr.Zero, IntPtr.Zero, 0, GENERIC_ALL, IntPtr.Zero);
         if (desktop == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "no desktop of its own could be made, so the program was not started");
         IntPtr job = CreateJobObjectW(IntPtr.Zero, null);
@@ -170,7 +170,7 @@ public static class HiddenDesktop
         var startup = new STARTUPINFO();
         startup.cb = Marshal.SizeOf(typeof(STARTUPINFO));
         startup.lpDesktop = "WinSta0\\" + name;
-        string logPath = Path.Combine(Path.GetTempPath(), "pathway-e2e-" + Process.GetCurrentProcess().Id + ".log");
+        string logPath = Path.Combine(Path.GetTempPath(), "wayofexile-e2e-" + Process.GetCurrentProcess().Id + ".log");
         var log = new FileStream(logPath, FileMode.Create, FileAccess.Write, FileShare.Read | FileShare.Write | FileShare.Delete);
         bool referenced = false;
         try

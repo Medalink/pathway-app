@@ -3,10 +3,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use pathway_core::model::{ActiveBuild, StepKind};
-use pathway_core::{Workspace, store};
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager};
+use wayofexile_core::model::{ActiveBuild, StepKind};
+use wayofexile_core::{Workspace, store};
 
 use super::net::{
     self, Endpoints, IMAGE_CAP, JSON_CAP, Kind, REQUEST_TIMEOUT, Reply, TREE_DATA_CAP,
@@ -123,7 +123,7 @@ impl Ctx<'_> {
     }
 
     fn announce(&self, payload: &serde_json::Value) {
-        let _ = self.app.emit("pathway:art-ready", payload);
+        let _ = self.app.emit("wayofexile:art-ready", payload);
     }
 }
 
@@ -198,7 +198,7 @@ fn ensure(ctx: &Ctx<'_>, file: &CacheFile<'_>, force: bool) -> Step<bool> {
 }
 
 fn patch_stale(ctx: &Ctx<'_>) -> Option<String> {
-    let patch = pathway_core::GameData::get().patch.trim();
+    let patch = wayofexile_core::GameData::get().patch.trim();
     if patch.is_empty() {
         return None;
     }

@@ -1,11 +1,11 @@
 use fleet_updater::Track;
-use pathway_core::game_data::GameDataView;
-use pathway_core::model::{
-    AppSnapshot, DiscoveredPaths, ItemGrade, OverlayConfig, SettingsPatch, UpdaterStatus,
-};
-use pathway_core::{GameData, Workspace};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
+use wayofexile_core::game_data::GameDataView;
+use wayofexile_core::model::{
+    AppSnapshot, DiscoveredPaths, ItemGrade, OverlayConfig, SettingsPatch, UpdaterStatus,
+};
+use wayofexile_core::{GameData, Workspace};
 
 use crate::state::{publish, snapshot, text};
 use crate::{art, clipboard, overlay, updater, watch};
@@ -27,7 +27,7 @@ pub enum ArtAsset {
 
 fn publish_after<T>(
     app: &AppHandle,
-    outcome: pathway_core::Result<T>,
+    outcome: wayofexile_core::Result<T>,
 ) -> Result<AppSnapshot, String> {
     outcome.map_err(text)?;
     publish(app)
@@ -39,7 +39,7 @@ pub fn grade_and_publish(app: &AppHandle, raw: &str) -> Result<Option<ItemGrade>
         .grade_item_text(raw)
         .map_err(text)?;
     if let Some(grade) = &grade {
-        let _ = app.emit("pathway:item-graded", grade);
+        let _ = app.emit("wayofexile:item-graded", grade);
         publish(app)?;
     }
     Ok(grade)
@@ -47,7 +47,7 @@ pub fn grade_and_publish(app: &AppHandle, raw: &str) -> Result<Option<ItemGrade>
 
 fn apply_overlay(app: &AppHandle, config: OverlayConfig) -> Result<OverlayConfig, String> {
     overlay::apply(app, &config)?;
-    let _ = app.emit("pathway:overlay", &config);
+    let _ = app.emit("wayofexile:overlay", &config);
     publish(app)?;
     Ok(config)
 }

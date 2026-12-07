@@ -209,7 +209,9 @@ fn parse_tagged(body: &str) -> Option<LogEventKind> {
     }
     match body {
         "[WINDOW] Gained focus" => Some(LogEventKind::WindowFocus { focused: true }),
-        "[WINDOW] Lost focus" => Some(LogEventKind::WindowFocus { focused: false }),
+        "[WINDOW] Lost focus" | "Closing game gracefully" => {
+            Some(LogEventKind::WindowFocus { focused: false })
+        }
         _ => None,
     }
 }
@@ -276,7 +278,7 @@ fn is_character_name(name: &str) -> bool {
     (1..=24).contains(&length)
         && name
             .chars()
-            .all(|ch| ch.is_alphanumeric() || ch == '\'' || ch == '-')
+            .all(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '\'' | '-'))
 }
 
 fn is_class_name(class: &str) -> bool {
@@ -301,6 +303,45 @@ fn parse_level_up(text: &str) -> Option<LogEventKind> {
         name: name.to_owned(),
         class: class.to_owned(),
         level,
+    })
+}
+
+fn parse_whois(text: &str) -> Option<LogEventKind> {
+    let (name, rest) = text.split_once(" is a level ")?;
+    if !is_character_name(name) {
+        return None;
+    }
+    let (level_text, after_level) = rest.split_once(' ')?;
+    let level: u8 = level_text.parse().ok()?;
+    if !(1..=100).contains(&level) {
+        return None;
+    }
+    let (class, after_in) = after_level.split_once(" in the ")?;
+    let class = class.trim();
+    if !is_class_name(class) {
+        return None;
+    }
+    let (league, area) = if let Some((league, area)) =
+        after_in.rsplit_once(" league and is currently playing in ")
+    {
+        let area = area.trim().trim_end_matches('.').trim();
+        (league, (!area.is_empty()).then(|| area.to_owned()))
+    } else if let Some((league, _)) = after_in.rsplit_once(" league who is not currently online") {
+        (league, None)
+    } else {
+        let league = after_in.trim_end_matches('.').strip_suffix(" league")?;
+        (league, None)
+    };
+    let league = league.trim();
+    if league.is_empty() {
+        return None;
+    }
+    Some(LogEventKind::CharacterWhois {
+        name: name.to_owned(),
+        class: class.to_owned(),
+        level,
+        league: league.to_owned(),
+        area,
     })
 }
 
@@ -392,6 +433,7 @@ fn classify_system(stamp: &Stamp, text: &str) -> ParsedLine {
         return ParsedLine::Ignored;
     }
     let kind = parse_level_up(text)
+        .or_else(|| parse_whois(text))
         .or_else(|| parse_death(text))
         .or_else(|| parse_points(text))
         .or_else(|| parse_reward(text))

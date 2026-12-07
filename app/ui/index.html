@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Pathway</title>
+  <title>Way of Exile</title>
   <link rel="stylesheet" href="signal/signal.css">
   <link rel="stylesheet" href="app.css">
 </head>
@@ -11,7 +11,7 @@
 <a class="sd-skip" href="#main">Skip to content</a>
 <div class="jx-app" id="app">
   <header class="jx-top">
-    <b class="jx-brand">Pathway</b>
+    <b class="jx-brand">Way of Exile</b>
     <nav class="sd-nav jx-nav" aria-label="Sections">
       <a href="#journey" data-nav="journey" aria-current="page">Journey</a><a href="#overlay" data-nav="overlay">Overlay</a><a href="#vetting" data-nav="vetting">Vetting</a><a href="#settings" data-nav="settings">Settings</a>
     </nav>
@@ -28,7 +28,7 @@
   </div>
 
   <main class="jx-main" id="main" tabindex="-1">
-    <h1 class="sd-sr-only">Pathway companion for Path of Exile 2</h1>
+    <h1 class="sd-sr-only">Way of Exile companion for Path of Exile 2</h1>
 
     <section class="jx-page" data-page="journey" id="journey" aria-label="Journey">
       <aside class="jx-stage" id="jx-stage" tabindex="0" aria-label="Where you are now">
@@ -36,11 +36,11 @@
         <div class="jx-hero">
           <div class="jx-level">
             <span class="jx-label">Level</span>
-            <b class="jx-numeral" id="jx-level">1</b>
+            <b class="jx-numeral" id="jx-level">-</b>
             <div class="jx-lvl-ctl" id="jx-lvl-ctl" hidden>
               <button class="sd-btn sd-btn-icon" type="button" id="lvl-down" aria-label="Lower level" data-icon-btn="minus"></button>
               <button class="sd-btn sd-btn-icon" type="button" id="lvl-up" aria-label="Raise level" data-icon-btn="plus"></button>
-              <button class="sd-btn sd-btn-ghost sd-btn-sm" type="button" id="lvl-auto" hidden>Auto</button>
+              <button class="sd-btn sd-btn-ghost sd-btn-sm" type="button" id="lvl-auto" hidden>Clear</button>
             </div>
           </div>
           <div class="jx-where">
@@ -49,6 +49,11 @@
             <div class="jx-pips" id="jx-pips"></div>
             <span class="jx-pips-label" id="jx-pips-label"></span>
           </div>
+          <form class="jx-lvl-sync" id="jx-lvl-sync" hidden>
+            <input class="sd-input jx-lvl-input" id="lvl-input" type="number" min="1" max="100" inputmode="numeric" placeholder="Level" aria-label="Your current level" required>
+            <button class="sd-btn sd-btn-primary sd-btn-sm" type="submit" id="lvl-set">Set level</button>
+            <span class="jx-lvl-sync-note">Or level up in-game, or run /whois &lt;name&gt;</span>
+          </form>
           <div class="jx-xp">
             <div class="jx-xp-head"><span class="jx-label" id="jx-xp-label">Experience</span><span class="jx-xp-text" id="jx-xp-text">-</span></div>
             <div class="jx-bar" id="jx-xp-bar" role="progressbar" aria-labelledby="jx-xp-label" aria-valuemin="0" aria-valuemax="100"><i></i></div>
@@ -59,9 +64,9 @@
           </div>
           <dl class="jx-facts">
             <div class="jx-facts-row">
-              <div><dt>Full experience</dt><dd><span id="jx-range">-</span> <span class="sd-badge" id="jx-penalty" data-tone="success">100% XP</span></dd></div>
+              <div><dt>Full experience</dt><dd><span id="jx-range">-</span> <span class="sd-badge" id="jx-penalty" data-tone="success" hidden></span></dd></div>
               <div><dt>Session</dt><dd id="jx-sess">-</dd></div>
-              <div><dt>Deaths</dt><dd id="jx-deaths">0</dd></div>
+              <div><dt>Deaths</dt><dd id="jx-deaths">-</dd></div>
             </div>
             <div class="jx-skills"><dt>Skills in use</dt><dd id="jx-inuse" class="jx-inuse"></dd></div>
           </dl>
@@ -202,10 +207,10 @@
               </div>
             </section>
             <section class="sd-region" aria-labelledby="st-sync">
-              <header class="sd-region-head"><h2 class="sd-region-title" id="st-sync">Website sync</h2><span class="sd-region-meta">Preview of the pathway-web contract</span></header>
+              <header class="sd-region-head"><h2 class="sd-region-title" id="st-sync">Website sync</h2><span class="sd-region-meta">Preview of the wayofexile.com sync contract</span></header>
               <div class="pw-stack">
                 <label class="sd-check"><input type="checkbox" role="switch" id="sy-enabled"> Upload session data</label>
-                <p class="sd-field-hint">Off by default. This previews the future pathway-web sync contract and shows what each group would contain.</p>
+                <p class="sd-field-hint">Off by default. This previews the future wayofexile.com sync contract and shows what each group would contain.</p>
                 <div class="sd-field"><label class="sd-field-label" for="sy-server">Server URL</label><input class="sd-input" id="sy-server" type="url" autocomplete="off" spellcheck="false" placeholder="https://"></div>
                 <div class="pw-toggles" id="sy-groups"></div>
               </div>

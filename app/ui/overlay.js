@@ -62,16 +62,16 @@ document.getElementById("lock-btn").addEventListener("click", async () => {
 });
 
 async function boot() {
-  await tauriListen("pathway:state", (next) => {
+  await tauriListen("wayofexile:state", (next) => {
     snap = next;
     cfg = next.overlay;
     render();
   });
-  await tauriListen("pathway:overlay", (next) => {
+  await tauriListen("wayofexile:overlay", (next) => {
     cfg = next;
     render();
   });
-  await tauriListen("pathway:item-graded", (grade) => {
+  await tauriListen("wayofexile:item-graded", (grade) => {
     if (snap) snap = { ...snap, lastGradedItem: grade };
     render();
   });

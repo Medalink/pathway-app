@@ -8,10 +8,10 @@ use reqwest::redirect::Policy;
 use super::sweep::nap;
 use super::{Halt, Step};
 
-const TREE_ENV: &str = "PATHWAY_ART_TREE_BASE";
-const TRADE_ENV: &str = "PATHWAY_ART_TRADE_BASE";
-const CDN_ENV: &str = "PATHWAY_ART_CDN_BASE";
-const OFFLINE_ENV: &str = "PATHWAY_ART_OFFLINE";
+const TREE_ENV: &str = "WAYOFEXILE_ART_TREE_BASE";
+const TRADE_ENV: &str = "WAYOFEXILE_ART_TRADE_BASE";
+const CDN_ENV: &str = "WAYOFEXILE_ART_CDN_BASE";
+const OFFLINE_ENV: &str = "WAYOFEXILE_ART_OFFLINE";
 const TREE_DEFAULT: &str =
     "https://raw.githubusercontent.com/grindinggear/poe2-skilltree-export/main";
 const TRADE_DEFAULT: &str = "https://www.pathofexile.com";
@@ -95,8 +95,8 @@ fn build_client() -> Option<Client> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     Client::builder()
         .user_agent(format!(
-            "Pathway/{} (+https://github.com/Medalink/pathway-app)",
-            pathway_core::VERSION
+            "WayOfExile/{} (+https://wayofexile.com)",
+            wayofexile_core::VERSION
         ))
         .connect_timeout(REQUEST_TIMEOUT)
         .redirect(Policy::none())

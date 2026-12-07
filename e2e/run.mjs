@@ -31,7 +31,7 @@ const AREAS = [
   ["G1_11", 10],
   ["G1_12", 11],
 ];
-const SCENES = { G1_11: "Hunting Grounds", G1_12: "Freythorn", G1_13_1: "Ogham Farmlands" };
+const SCENES = { G1_11: "Hunting Grounds", G1_12: "Freythorn", G1_13_1: "Ogham Farmlands", G2_town: "The Ardura Caravan", G2_10_1: "Mawdun Quarry" };
 const MINUTE = 60_000;
 
 const ITEM_TEXT = [
@@ -198,7 +198,18 @@ Implicits: 0
 `;
 }
 
-function writeFixture(root) {
+function actTwoCatchUpLog(now) {
+  const log = logWriter();
+  const t = now - 3 * MINUTE;
+  log.raw(t, "***** LOG FILE OPENING *****");
+  log.at(t + 1000, "User agent: PoE poe2_production/tags/0.5.5h");
+  areaLines(log, t + 2000, "G2_town", 32);
+  log.at(t + 10_000, ": You have played for 2 hours, 28 minutes, and 35 seconds.");
+  areaLines(log, t + 20_000, "G2_10_1", 17);
+  return log.text();
+}
+
+function writeFixture(root, customLog = null) {
   const dirs = {
     game: path.join(root, "game"),
     docs: path.join(root, "docs"),
@@ -210,7 +221,7 @@ function writeFixture(root) {
   fs.mkdirSync(dirs.pob, { recursive: true });
   fs.mkdirSync(dirs.out, { recursive: true });
   const now = Date.now();
-  const log = clientLog(now);
+  const log = customLog ? { text: customLog(now), lastMs: now } : clientLog(now);
   const clientTxt = path.join(dirs.game, "logs", "Client.txt");
   fs.writeFileSync(clientTxt, log.text);
   fs.writeFileSync(path.join(dirs.docs, "BuildPlanner", "Demo.build"), buildPlannerJson());
@@ -230,7 +241,7 @@ function cargoBuild(pkg) {
   if (run.status !== 0) throw new Error(`cargo build -p ${pkg} failed with exit code ${run.status}`);
 }
 
-const cleanEnv = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^PATHWAY_/i.test(name)));
+const cleanEnv = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^WAYOFEXILE_/i.test(name)));
 
 function runCli(cli, args, input) {
   const run = spawnSync(cli, args, { encoding: "utf8", input, env: cleanEnv(), timeout: 60_000, windowsHide: true });
@@ -248,18 +259,18 @@ async function cliLane(ctx) {
   const scan = (extra = []) => runCli(cli, ["scan", "--game", fx.game, "--docs", fx.docs, "--pob", fx.pob, "--out", fx.out, ...extra]);
   const status = () => {
     const run = runCli(cli, ["status", "--out", fx.out]);
-    expectEqual("pathway status exit code", run.code, 0);
+    expectEqual("wayofexile status exit code", run.code, 0);
     return JSON.parse(run.out);
   };
   const privateStrings = [...CHAT_MARKERS, SERVER_IP];
 
-  await check("cli: `pathway version` prints the version and exits 0", () => {
+  await check("cli: `wayofexile version` prints the version and exits 0", () => {
     const run = runCli(cli, ["version"]);
     expectEqual("exit code", run.code, 0);
-    expectTrue(`output is "pathway <version>"`, /^pathway \S+\s*$/.test(run.out));
+    expectTrue(`output is "wayofexile <version>"`, /^wayofexile \S+\s*$/.test(run.out));
   });
 
-  await check("cli: `pathway scan` reads the fixture and finds both builds", () => {
+  await check("cli: `wayofexile scan` reads the fixture and finds both builds", () => {
     const run = scan();
     expectEqual(`exit code (stderr ${run.err.trim()})`, run.code, 0);
     const report = JSON.parse(run.out);
@@ -316,7 +327,7 @@ async function cliLane(ctx) {
     expectEqual("journal gained exactly the new events", lineCount(path.join(fx.out, "journal.jsonl")) - before.journal, 6);
   });
 
-  await check("cli: a second `pathway status` adds no duplicate events", () => {
+  await check("cli: a second `wayofexile status` adds no duplicate events", () => {
     const journal = lineCount(path.join(fx.out, "journal.jsonl"));
     before.vetting = lineCount(path.join(fx.out, "vetting.jsonl"));
     const snap = status();
@@ -393,7 +404,7 @@ async function cliLane(ctx) {
     expectEqual("prior passives not inherited", snap.run.allocatedPassiveIds, []);
   });
 
-  await check("cli: `pathway parse-item` grades a Ctrl+C sceptre against the build", () => {
+  await check("cli: `wayofexile parse-item` grades a Ctrl+C sceptre against the build", () => {
     const run = runCli(cli, ["parse-item", "--out", fx.out], ITEM_TEXT);
     expectEqual(`exit code (stderr ${run.err.trim()})`, run.code, 0);
     const grade = JSON.parse(run.out);
@@ -403,12 +414,12 @@ async function cliLane(ctx) {
     expectEqual("matched mods", grade.matchedMods.filter((mod) => mod.matched).length, 3);
   });
 
-  await check("cli: `pathway parse-item` exits 1 on text that is not an item", () => {
+  await check("cli: `wayofexile parse-item` exits 1 on text that is not an item", () => {
     const run = runCli(cli, ["parse-item", "--out", fx.out], "just a line of ordinary text\n");
     expectEqual("exit code", run.code, 1);
   });
 
-  await check("cli: `pathway export-vetting` writes a report with no chat or server address", () => {
+  await check("cli: `wayofexile export-vetting` writes a report with no chat or server address", () => {
     const run = runCli(cli, ["export-vetting", "--out", fx.out]);
     expectEqual(`exit code (stderr ${run.err.trim()})`, run.code, 0);
     const file = path.join(fx.out, "vetting-report.json");
@@ -423,6 +434,54 @@ async function cliLane(ctx) {
   await check("cli: an unknown subcommand exits 2", () => {
     expectEqual("exit code", runCli(cli, ["frobnicate"]).code, 2);
   });
+
+  await check("cli: an Act 2 log without level-ups reports unknown level, confirmed Act 2, and syncs via /whois and /deaths", () => {
+    const catchFx = writeFixture(path.join(ctx.root, "cli-act2"), actTwoCatchUpLog);
+    const runScan = runCli(cli, ["scan", "--game", catchFx.game, "--docs", catchFx.docs, "--pob", catchFx.pob, "--out", catchFx.out]);
+    expectEqual("act2 scan exit code", runScan.code, 0);
+    const readStatus = () => {
+      const run = runCli(cli, ["status", "--out", catchFx.out]);
+      expectEqual("act2 status exit code", run.code, 0);
+      return JSON.parse(run.out);
+    };
+    const unknown = readStatus();
+    expectEqual("unconfirmed level is null", unknown.run.level, null);
+    expectEqual("levelSource is unknown", unknown.run.levelSource, "unknown");
+    expectEqual("areaPart is Act 2", unknown.run.areaPart, "Act 2");
+    expectEqual("areaArtKey is Act 2 desert", unknown.run.areaArtKey, "zone-caravanlandscape.webp");
+    expectEqual("xpPerHour is null", unknown.run.xpPerHour, null);
+    expectEqual("xpNeededInLevel is null", unknown.run.xpNeededInLevel, null);
+    expectEqual("projectedXpInLevel is null", unknown.run.projectedXpInLevel, null);
+    expectEqual("safeRangeMin is null", unknown.run.safeRangeMin, null);
+    expectEqual("safeRangeMax is null", unknown.run.safeRangeMax, null);
+    expectEqual("xpPenaltyPct is null", unknown.run.xpPenaltyPct, null);
+    expectEqual("deaths is null", unknown.run.deaths, null);
+    expectEqual("levelTimes is empty", unknown.run.levelTimes, []);
+
+    const otherWhois = logWriter();
+    const at = Date.now() - 10_000;
+    otherWhois.at(at, ": RandomTrader is a level 90 Monk in the Standard league and is currently playing in Hideout.");
+    fs.appendFileSync(catchFx.clientTxt, otherWhois.text());
+    const afterOther = readStatus();
+    expectEqual("other-area /whois is ignored", afterOther.run.level, null);
+    expectEqual("other-area /whois does not set character", afterOther.run.characterName, null);
+
+    const ownWhois = logWriter();
+    ownWhois.at(at + 1000, ": ActTwo_Exile is a level 20 Blood Mage in the Test league (PL1) league and is currently playing in Mawdun Quarry.");
+    ownWhois.at(at + 2000, ": You have died 3 times.");
+    fs.appendFileSync(catchFx.clientTxt, ownWhois.text());
+    const synced = readStatus();
+    expectEqual("matching /whois syncs character", synced.run.characterName, "ActTwo_Exile");
+    expectEqual("matching /whois pins character", synced.progress.pinnedCharacter, "ActTwo_Exile");
+    expectEqual("matching /whois syncs class", synced.run.characterClass, "Blood Mage");
+    expectEqual("matching /whois syncs level", synced.run.level, 20);
+    expectEqual("matching /whois sets levelSource log", synced.run.levelSource, "log");
+    expectEqual("matching /whois computes safe band", [synced.run.safeRangeMin, synced.run.safeRangeMax], [16, 24]);
+    expectEqual("matching /whois computes combat xp penalty", synced.run.xpPenaltyPct, 100);
+    expectEqual("matching /whois keeps xpPerHour null", synced.run.xpPerHour, null);
+    expectEqual("matching /whois does not fake levelTimes", synced.run.levelTimes, []);
+    expectEqual("/deaths syncs confirmed deaths", synced.run.deaths, 3);
+  });
 }
 
 function mockFeed() {
@@ -431,7 +490,7 @@ function mockFeed() {
     requests.push(`${request.method} ${request.url}`);
     if (/\/(beta|release)\/latest\.json$/.test(request.url ?? "")) {
       const { port } = server.address();
-      const asset = { signature: "dW50cnVzdGVkIGNvbW1lbnQ6IG1vY2s=", url: `http://127.0.0.1:${port}/pathway-setup.exe` };
+      const asset = { signature: "dW50cnVzdGVkIGNvbW1lbnQ6IG1vY2s=", url: `http://127.0.0.1:${port}/wayofexile-setup.exe` };
       response.writeHead(200, { "content-type": "application/json" });
       response.end(JSON.stringify({ version: LATEST_FEED_VERSION, notes: "Mock release notes.", pub_date: "2026-01-01T00:00:00Z", platforms: { "windows-x86_64": asset, "windows-x86_64-nsis": asset } }));
       return;
@@ -510,7 +569,7 @@ function mockArtServer() {
   });
   return new Promise((resolve) => server.listen(0, "127.0.0.1", () => {
     const base = `http://127.0.0.1:${server.address().port}`;
-    resolve({ server, requests, searches, env: { PATHWAY_ART_TREE_BASE: `${base}/tree`, PATHWAY_ART_TRADE_BASE: `${base}/trade`, PATHWAY_ART_CDN_BASE: `${base}/cdn` } });
+    resolve({ server, requests, searches, env: { WAYOFEXILE_ART_TREE_BASE: `${base}/tree`, WAYOFEXILE_ART_TRADE_BASE: `${base}/trade`, WAYOFEXILE_ART_CDN_BASE: `${base}/cdn` } });
   }));
 }
 
@@ -546,7 +605,7 @@ async function appLane(ctx) {
   try {
     await check("app: the real app starts on a hidden desktop and its page loads", async () => {
       try {
-        app = await launch({ exe: ctx.appExe, home, env: { PATHWAY_UPDATE_BASE: feed.base, ...art.env } });
+        app = await launch({ exe: ctx.appExe, home, env: { WAYOFEXILE_UPDATE_BASE: feed.base, ...art.env } });
       } catch (error) {
         if (error.launcherExit === EXIT_WINDOW_ON_ACTIVE_DESKTOP) windowLeak = true;
         const startup = path.join(home, "startup-error.txt");
@@ -739,6 +798,65 @@ async function appLane(ctx) {
   }
 }
 
+async function catchUpAppLane(ctx) {
+  const root = path.join(ctx.root, "app-act2");
+  const fx = writeFixture(root, actTwoCatchUpLog);
+  const home = path.join(root, "home");
+  fs.mkdirSync(home, { recursive: true });
+  fs.writeFileSync(path.join(home, "settings.json"), JSON.stringify({ gameDir: fx.game, docsDir: fx.docs, pobDir: fx.pob, watch: true, track: "beta" }));
+  let app = null;
+  const shot = async (name) => {
+    if (ctx.shots) await app.screenshot(path.join(ctx.shots, `${name}.png`));
+  };
+  const progress = () => readJson(path.join(home, "progress.json"));
+  try {
+    await check("app: mid-campaign Act 2 hides fake level 1, syncs manually, and hands off on level-up", async () => {
+      app = await launch({ exe: ctx.appExe, home, env: { WAYOFEXILE_ART_OFFLINE: "1" } });
+      await app.until(`document.body.dataset.view === "journey" && ${text("#jx-zone")} === "Mawdun Quarry"`, "Act 2 Mawdun Quarry loads");
+      expectEqual("unconfirmed level shows dash", await app.evaluate(text("#jx-level")), "-");
+      expectTrue("act header shows Act 2", (await app.evaluate(text("#jx-part"))).startsWith("Act 2"));
+      expectTrue("pips label shows Act 2", (await app.evaluate(text("#jx-pips-label"))).startsWith("Act 2"));
+      await app.until(`document.getElementById("jx-poster").getAttribute("src")?.endsWith("zone-caravanlandscape.webp")`, "Act 2 poster loads");
+      expectEqual("unconfirmed xp text shows dash", await app.evaluate(text("#jx-xp-text")), "-");
+      expectEqual("unconfirmed xp/h shows dash", await app.evaluate(text("#jx-xph")), "-");
+      expectEqual("unconfirmed range shows dash", await app.evaluate(text("#jx-range")), "-");
+      expectEqual("unconfirmed deaths shows dash", await app.evaluate(text("#jx-deaths")), "-");
+      expectEqual("unconfirmed xp penalty badge is hidden", await app.evaluate(`document.getElementById("jx-penalty").hidden`), true);
+      expectEqual("unconfirmed ruler playhead is hidden", await app.evaluate(`document.querySelector(".jx-now").hidden`), true);
+      expectEqual("unconfirmed map marker is hidden", await app.evaluate(`document.getElementById("jx-map-now").hidden`), true);
+      expectEqual("level sync form is visible", await app.evaluate(`document.getElementById("jx-lvl-sync").hidden`), false);
+      await shot("act2-unknown");
+
+      await app.evaluate(`(() => { const input = document.getElementById("lvl-input"); input.value = "20"; document.getElementById("lvl-set").click(); return true; })()`);
+      await app.until(`${text("#jx-level")} === "20"`, "manual level syncs to 20");
+      expectEqual("manual level hides sync form", await app.evaluate(`document.getElementById("jx-lvl-sync").hidden`), true);
+      expectEqual("manual level shows +/-/Clear controls", await app.evaluate(`document.getElementById("jx-lvl-ctl").hidden`), false);
+      expectEqual("manual level shows real safe band", await app.evaluate(text("#jx-range")), "16 to 24");
+      expectEqual("manual level shows combat xp penalty", await app.evaluate(text("#jx-penalty")), "100% XP");
+      expectEqual("manual level keeps unmeasured xp/h as dash", await app.evaluate(text("#jx-xph")), "-");
+      expectEqual("manual level keeps unmeasured xp text as dash", await app.evaluate(text("#jx-xp-text")), "-");
+      await waitFile(() => progress().manualLevelOverride === 20, "progress.json stores manualLevelOverride 20");
+      await shot("act2-synced");
+
+      const levelUp = logWriter();
+      levelUp.at(Date.now() + 2000, ": ActTwoExile (Sorceress) is now level 21");
+      fs.appendFileSync(fx.clientTxt, levelUp.text());
+      await app.until(`${text("#jx-level")} === "21" && document.getElementById("jx-lvl-ctl").hidden === true`, "real level-up hands off to log level 21", 8000);
+      await waitFile(() => progress().pinnedCharacter === "ActTwoExile", "progress.json pins ActTwoExile");
+      expectEqual("catch-up app problems", app.problems, []);
+      expectTrue("no window leak on active desktop", app.exitCode() !== EXIT_WINDOW_ON_ACTIVE_DESKTOP);
+      const pid = app.pid;
+      const code = await app.close();
+      expectEqual("catch-up app closes with exit 0", code, 0);
+      await sleep(300);
+      expectEqual("catch-up app process is gone", processAlive(pid), false);
+      app = null;
+    });
+  } finally {
+    if (app) await app.close().catch(() => null);
+  }
+}
+
 function processAlive(pid) {
   try {
     process.kill(pid, 0);
@@ -749,8 +867,8 @@ function processAlive(pid) {
 }
 
 function exeRunning(exe) {
-  const script = "@(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $env:PATHWAY_E2E_EXE }).Count";
-  const run = spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", env: { ...process.env, PATHWAY_E2E_EXE: exe }, windowsHide: true });
+  const script = "@(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $env:WAYOFEXILE_E2E_EXE }).Count";
+  const run = spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", env: { ...process.env, WAYOFEXILE_E2E_EXE: exe }, windowsHide: true });
   const out = (run.stdout ?? "").trim();
   if (run.status !== 0 || !/^\d+$/.test(out)) {
     throw new Error(`process check failed (exit ${run.status}): ${out} ${(run.stderr ?? "").trim()}`);
@@ -795,19 +913,22 @@ async function main() {
   const target = path.join(cargoTargetDir(), "debug");
   const exe = (name) => path.join(target, WINDOWS ? `${name}.exe` : name);
   if (!values["no-build"]) {
-    if (runCliLane) cargoBuild("pathway");
-    if (runAppLane) cargoBuild("pathway-app");
+    if (runCliLane) cargoBuild("wayofexile");
+    if (runAppLane) cargoBuild("wayofexile-app");
   }
 
-  const root = values.keep ? path.resolve(values.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "pathway-e2e-"));
+  const root = values.keep ? path.resolve(values.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "wayofexile-e2e-"));
   fs.mkdirSync(root, { recursive: true });
   const shots = values.shots ? path.resolve(values.shots) : null;
   if (shots) fs.mkdirSync(shots, { recursive: true });
-  const ctx = { root, cli: exe("pathway"), appExe: exe("pathway-app"), shots };
+  const ctx = { root, cli: exe("wayofexile"), appExe: exe("wayofexile-app"), shots };
 
   try {
     if (runCliLane) await cliLane(ctx);
-    if (runAppLane) await appLane(ctx);
+    if (runAppLane) {
+      await appLane(ctx);
+      await catchUpAppLane(ctx);
+    }
   } finally {
     if (!values.keep) removeTree(root);
   }

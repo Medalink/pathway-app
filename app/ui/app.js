@@ -1,7 +1,7 @@
 import { init, openDialog, closeDialog, place, toast } from "./signal/signal.js";
 import {
   WIDGETS, PRESETS, h, icon, errorText, tauriInvoke, tauriListen, num, finite, compact, duration,
-  indexGame, partFor, stepLists, applyPreset, withWidget, createWidgetNode, fillWidget, placeWidgetNode, attachDrag,
+  indexGame, partForRun, stepLists, applyPreset, withWidget, createWidgetNode, fillWidget, placeWidgetNode, attachDrag,
 } from "./shared.js";
 
 const PITCH = 124;
@@ -40,7 +40,7 @@ let updater = null;
 let gamePending = false;
 let builtKey = "";
 let portraitSig = "";
-let lastLevel = null;
+let lastFocus = null;
 let pendingCenter = true;
 let posterKey = null;
 let detailSpec = null;
@@ -207,10 +207,11 @@ function showDetail(spec, anchor) {
 function detailTick(step) {
   const { ticked } = stepLists(snap);
   const on = ticked.has(step.id);
+  const level = finite(snap?.run?.level) ? snap.run.level : null;
   return h(
     "div",
     { class: "jx-detail-foot" },
-    h("p", { class: "jx-detail-state" }, on ? "Ticked" : step.level <= (snap?.run?.level ?? 1) ? "Due now" : `Unlocks at level ${step.level}`),
+    h("p", { class: "jx-detail-state" }, on ? "Ticked" : level != null && step.level <= level ? "Due now" : `Unlocks at level ${step.level}`),
     h("button", { class: "sd-btn sd-btn-sm", type: "button", dataset: { detailTick: "" }, onclick: () => tickStep(step.id, !on) }, on ? "Untick" : "Tick"),
   );
 }
@@ -342,7 +343,8 @@ function buildRuler() {
     refs.ticks.push({ node, level });
     ticks.append(node);
   }
-  ticks.append(h("i", { class: "jx-doneline" }));
+  const doneline = h("i", { class: "jx-doneline", hidden: true });
+  ticks.append(doneline);
 
   const labels = h("div", { class: "jx-labels" }, h("div", { class: "jx-corner" }, h("span", { class: "jx-lbl-name" }, "Level")));
   for (const lane of LANES) {
@@ -352,7 +354,8 @@ function buildRuler() {
     labels.append(h("div", { class: "jx-lbl", dataset: { laneLabel: lane.id } }, h("span", { class: "jx-lbl-name" }, icon(lane.glyph), lane.label), lane.id === "time" ? null : count, lane.id === "time" ? null : bar));
   }
 
-  const rulerEl = h("div", { class: "jx-ruler" }, ticks, LANES.map((lane) => laneEls[lane.id]), h("i", { class: "jx-now" }));
+  const nowBar = h("i", { class: "jx-now", hidden: true });
+  const rulerEl = h("div", { class: "jx-ruler" }, ticks, LANES.map((lane) => laneEls[lane.id]), nowBar);
   const track = h("div", {
     class: "jx-track",
     style: {
@@ -364,7 +367,7 @@ function buildRuler() {
   const left = tape.scrollLeft;
   tape.replaceChildren(track);
   tape.scrollLeft = left;
-  ruler = { ...refs, labels };
+  ruler = { ...refs, labels, nowBar, doneline };
   buildMap();
 }
 
@@ -383,16 +386,28 @@ function buildMap() {
   });
 }
 
+function focusTarget(run) {
+  if (finite(run?.level)) return { level: run.level, label: `level ${run.level}` };
+  const stop = game?.stopById?.get(run?.areaId);
+  if (stop?.level) return { level: stop.level, label: stop.name };
+  const part = partForRun(game, run);
+  if (part) return { level: part.from, label: part.name };
+  return { level: null, label: null };
+}
+
 function updateRuler() {
   const run = snap.run;
-  const level = run.level ?? 1;
+  const level = finite(run.level) ? run.level : null;
   const { stateOf } = stepLists(snap);
   const visited = new Set(run.visitedAreas ?? []);
-  journey.style.setProperty("--at", level);
+  if (level != null) journey.style.setProperty("--at", level);
+  ruler.nowBar.hidden = level == null;
+  ruler.doneline.hidden = level == null;
 
   for (const { node, level: tickLevel } of ruler.ticks) {
-    setData(node, "when", tickLevel < level ? "past" : tickLevel === level ? "now" : "next");
-    node.toggleAttribute("data-xp", tickLevel >= run.safeRangeMin && tickLevel <= run.safeRangeMax);
+    setData(node, "when", level == null ? "next" : tickLevel < level ? "past" : tickLevel === level ? "now" : "next");
+    const inBand = level != null && finite(run.safeRangeMin) && finite(run.safeRangeMax) && tickLevel >= run.safeRangeMin && tickLevel <= run.safeRangeMax;
+    node.toggleAttribute("data-xp", inBand);
   }
   for (const { node, id } of ruler.areas) setData(node, "state", id === run.areaId ? "now" : visited.has(id) ? "done" : "next");
   const counts = { skills: [0, 0], items: [0, 0], passives: [0, 0] };
@@ -420,16 +435,19 @@ function updateRuler() {
     let kind = "next";
     let text = "-";
     let noteText = "";
-    if (l === level) {
+    if (level != null && l === level) {
       kind = "now";
       text = entry ? duration(entry.secs) : "now";
       noteText = entry ? "now" : "";
-    } else if (l < level) {
+    } else if (level != null && l < level) {
       kind = "past";
       text = entry?.done ? duration(entry.secs) : "-";
-    } else if (finite(run.xpPerHour) && run.xpPerHour > 0 && l < 100) {
+    } else if (level != null && finite(run.xpPerHour) && run.xpPerHour > 0 && l < 100) {
       text = `~${duration((needAt(l) / run.xpPerHour) * 3600)}`;
       noteText = "estimate";
+    } else if (entry?.done) {
+      kind = "past";
+      text = duration(entry.secs);
     }
     setData(node, "kind", kind);
     setText(time, text);
@@ -454,13 +472,13 @@ function syncView() {
   const map = $("jx-map");
   map.style.setProperty("--view-x", `${Math.max(0, (first - 1)).toFixed(2)}%`);
   map.style.setProperty("--view-w", `${Math.min(100, width).toFixed(2)}%`);
-  const level = snap?.run?.level ?? 1;
+  const target = focusTarget(snap?.run);
   const back = $("jx-back");
-  const hidden = level >= first - 0.5 && level <= first + width - 0.5;
+  const hidden = !target.label || (target.level >= first - 0.5 && target.level <= first + width - 0.5);
   back.hidden = hidden;
   if (!hidden) {
-    setText(back, `Back to level ${level}`);
-    back.dataset.side = level < first ? "left" : "right";
+    setText(back, `Back to ${target.label}`);
+    back.dataset.side = target.level < first ? "left" : "right";
   }
 }
 
@@ -475,7 +493,8 @@ function scrollToLevel(level, smooth) {
 function flushCenter() {
   if (!pendingCenter || !ruler || !tape.clientWidth) return;
   pendingCenter = false;
-  scrollToLevel(snap?.run?.level ?? 1, false);
+  const target = focusTarget(snap?.run);
+  if (target.level != null) scrollToLevel(target.level, false);
   syncView();
 }
 
@@ -499,48 +518,54 @@ function miniRow({ state, first, glyph, artKey, title, sub, away, detailSpec: sp
 }
 
 function awayNode(level, now) {
+  if (now == null) return h("span", { class: "jx-away" }, [`Lv ${level}`]);
   const gap = level - now;
   return h("span", { class: "jx-away" }, gap > 0 ? [num(gap), h("small", null, gap === 1 ? "level" : "levels")] : [`Lv ${level}`]);
 }
 
 function renderStage() {
   const run = snap.run;
-  const level = run.level ?? 1;
-  const part = partFor(game, level);
+  const level = finite(run.level) ? run.level : null;
+  const part = partForRun(game, run);
   const lists = stepLists(snap);
   const stop = game.stopById.get(run.areaId);
 
-  setText($("jx-level"), String(level));
-  const ctl = $("jx-lvl-ctl");
-  ctl.hidden = run.levelSource === "log";
+  setText($("jx-level"), level != null ? String(level) : "-");
+  $("jx-lvl-sync").hidden = run.levelSource !== "unknown";
+  $("jx-lvl-ctl").hidden = run.levelSource !== "manual";
   $("lvl-auto").hidden = run.levelSource !== "manual";
-  setText($("jx-part"), part ? `${part.name} · ${part.note}` : "Act");
+  setText($("jx-part"), part ? `${part.name} · ${part.note}` : run.hasRealEvents ? "Unknown act" : "Act");
   setText($("jx-zone"), run.areaName ?? (run.hasRealEvents ? "Unknown area" : "No area yet"));
 
-  const partIndex = Math.max(0, game.parts.indexOf(part));
+  const partIndex = part ? game.parts.indexOf(part) : -1;
   renderIf("pips", `${game.parts.length}:${partIndex}`, () => {
-    $("jx-pips").replaceChildren(...game.parts.map((entry, index) => h("i", { dataset: { when: index < partIndex ? "past" : index === partIndex ? "now" : "next" }, title: entry.name })));
+    $("jx-pips").replaceChildren(...game.parts.map((entry, index) => h("i", { dataset: { when: partIndex < 0 ? "next" : index < partIndex ? "past" : index === partIndex ? "now" : "next" }, title: entry.name })));
   });
   setText($("jx-pips-label"), part ? `${part.name} · ${partIndex + 1} of ${game.parts.length}` : "");
 
-  const needed = run.xpNeededInLevel || 0;
-  const have = run.projectedXpInLevel ?? 0;
-  const ratio = needed > 0 ? Math.min(1, Math.max(0, have / needed)) : 0;
-  setText($("jx-xp-text"), needed > 0 ? `${num(have)} / ${num(needed)}` : level >= 100 ? "Max level" : "-");
+  const needed = finite(run.xpNeededInLevel) ? run.xpNeededInLevel : 0;
+  const have = finite(run.projectedXpInLevel) ? run.projectedXpInLevel : null;
+  const ratio = needed > 0 && have != null ? Math.min(1, Math.max(0, have / needed)) : 0;
+  setText($("jx-xp-text"), level != null && level >= 100 ? "Max level" : needed > 0 && have != null ? `${num(have)} / ${num(needed)}` : "-");
   $("jx-xp-bar").style.setProperty("--p", ratio);
-  $("jx-xp-bar").setAttribute("aria-valuenow", String(Math.round(ratio * 100)));
-  setText($("jx-xph"), compact(run.xpPerHour));
+  if (needed > 0 && have != null) $("jx-xp-bar").setAttribute("aria-valuenow", String(Math.round(ratio * 100)));
+  else $("jx-xp-bar").removeAttribute("aria-valuenow");
+  setText($("jx-xph"), finite(run.xpPerHour) ? compact(run.xpPerHour) : "-");
   setText($("jx-ttl"), duration(run.ttlSecs));
-  setText($("jx-range"), finite(run.safeRangeMin) ? `${run.safeRangeMin} to ${run.safeRangeMax}` : "-");
-  const penalty = run.xpPenaltyPct ?? 100;
+  setText($("jx-range"), finite(run.safeRangeMin) && finite(run.safeRangeMax) ? `${run.safeRangeMin} to ${run.safeRangeMax}` : "-");
   const badge = $("jx-penalty");
-  setText(badge, `${penalty}% XP`);
-  setData(badge, "tone", penalty < 100 ? "pending" : "success");
-  setText($("jx-sess"), duration(run.sessionSecs));
-  setText($("jx-deaths"), String(run.deaths ?? 0));
+  if (finite(run.xpPenaltyPct)) {
+    setText(badge, `${run.xpPenaltyPct}% XP`);
+    setData(badge, "tone", run.xpPenaltyPct < 100 ? "pending" : "success");
+    badge.hidden = false;
+  } else {
+    badge.hidden = true;
+  }
+  setText($("jx-sess"), run.hasRealEvents ? duration(run.sessionSecs) : "-");
+  setText($("jx-deaths"), finite(run.deaths) ? String(run.deaths) : "-");
 
-  const used = lists.steps.filter((step) => step.kind === "skill" && lists.ticked.has(step.id) && step.level <= level);
-  renderIf("inuse", used.map((step) => step.id).join(), () => {
+  const used = lists.steps.filter((step) => step.kind === "skill" && lists.ticked.has(step.id) && (level == null || step.level <= level));
+  renderIf("inuse", `${level == null}:${used.map((step) => step.id).join()}`, () => {
     $("jx-inuse").replaceChildren(...(used.length ? used.slice(0, 10).map((step) => h("span", { title: step.title }, artTile(step.artKey, "bolt", "jx-ico", stepMeta(step)))) : [h("span", { class: "jx-faint" }, "None ticked yet")]));
   });
 
@@ -548,16 +573,19 @@ function renderStage() {
     $("jx-donow").replaceChildren(...lists.due.map((step) => miniRow({ state: "due", first: false, glyph: LANE_GLYPH[laneOf(step)], artKey: step.artKey, title: step.title, sub: `${step.label} · level ${step.level}`, away: awayNode(step.level, level), detailSpec: { type: "step", id: step.id }, step, ticked: false })));
   });
   setText($("jx-donow-n"), lists.due.length ? String(lists.due.length) : "");
+  setText($("jx-donow-none"), level == null && snap.activeBuild ? "Set your level to see due steps" : "Nothing due");
   $("jx-donow-none").hidden = lists.due.length > 0;
   $("jx-donow").hidden = lists.due.length === 0;
   $("jx-donow-box").toggleAttribute("data-empty", lists.due.length === 0);
   $("tick-all").hidden = lists.due.length === 0;
 
+  const stopFloor = stop?.level ?? (part ? Math.max(0, part.from - 1) : 0);
+  const minStopLevel = Math.max(level ?? 0, stopFloor);
   const upcoming = [
-    ...lists.upcoming.map((step) => ({ key: step.id, level: step.level, step })),
-    ...game.stops.filter((entry) => entry.level > level && !(run.visitedAreas ?? []).includes(entry.id)).map((entry) => ({ key: entry.id, level: entry.level, stop: entry })),
+    ...(level != null ? lists.upcoming.map((step) => ({ key: step.id, level: step.level, step })) : []),
+    ...game.stops.filter((entry) => entry.level > minStopLevel && !(run.visitedAreas ?? []).includes(entry.id)).map((entry) => ({ key: entry.id, level: entry.level, stop: entry })),
   ].sort((a, b) => a.level - b.level).slice(0, 3);
-  renderIf("next", `${level}:${upcoming.map((entry) => entry.key).join()}`, () => {
+  renderIf("next", `${level ?? "-"}:${minStopLevel}:${upcoming.map((entry) => entry.key).join()}`, () => {
     $("jx-next").replaceChildren(...upcoming.map((entry, index) => entry.step
       ? miniRow({ state: "next", first: index === 0, glyph: LANE_GLYPH[laneOf(entry.step)], artKey: entry.step.artKey, title: entry.step.title, sub: `${entry.step.label} · level ${entry.step.level}`, away: awayNode(entry.level, level), detailSpec: { type: "step", id: entry.step.id }, step: entry.step })
       : miniRow({ state: "next", first: index === 0, glyph: "place", artKey: entry.stop.artKey, title: entry.stop.name, sub: `${entry.stop.group} · level ${entry.stop.level}`, away: awayNode(entry.level, level), detailSpec: { type: "area", id: entry.stop.id } })));
@@ -565,14 +593,14 @@ function renderStage() {
   });
 
   const ticks = snap.progress?.tickedStepIds ?? [];
-  const recent = ticks.map((id) => lists.steps.find((step) => step.id === id)).filter((step) => step && step.level <= level).slice(-2).reverse();
-  renderIf("before", recent.map((step) => step.id).join(), () => {
+  const recent = ticks.map((id) => lists.steps.find((step) => step.id === id)).filter((step) => step && (level == null || step.level <= level)).slice(-2).reverse();
+  renderIf("before", `${level ?? "-"}:${recent.map((step) => step.id).join()}`, () => {
     $("jx-before").replaceChildren(...(recent.length
       ? recent.map((step) => miniRow({ state: "done", first: false, glyph: LANE_GLYPH[laneOf(step)], artKey: step.artKey, title: step.title, sub: `${step.label} · level ${step.level}`, away: awayNode(step.level, level), detailSpec: { type: "step", id: step.id }, step, ticked: true }))
       : [h("li", { class: "jx-none" }, "Nothing ticked yet")]));
   });
 
-  const atlasOn = level >= game.atlasFrom;
+  const atlasOn = (level != null && level >= game.atlasFrom) || (part != null && part.from >= game.atlasFrom);
   $("jx-atlas").hidden = !atlasOn;
   if (atlasOn) {
     const counts = snap.progress?.atlasCounts ?? {};
@@ -585,7 +613,7 @@ function renderStage() {
     });
   }
 
-  const key = stop?.artKey ?? part?.artKey ?? "zone-oldforest.webp";
+  const key = stop?.artKey ?? run.areaArtKey ?? part?.artKey ?? "zone-oldforest.webp";
   if (key !== posterKey) {
     posterKey = key;
     const poster = $("jx-poster");
@@ -599,9 +627,16 @@ function renderStage() {
   }
 
   const map = $("jx-map");
-  map.setAttribute("aria-valuenow", String(level));
-  map.style.setProperty("--at", level);
-  setText($("jx-map-level"), String(level));
+  $("jx-map-fill").hidden = level == null;
+  $("jx-map-now").hidden = level == null;
+  if (level != null) {
+    map.setAttribute("aria-valuenow", String(level));
+    map.style.setProperty("--at", level);
+    setText($("jx-map-level"), String(level));
+  } else {
+    map.removeAttribute("aria-valuenow");
+    setText($("jx-map-level"), "");
+  }
 }
 
 function renderChrome() {
@@ -794,7 +829,7 @@ function renderSettings() {
   status("st-data-health", true, health.artPackCount ? `${health.artPackCount} cached icons` : "No cached icons yet", "");
   $("st-official-art").checked = Boolean(settings.fetchOfficialArt);
   const pinned = snap.progress?.pinnedCharacter ?? null;
-  status("st-char-status", Boolean(pinned), `Locked to ${pinned}`, "Waiting for first level-up");
+  status("st-char-status", Boolean(pinned), `Locked to ${pinned}`, "Waiting for level-up or /whois");
   $("st-unpin").disabled = !pinned;
   $("st-watch").checked = Boolean(settings.watch);
   $("st-clip").checked = Boolean(settings.clipboardGrade);
@@ -871,13 +906,14 @@ function onState(next) {
   renderChrome();
   renderStage();
   updateRuler();
-  const level = next.run.level ?? 1;
-  if (level !== lastLevel) {
-    if (lastLevel !== null && !pendingCenter) {
-      if (tape.clientWidth) scrollToLevel(level, true);
+  const focus = focusTarget(next.run);
+  const focusKey = focus.level == null ? null : `${finite(next.run.level) ? "L" : "A"}:${focus.level}`;
+  if (focusKey && focusKey !== lastFocus) {
+    if (lastFocus !== null && !pendingCenter) {
+      if (tape.clientWidth) scrollToLevel(focus.level, true);
       else pendingCenter = true;
     }
-    lastLevel = level;
+    lastFocus = focusKey;
   }
   flushCenter();
   syncView();
@@ -919,10 +955,28 @@ function route() {
 function bindJourney() {
   $("tick-all").addEventListener("click", async () => applySnapshot(await call("tick_all_due")));
   const setLevel = async (level) => applySnapshot(await call("set_manual_level", { level }));
-  $("lvl-down").addEventListener("click", () => setLevel(Math.max(1, (snap?.run?.level ?? 1) - 1)));
-  $("lvl-up").addEventListener("click", () => setLevel(Math.min(100, (snap?.run?.level ?? 1) + 1)));
+  $("jx-lvl-sync").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const input = $("lvl-input");
+    const parsed = Number.parseInt(input.value.trim(), 10);
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 100) {
+      input.focus();
+      return;
+    }
+    input.value = "";
+    await setLevel(parsed);
+  });
+  $("lvl-down").addEventListener("click", () => {
+    if (finite(snap?.run?.level)) setLevel(Math.max(1, snap.run.level - 1));
+  });
+  $("lvl-up").addEventListener("click", () => {
+    if (finite(snap?.run?.level)) setLevel(Math.min(100, snap.run.level + 1));
+  });
   $("lvl-auto").addEventListener("click", () => setLevel(null));
-  $("jx-back").addEventListener("click", () => scrollToLevel(snap?.run?.level ?? 1, true));
+  $("jx-back").addEventListener("click", () => {
+    const target = focusTarget(snap?.run);
+    if (target.level != null) scrollToLevel(target.level, true);
+  });
 
   tape.addEventListener("wheel", (event) => {
     if (event.ctrlKey) return;
@@ -1049,7 +1103,7 @@ function bindSettings() {
   $("st-official-art").addEventListener("change", (event) => patchSettings({ fetchOfficialArt: event.target.checked }));
   $("st-unpin").addEventListener("click", async () => {
     applySnapshot(await call("set_pinned_character", { name: null }));
-    toast("Character lock cleared. The next level-up sets the tracked character.");
+    toast("Character lock cleared. Next level-up or /whois locks the character.");
   });
 
   let armed = 0;
@@ -1110,17 +1164,17 @@ async function boot() {
   buildOverlayView();
   bindVetting();
   route();
-  if (!window.__TAURI__?.core?.invoke) showError("The Tauri bridge is missing. Open Pathway through the desktop app.");
-  await tauriListen("pathway:state", onState);
-  await tauriListen("pathway:overlay", (cfg) => {
+  if (!window.__TAURI__?.core?.invoke) showError("The Tauri bridge is missing. Open Way of Exile through the desktop app.");
+  await tauriListen("wayofexile:state", onState);
+  await tauriListen("wayofexile:overlay", (cfg) => {
     overlayCfg = cfg;
     renderOverlay();
   });
-  await tauriListen("pathway:item-graded", (grade) => {
+  await tauriListen("wayofexile:item-graded", (grade) => {
     syncGrade(grade);
   });
-  await tauriListen("pathway:art-ready", onArtReady);
-  await tauriListen("pathway:updater", (status) => {
+  await tauriListen("wayofexile:art-ready", onArtReady);
+  await tauriListen("wayofexile:updater", (status) => {
     updater = status;
     renderUpdater();
   });

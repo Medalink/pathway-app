@@ -2363,39 +2363,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "pathway"
-version = "0.0.0-dev"
-dependencies = [
- "pathway-core",
- "serde_json",
-]
-
-[[package]]
-name = "pathway-app"
-version = "0.0.0-dev"
-dependencies = [
- "fleet-updater",
- "pathway-core",
- "reqwest",
- "rustls",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-updater",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "pathway-core"
-version = "0.0.0-dev"
-dependencies = [
- "roxmltree",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4192,6 +4159,39 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+]
+
+[[package]]
+name = "wayofexile"
+version = "0.0.0-dev"
+dependencies = [
+ "serde_json",
+ "wayofexile-core",
+]
+
+[[package]]
+name = "wayofexile-app"
+version = "0.0.0-dev"
+dependencies = [
+ "fleet-updater",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-updater",
+ "wayofexile-core",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "wayofexile-core"
+version = "0.0.0-dev"
+dependencies = [
+ "roxmltree",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

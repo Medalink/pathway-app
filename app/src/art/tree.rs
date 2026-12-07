@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use pathway_core::store;
 use serde::{Deserialize, Serialize};
+use wayofexile_core::store;
 
 use super::safe_name;
 

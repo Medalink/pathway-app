@@ -2,8 +2,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use pathway_core::{Workspace, client_log_path};
 use tauri::{AppHandle, Manager};
+use wayofexile_core::{Workspace, client_log_path};
 
 use crate::state;
 
@@ -62,9 +62,9 @@ mod windows_loop {
     use std::sync::atomic::Ordering;
     use std::time::{Duration, Instant};
 
-    use pathway_core::model::Settings;
-    use pathway_core::{Workspace, client_log_path};
     use tauri::{AppHandle, Manager};
+    use wayofexile_core::model::Settings;
+    use wayofexile_core::{Workspace, client_log_path};
     use windows_sys::Win32::Foundation::{
         FALSE, HANDLE, INVALID_HANDLE_VALUE, TRUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
     };

@@ -1,10 +1,10 @@
 [package]
-name = "pathway-core"
+name = "wayofexile-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "Pathway core engine for Path of Exile 2 log parsing, build loading, and session tracking"
+description = "Way of Exile core engine for Path of Exile 2 log parsing, build loading, and session tracking"
 
 [dependencies]
 roxmltree = "0.21"

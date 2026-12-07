@@ -46,6 +46,8 @@ pub struct Stop {
 pub struct Area {
     pub name: String,
     pub level: u8,
+    #[serde(default)]
+    pub act: u8,
     pub is_town: bool,
     pub is_hideout: bool,
     pub is_map: bool,
@@ -99,6 +101,8 @@ pub struct GameData {
     pub gem_by_name_lower: HashMap<String, String>,
     #[serde(skip)]
     gem_by_normalized_id: HashMap<String, String>,
+    #[serde(skip)]
+    bundled_zone_art: std::collections::HashSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -156,6 +160,14 @@ impl GameData {
                 .entry(normalize_gem_id(id))
                 .or_insert_with(|| id.clone());
         }
+        for key in self
+            .parts
+            .iter()
+            .filter_map(|part| part.art_key.as_deref())
+            .chain(self.stops.iter().filter_map(|stop| stop.art_key.as_deref()))
+        {
+            self.bundled_zone_art.insert(key.to_owned());
+        }
         self
     }
 
@@ -191,6 +203,33 @@ impl GameData {
         self.areas
             .get(id)
             .is_some_and(|area| area.is_town || area.is_hideout)
+    }
+
+    pub fn part_name_for_area(&self, id: &str) -> Option<&'static str> {
+        if matches!(id, "CharacterSelect" | "NULL" | "G_login") || id.contains("Hideout") {
+            return None;
+        }
+        let area = self.areas.get(id)?;
+        if area.is_hideout || (area.level == 0 && !area.is_town && !area.is_map) {
+            return None;
+        }
+        if area.is_map || area.act == 10 || area.level >= 65 {
+            return Some("Maps");
+        }
+        match area.act {
+            1 => Some("Act 1"),
+            2 => Some("Act 2"),
+            3 => Some("Act 3"),
+            4 => Some("Act 4"),
+            6 => Some("Interlude"),
+            _ => None,
+        }
+    }
+
+    pub fn area_art_key(&self, id: &str) -> Option<&str> {
+        let area = self.areas.get(id)?;
+        let key = area.art_key.as_deref()?;
+        self.bundled_zone_art.contains(key).then_some(key)
     }
 
     pub fn gem_by_id(&self, id: &str) -> Option<&Gem> {

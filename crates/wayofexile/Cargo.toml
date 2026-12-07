@@ -1,13 +1,13 @@
 [package]
-name = "pathway"
+name = "wayofexile"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "Pathway headless CLI for Path of Exile 2"
+description = "Way of Exile headless CLI for Path of Exile 2"
 
 [dependencies]
-pathway-core = { path = "../pathway-core" }
+wayofexile-core = { path = "../wayofexile-core" }
 serde_json = "1"
 
 [lints]
