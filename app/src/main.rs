@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod art;
 mod clipboard;
 mod commands;
 mod home;
@@ -105,6 +106,8 @@ fn main() {
             commands::set_overlay_edit_mode,
             commands::export_vetting_report,
             commands::read_local_art,
+            commands::resolve_art,
+            commands::read_art_sheet,
             commands::update_info,
             commands::update_check,
             commands::update_set_track,
@@ -122,6 +125,7 @@ fn main() {
             best_effort(overlay::apply(app.handle(), &overlay_config));
             watch::start(app.handle().clone());
             clipboard::start(app.handle().clone());
+            art::start(app.handle().clone());
             updater::spawn(app.handle().clone());
             Ok(())
         })

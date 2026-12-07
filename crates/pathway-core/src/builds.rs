@@ -271,21 +271,44 @@ fn passive_plan_level(index: usize, total: usize, cap: u32) -> u8 {
     clamp_level(u32::try_from(level).unwrap_or(cap))
 }
 
+fn art_slug(prefix: &str, name: &str, ext: &str) -> Option<String> {
+    let mut slug = String::new();
+    let mut dash = false;
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() {
+            if dash && !slug.is_empty() {
+                slug.push('-');
+            }
+            slug.push(ch.to_ascii_lowercase());
+            dash = false;
+        } else {
+            dash = true;
+        }
+    }
+    (!slug.is_empty()).then(|| format!("{prefix}-{slug}.{ext}"))
+}
+
 fn gem_ref(game: &GameData, id: Option<&str>, name: Option<&str>) -> SupportGemRef {
     let gem: Option<&Gem> = id
         .and_then(|gem_id| game.gem_by_id(gem_id))
         .or_else(|| name.and_then(|gem_name| game.gem_by_name(gem_name)));
     match gem {
         Some(found) => SupportGemRef {
+            art_key: found
+                .art_key
+                .clone()
+                .or_else(|| art_slug("gem", &found.name, "png")),
             name: found.name.clone(),
-            art_key: found.art_key.clone(),
         },
-        None => SupportGemRef {
-            name: name
+        None => {
+            let display = name
                 .map(str::to_owned)
-                .unwrap_or_else(|| humanize_gem_id(id.unwrap_or_default())),
-            art_key: None,
-        },
+                .unwrap_or_else(|| humanize_gem_id(id.unwrap_or_default()));
+            SupportGemRef {
+                art_key: art_slug("gem", &display, "png"),
+                name: display,
+            }
+        }
     }
 }
 
@@ -318,12 +341,17 @@ fn skill_step(
         supports,
         mods: Vec::new(),
         passive_id: None,
+        passive_graph_id: None,
         auto_ticked: false,
     }
 }
 
 fn item_step(game: &GameData, index: usize, draft: ItemDraft) -> BuildStep {
     let base = game.base_items.get(&draft.title);
+    let art_key = draft
+        .art_key
+        .or_else(|| base.and_then(|item| item.art_key.clone()))
+        .or_else(|| art_slug("item", &draft.title, "png"));
     BuildStep {
         id: format!("item-{index}"),
         kind: StepKind::Item,
@@ -335,12 +363,11 @@ fn item_step(game: &GameData, index: usize, draft: ItemDraft) -> BuildStep {
         } else {
             draft.sub
         },
-        art_key: draft
-            .art_key
-            .or_else(|| base.and_then(|item| item.art_key.clone())),
+        art_key,
         supports: Vec::new(),
         mods: draft.mods,
         passive_id: None,
+        passive_graph_id: None,
         auto_ticked: false,
     }
 }
@@ -392,10 +419,14 @@ impl PassivePlan<'_> {
             level,
             title: passive.name.clone(),
             sub,
-            art_key: passive.art_key.clone(),
+            art_key: passive
+                .art_key
+                .clone()
+                .or_else(|| art_slug("pas", passive_id, "png")),
             supports: Vec::new(),
             mods: Vec::new(),
             passive_id: Some(passive_id.to_owned()),
+            passive_graph_id: Some(passive.graph_id),
             auto_ticked: false,
         })
     }
@@ -543,8 +574,10 @@ fn load_planner(
             name,
             author,
             format: BuildFormat::Build,
+            ascendancy_art_key: game
+                .ascendancy_art_key(&ascendancy_id)
+                .or_else(|| art_slug("asc", &ascendancy, "webp")),
             ascendancy,
-            ascendancy_art_key: game.ascendancy_art_key(&ascendancy_id),
             steps,
         },
     })
@@ -837,8 +870,10 @@ fn load_pob(
             name,
             author: String::new(),
             format: BuildFormat::Pob2,
+            ascendancy_art_key: game
+                .ascendancy_art_key(&art_id)
+                .or_else(|| art_slug("asc", &ascendancy, "webp")),
             ascendancy,
-            ascendancy_art_key: game.ascendancy_art_key(&art_id),
             steps,
         },
     })

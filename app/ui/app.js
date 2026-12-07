@@ -39,13 +39,15 @@ let overlayCfg = null;
 let updater = null;
 let gamePending = false;
 let builtKey = "";
-let lastArtCount = null;
+let portraitSig = "";
 let lastLevel = null;
 let pendingCenter = true;
 let posterKey = null;
 let detailSpec = null;
 const sigs = new Map();
 const artCache = new Map();
+const sheetCache = new Map();
+const tileInfo = new WeakMap();
 const graders = [];
 let lastGradeSig = "";
 let ruler = null;
@@ -68,25 +70,115 @@ async function call(cmd, args) {
   }
 }
 
-function loadArt(key) {
-  if (!key) return Promise.resolve(null);
-  if (!artCache.has(key)) {
-    artCache.set(key, tauriInvoke("read_local_art", { key }).then((url) => (typeof url === "string" && url ? url : null), () => null));
+const stepMeta = (step) => ({ passiveGraphId: step.passiveGraphId ?? null, title: step.title });
+
+function loadSheet(sheet) {
+  if (!sheetCache.has(sheet)) {
+    const loaded = tauriInvoke("read_art_sheet", { sheet }).then(
+      (url) => new Promise((resolve) => {
+        if (typeof url !== "string" || !url) return resolve(null);
+        const image = new Image();
+        image.onload = () => resolve(image);
+        image.onerror = () => resolve(null);
+        image.src = url;
+      }),
+      () => null,
+    );
+    sheetCache.set(sheet, loaded);
+    loaded.then((image) => {
+      if (!image && sheetCache.get(sheet) === loaded) sheetCache.delete(sheet);
+    });
   }
+  return sheetCache.get(sheet);
+}
+
+async function cropSprite({ sheet, x, y, w, h: height }, size) {
+  const image = await loadSheet(sheet);
+  if (!image) return null;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext("2d");
+  if (!context) return null;
+  context.imageSmoothingQuality = "high";
+  context.drawImage(image, x, y, w, height, 0, 0, size, size);
+  const url = canvas.toDataURL("image/png");
+  if (sheet.startsWith("background-")) sheetCache.delete(sheet);
+  return url;
+}
+
+async function resolveArt(key, meta) {
+  let asset = null;
+  try {
+    asset = await tauriInvoke("resolve_art", {
+      key,
+      passiveGraphId: meta?.passiveGraphId ?? null,
+      title: meta?.title ?? null,
+      ascendancy: meta?.ascendancy ?? null,
+    });
+  } catch {
+    return null;
+  }
+  if (asset?.kind === "dataUrl" && asset.url) return asset.url;
+  if (asset?.kind === "sprite") return cropSprite(asset, meta?.ascendancy || key.startsWith("asc-") ? 256 : 64);
+  return null;
+}
+
+function loadArt(key, meta) {
+  if (!key) return Promise.resolve(null);
+  if (key.startsWith("zone-")) return Promise.resolve(`art/zones/${key}`);
+  if (!artCache.has(key)) artCache.set(key, resolveArt(key, meta));
   return artCache.get(key);
 }
 
-function artTile(key, glyph, cls) {
+function fillTile(tile) {
+  const info = tileInfo.get(tile);
+  if (!info) return;
+  loadArt(info.key, info.meta).then((url) => {
+    if (!url || !tile.isConnected) return;
+    const img = h("img", { class: info.cls, alt: "", src: url, dataset: { artKey: info.key } });
+    img.addEventListener("error", () => img.replaceWith(tile), { once: true });
+    tile.replaceWith(img);
+  });
+}
+
+function artTile(key, glyph, cls, meta) {
   const tile = h("span", { class: `${cls} jx-noart` }, icon(glyph));
   if (key) {
-    loadArt(key).then((url) => {
-      if (!url || !tile.isConnected) return;
-      const img = h("img", { class: cls, alt: "", src: url });
-      img.addEventListener("error", () => img.replaceWith(tile), { once: true });
-      tile.replaceWith(img);
-    });
+    tile.dataset.artKey = key;
+    tileInfo.set(tile, { key, cls, meta });
+    fillTile(tile);
   }
   return tile;
+}
+
+function onArtReady(event) {
+  if (event?.kind === "item" && event.key) {
+    artCache.delete(event.key);
+    for (const tile of document.querySelectorAll(`.jx-noart[data-art-key="${CSS.escape(event.key)}"]`)) fillTile(tile);
+  } else if (event?.kind === "tree") {
+    for (const key of [...artCache.keys()]) if (key.startsWith("pas-") || key.startsWith("asc-")) artCache.delete(key);
+    sheetCache.clear();
+    for (const tile of document.querySelectorAll('.jx-noart[data-art-key^="pas-"], .jx-noart[data-art-key^="asc-"]')) fillTile(tile);
+    renderPortrait(true);
+  }
+}
+
+function renderPortrait(force) {
+  const build = snap?.activeBuild;
+  const key = build?.ascendancyArtKey ?? null;
+  const sig = key ? `${key}|${build.ascendancy}` : "";
+  if (!force && sig === portraitSig) return;
+  portraitSig = sig;
+  const slot = $("build-btn-art");
+  slot.hidden = true;
+  if (!key) return;
+  loadArt(key, { ascendancy: build.ascendancy }).then((url) => {
+    if (portraitSig === sig && url) {
+      slot.src = url;
+      slot.hidden = false;
+    }
+  });
 }
 
 function renderIf(key, sig, render) {
@@ -146,7 +238,7 @@ function fillDetail() {
   }
   const step = snap?.activeBuild?.steps?.find((entry) => entry.id === detailSpec.id);
   if (!step) return;
-  const supports = (step.supports ?? []).map((support) => h("li", { class: "jx-detail-support" }, artTile(support.artKey, "bolt", "jx-ico jx-ico-sm"), support.name));
+  const supports = (step.supports ?? []).map((support) => h("li", { class: "jx-detail-support" }, artTile(support.artKey, "bolt", "jx-ico jx-ico-sm", { title: support.name }), support.name));
   const mods = (step.mods ?? []).map((mod) => h("li", null, mod));
   detail.replaceChildren(
     h("h3", null, step.title),
@@ -221,7 +313,7 @@ function buildRuler() {
         const node = h(
           "div",
           { class: "jx-step", dataset: { step: step.id, state: "next" } },
-          h("button", { class: "jx-hit jx-stepbtn", type: "button", title: step.title, onclick: (event) => showDetail({ type: "step", id: step.id }, event.currentTarget) }, artTile(step.artKey, LANE_GLYPH[laneId], "jx-ico"), h("b", { class: "jx-sname", id: nameId }, step.title)),
+          h("button", { class: "jx-hit jx-stepbtn", type: "button", title: step.title, onclick: (event) => showDetail({ type: "step", id: step.id }, event.currentTarget) }, artTile(step.artKey, LANE_GLYPH[laneId], "jx-ico", stepMeta(step)), h("b", { class: "jx-sname", id: nameId }, step.title)),
           h("label", { class: "jx-cb" }, input, mark),
         );
         refs.steps.push({ node, step, mark, input });
@@ -388,6 +480,7 @@ function flushCenter() {
 }
 
 function miniRow({ state, first, glyph, artKey, title, sub, away, detailSpec: spec, step, ticked }) {
+  const meta = step ? stepMeta(step) : { title };
   const lead = step && state !== "next"
     ? (() => {
         const input = h("input", { class: "jx-cb-input", type: "checkbox", "aria-label": `Tick ${title}`, onchange: () => tickStep(step.id, input.checked) });
@@ -398,7 +491,7 @@ function miniRow({ state, first, glyph, artKey, title, sub, away, detailSpec: sp
   const main = h(
     "button",
     { class: "jx-hit jx-mainbtn", type: "button", onclick: (event) => spec && showDetail(spec, event.currentTarget) },
-    artTile(artKey, glyph, "jx-ico"),
+    artTile(artKey, glyph, "jx-ico", meta),
     h("span", { class: "jx-txt" }, h("b", null, title), h("span", null, sub)),
     away,
   );
@@ -448,7 +541,7 @@ function renderStage() {
 
   const used = lists.steps.filter((step) => step.kind === "skill" && lists.ticked.has(step.id) && step.level <= level);
   renderIf("inuse", used.map((step) => step.id).join(), () => {
-    $("jx-inuse").replaceChildren(...(used.length ? used.slice(0, 10).map((step) => h("span", { title: step.title }, artTile(step.artKey, "bolt", "jx-ico"))) : [h("span", { class: "jx-faint" }, "None ticked yet")]));
+    $("jx-inuse").replaceChildren(...(used.length ? used.slice(0, 10).map((step) => h("span", { title: step.title }, artTile(step.artKey, "bolt", "jx-ico", stepMeta(step)))) : [h("span", { class: "jx-faint" }, "None ticked yet")]));
   });
 
   renderIf("donow", lists.due.map((step) => `${step.id}`).join(), () => {
@@ -492,7 +585,7 @@ function renderStage() {
     });
   }
 
-  const key = stop?.artKey ?? null;
+  const key = stop?.artKey ?? part?.artKey ?? "zone-oldforest.webp";
   if (key !== posterKey) {
     posterKey = key;
     const poster = $("jx-poster");
@@ -524,6 +617,7 @@ function renderChrome() {
   const build = snap.activeBuild;
   setText($("build-btn-name"), build?.name ?? "No build selected");
   setText($("build-btn-sub"), build ? [build.author, build.ascendancy].filter(Boolean).join(" · ") : "Choose a build");
+  renderPortrait(false);
   setText($("sb-build"), run.buildLoadedName ?? (build ? "selected" : "none"));
   setText($("sb-filter"), run.filterLoadedId ? `${run.filterLoadedId}${run.filterLoadedOk === false ? " (failed)" : ""}` : "none");
   const log = run.recentLog ?? [];
@@ -697,7 +791,8 @@ function renderSettings() {
   status("st-docs-health", health.configIniFound, "poe2_production_Config.ini found", "poe2_production_Config.ini not found");
   status("st-dialogue-health", health.dialogueToChatOn, "output_all_dialogue_to_chat is on", "output_all_dialogue_to_chat is off");
   status("st-pob-health", health.pobCount > 0, `${health.pobCount} PoB2 builds found`, "No PoB2 builds found");
-  status("st-data-health", true, health.artPackCount ? `${health.artPackCount} local art files` : "No local art pack", "");
+  status("st-data-health", true, health.artPackCount ? `${health.artPackCount} cached icons` : "No cached icons yet", "");
+  $("st-official-art").checked = Boolean(settings.fetchOfficialArt);
   const pinned = snap.progress?.pinnedCharacter ?? null;
   status("st-char-status", Boolean(pinned), `Locked to ${pinned}`, "Waiting for first level-up");
   $("st-unpin").disabled = !pinned;
@@ -767,15 +862,7 @@ function onState(next) {
     renderUpdater();
     return;
   }
-  const art = next.health.artPackCount;
-  if (lastArtCount !== null && art !== lastArtCount) {
-    artCache.clear();
-    builtKey = "";
-    posterKey = null;
-    sigs.clear();
-  }
-  lastArtCount = art;
-  const key = `${game.patch}|${(next.activeBuild?.steps ?? []).map((step) => step.id).join()}|${art}`;
+  const key = `${game.patch}|${(next.activeBuild?.steps ?? []).map((step) => step.id).join()}`;
   if (key !== builtKey) {
     builtKey = key;
     buildRuler();
@@ -959,6 +1046,7 @@ function bindSettings() {
   });
   $("st-watch").addEventListener("change", (event) => patchSettings({ watch: event.target.checked }));
   $("st-clip").addEventListener("change", (event) => patchSettings({ clipboardGrade: event.target.checked }));
+  $("st-official-art").addEventListener("change", (event) => patchSettings({ fetchOfficialArt: event.target.checked }));
   $("st-unpin").addEventListener("click", async () => {
     applySnapshot(await call("set_pinned_character", { name: null }));
     toast("Character lock cleared. The next level-up sets the tracked character.");
@@ -1031,6 +1119,7 @@ async function boot() {
   await tauriListen("pathway:item-graded", (grade) => {
     syncGrade(grade);
   });
+  await tauriListen("pathway:art-ready", onArtReady);
   await tauriListen("pathway:updater", (status) => {
     updater = status;
     renderUpdater();

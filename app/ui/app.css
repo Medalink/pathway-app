@@ -4,8 +4,9 @@ body { margin: 0; background: var(--sd-canvas); overflow: hidden; }
 .jx-top { display: flex; align-items: center; gap: var(--sd-space-block); padding: 8px 20px; background: var(--sd-tone-0); min-inline-size: 0; }
 .jx-brand { font-size: var(--text-2xs); font-weight: var(--font-weight-semibold); letter-spacing: 0.24em; text-transform: uppercase; }
 .jx-nav { flex: none; }
-.jx-buildbtn { display: grid; grid-template-columns: auto auto; column-gap: 10px; align-items: baseline; padding: 8px 12px; border: 0; border-radius: 4px; background: var(--sd-tone-2); color: var(--sd-fg); font: inherit; font-size: var(--text-2xs); cursor: pointer; flex: 0 1 auto; min-inline-size: 9rem; white-space: nowrap; overflow: hidden; }
+.jx-buildbtn { display: grid; grid-auto-flow: column; grid-auto-columns: auto; column-gap: 10px; align-items: baseline; padding: 8px 12px; border: 0; border-radius: 4px; background: var(--sd-tone-2); color: var(--sd-fg); font: inherit; font-size: var(--text-2xs); cursor: pointer; flex: 0 1 auto; min-inline-size: 9rem; white-space: nowrap; overflow: hidden; }
 .jx-buildbtn b { overflow: hidden; text-overflow: ellipsis; }
+.jx-buildart { inline-size: 28px; block-size: 28px; margin-block: -6px; align-self: center; border-radius: 6px; object-fit: cover; }
 @media (hover: hover) { .jx-buildbtn:hover { background: var(--sd-overlay); } }
 .jx-buildbtn span { color: var(--sd-fg-muted); }
 .jx-metrics { display: flex; gap: var(--sd-space-item); font-size: var(--text-2xs); color: var(--sd-fg-muted); white-space: nowrap; }
@@ -36,7 +37,7 @@ body { margin: 0; background: var(--sd-canvas); overflow: hidden; }
 
 .jx-stage { position: relative; overflow: hidden auto; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 14px; padding: 16px 20px; background: var(--sd-tone-0); min-inline-size: 0; scrollbar-width: thin; }
 .jx-stage:focus-visible { outline: 2px solid var(--sd-accent); outline-offset: -2px; }
-.jx-poster { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: cover; object-position: center 35%; filter: brightness(0.4); pointer-events: none; }
+.jx-poster { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: cover; object-position: center 35%; filter: brightness(0.62); pointer-events: none; }
 .jx-poster[hidden] { display: none; }
 .jx-hero, .jx-lists { position: relative; min-inline-size: 0; }
 .jx-hero { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px 18px; align-content: start; }
@@ -126,7 +127,7 @@ body { margin: 0; background: var(--sd-canvas); overflow: hidden; }
 .jx-map { position: relative; block-size: 72px; background: var(--sd-tone-0); cursor: pointer; touch-action: none; user-select: none; overflow: hidden; }
 .jx-map-part { position: absolute; inset-block: 0; inset-inline-start: calc((var(--l) - 1) * 1%); inline-size: calc(var(--span) * 1%); padding: 6px 12px 0; display: flex; flex-direction: column; align-items: flex-start; gap: 0; overflow: hidden; white-space: nowrap; }
 .jx-map-part[data-alt="1"] { background: var(--sd-tone-1); }
-.jx-map-part img { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: cover; object-position: center 30%; filter: brightness(0.55); }
+.jx-map-part img { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: cover; object-position: center 30%; filter: brightness(0.78); }
 .jx-map-part b, .jx-map-part span { position: relative; text-shadow: 0 1px 2px var(--sd-canvas); }
 .jx-map-part b { font-size: var(--text-base); font-weight: var(--font-weight-semibold); }
 .jx-map-part span { font-family: var(--sd-font-mono); font-size: var(--text-2xs); color: var(--sd-fg); }

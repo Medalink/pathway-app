@@ -87,6 +87,26 @@ fn valid_art_key(key: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
 }
 
+fn count_image_files(dir: &Path) -> u32 {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .filter_map(std::result::Result::ok)
+        .filter(|entry| {
+            entry.file_type().is_ok_and(|kind| !kind.is_dir())
+                && entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| art_mime(name).is_some())
+        })
+        .count() as u32
+}
+
+fn count_art_files(dir: &Path) -> u32 {
+    count_image_files(dir).saturating_add(count_image_files(&dir.join("items")))
+}
+
 impl Workspace {
     pub fn open(data_dir: impl Into<PathBuf>) -> Result<Self> {
         let dir = data_dir.into();
@@ -306,12 +326,7 @@ impl Workspace {
             .unwrap_or_default();
         let state: TailState =
             store::read_json_or_default(&self.paths.tail_state()).unwrap_or_default();
-        let art_pack_count = fs::read_dir(self.paths.art_dir()).map_or(0, |entries| {
-            entries
-                .filter_map(|entry| entry.ok().map(|item| item.path()))
-                .filter(|path| art_mime(&path.to_string_lossy()).is_some())
-                .count()
-        });
+        let art_pack_count = count_art_files(&self.paths.art_dir());
         let count_of = |format: BuildFormat| {
             builds.iter().filter(|build| build.format == format).count() as u32
         };
@@ -322,7 +337,7 @@ impl Workspace {
             config_ini_found: ini.found,
             build_count: count_of(BuildFormat::Build),
             pob_count: count_of(BuildFormat::Pob2),
-            art_pack_count: art_pack_count as u32,
+            art_pack_count,
             watching: settings.watch && client_log_found,
             last_read_ts_ms: state.last_line_ts,
         }
@@ -501,17 +516,35 @@ impl Workspace {
         Ok(path)
     }
 
+    pub fn read_art_sheet(&self, sheet: &str) -> Result<Option<String>> {
+        let Some(mime) = art_mime(sheet)
+            .filter(|mime| valid_art_key(sheet) && matches!(*mime, "image/webp" | "image/png"))
+        else {
+            return Ok(None);
+        };
+        let path = self.paths.art_dir().join("ggg").join(sheet);
+        if !fs::metadata(&path).is_ok_and(|meta| meta.is_file() && meta.len() <= MAX_ART_BYTES) {
+            return Ok(None);
+        }
+        let bytes =
+            fs::read(&path).map_err(|err| Error::io(format!("reading {}", path.display()), err))?;
+        Ok(Some(format!(
+            "data:{mime};base64,{}",
+            base64_encode(&bytes)
+        )))
+    }
+
     pub fn read_local_art(&self, key: &str) -> Result<Option<String>> {
         let Some(mime) = art_mime(key).filter(|_| valid_art_key(key)) else {
             return Ok(None);
         };
-        let path = self.paths.art_dir().join(key);
-        let Ok(meta) = fs::metadata(&path) else {
+        let root = self.paths.art_dir();
+        let candidates = [root.join(key), root.join("items").join(key)];
+        let Some(path) = candidates.into_iter().find(|candidate| {
+            fs::metadata(candidate).is_ok_and(|meta| meta.is_file() && meta.len() <= MAX_ART_BYTES)
+        }) else {
             return Ok(None);
         };
-        if !meta.is_file() || meta.len() > MAX_ART_BYTES {
-            return Ok(None);
-        }
         let bytes =
             fs::read(&path).map_err(|err| Error::io(format!("reading {}", path.display()), err))?;
         Ok(Some(format!(

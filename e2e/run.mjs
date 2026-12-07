@@ -442,6 +442,78 @@ function mockFeed() {
   return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve({ server, requests, base: `http://127.0.0.1:${server.address().port}` })));
 }
 
+const TINY_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAACXBIWXMAAAABAAAAAQBPJcTWAAAAI0lEQVR4nGPcX2fHQApgIUk1w6gG4gALkergYFQDMYDkUAIA6HcBuRnKRLkAAAAASUVORK5CYII=", "base64");
+const TINY_WEBP = Buffer.from("UklGRh4AAABXRUJQVlA4TBEAAAAvD8ADAAdQwAI1uP+BiOh/AAA=", "base64");
+const ART_PASSIVES = [
+  [32151, "Crystalline Resistance"],
+  [25482, "Beef"],
+  [58397, "Proficiency"],
+  [5332, "Crystallised Immunities"],
+];
+const ART_GEMS = ["Ice Nova", "Molten Crash", "Chance to Freeze I"];
+const artSlug = (text) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+const artFrame = (keys) => ({ frames: Object.fromEntries(keys.map((key) => [key, { frame: { x: 0, y: 0, w: 16, h: 16 } }])), meta: { scale: "0.5", size: { w: 16, h: 16 } } });
+
+function mockArtServer() {
+  const requests = [];
+  const searches = [];
+  const server = http.createServer((request, response) => {
+    const url = new URL(request.url ?? "/", "http://mock");
+    requests.push(`${request.method} ${url.pathname}`);
+    const json = (value) => {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify(value));
+    };
+    const bytes = (type, body) => {
+      response.writeHead(200, { "content-type": type });
+      response.end(body);
+    };
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const icon = (name) => `${origin}/cdn/gen/image/mock/${artSlug(name)}.png`;
+    const iconPath = (node) => `Art/2DArt/SkillIcons/passives/mock/${node}.png`;
+    const route = url.pathname;
+    if (route === "/tree/data.json") {
+      const nodes = Object.fromEntries(ART_PASSIVES.map(([skill, name]) => [String(skill), { id: `n${skill}`, skill, name, icon: iconPath(skill), isNotable: true }]));
+      const ascendancies = [{ id: "Titan", name: "Titan" }, null, { id: "Smith of Kitava", name: "Smith of Kitava" }];
+      return json({ nodes, classes: [{ name: "Warrior", ascendancies }] });
+    }
+    if (route === "/tree/assets/skills.json") return json(artFrame(ART_PASSIVES.map(([skill]) => `notableActive:${iconPath(skill)}`)));
+    if (route === "/tree/assets/skills.webp" || route === "/tree/assets/background-warrior.webp") return bytes("image/webp", TINY_WEBP);
+    if (route === "/tree/assets/background-warrior.json") return json(artFrame(["classWarrior:Class0", "classWarrior:Class1", "classWarrior:Class2", "classWarrior:Class3"]));
+    if (route === "/trade/api/trade2/data/static") return json({ result: [{ id: "Currency", entries: [{ id: "wisdom", text: "Scroll of Wisdom", image: "/gen/image/mock/wisdom.png" }] }] });
+    if (route === "/trade/api/trade2/data/items") {
+      return json({
+        result: [
+          { id: "gem", entries: ART_GEMS.map((type) => ({ type })) },
+          { id: "weapon", entries: [{ type: "Rattling Sceptre" }, { type: "Rattling Sceptre", name: "The Dark Defiler", flags: { unique: true } }] },
+        ],
+      });
+    }
+    if (route === "/trade/api/trade2/search/poe2/Standard" && request.method === "POST") {
+      let body = "";
+      request.on("data", (chunk) => (body += chunk));
+      request.on("end", () => {
+        const query = JSON.parse(body).query ?? {};
+        searches.push(query);
+        json({ id: "mock-search", result: [Buffer.from(query.name ?? query.type ?? "").toString("hex")] });
+      });
+      return undefined;
+    }
+    if (route.startsWith("/trade/api/trade2/fetch/")) {
+      const name = Buffer.from(route.split("/").pop(), "hex").toString("utf8");
+      return json({ result: [{ id: route.split("/").pop(), item: { icon: icon(name) } }] });
+    }
+    if (route.startsWith("/cdn/gen/image/mock/")) return bytes("image/png", TINY_PNG);
+    response.writeHead(404);
+    response.end();
+    return undefined;
+  });
+  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    resolve({ server, requests, searches, env: { PATHWAY_ART_TREE_BASE: `${base}/tree`, PATHWAY_ART_TRADE_BASE: `${base}/trade`, PATHWAY_ART_CDN_BASE: `${base}/cdn` } });
+  }));
+}
+
 const text = (selector) => `document.querySelector(${js(selector)})?.textContent.trim()`;
 const count = (selector) => `document.querySelectorAll(${js(selector)}).length`;
 const click = (selector) => `(() => { document.querySelector(${js(selector)}).click(); return true; })()`;
@@ -453,6 +525,7 @@ async function appLane(ctx) {
   fs.mkdirSync(home, { recursive: true });
   fs.writeFileSync(path.join(home, "settings.json"), JSON.stringify({ gameDir: fx.game, docsDir: fx.docs, pobDir: fx.pob, watch: true, track: "beta" }));
   const feed = await mockFeed();
+  const art = await mockArtServer();
   let app = null;
   const shot = async (name) => {
     if (ctx.shots) await app.screenshot(path.join(ctx.shots, `${name}.png`));
@@ -473,7 +546,7 @@ async function appLane(ctx) {
   try {
     await check("app: the real app starts on a hidden desktop and its page loads", async () => {
       try {
-        app = await launch({ exe: ctx.appExe, home, env: { PATHWAY_UPDATE_BASE: feed.base } });
+        app = await launch({ exe: ctx.appExe, home, env: { PATHWAY_UPDATE_BASE: feed.base, ...art.env } });
       } catch (error) {
         if (error.launcherExit === EXIT_WINDOW_ON_ACTIVE_DESKTOP) windowLeak = true;
         const startup = path.join(home, "startup-error.txt");
@@ -511,6 +584,40 @@ async function appLane(ctx) {
       expectEqual("broken images", await app.evaluate(`[...document.images].filter((i) => i.getAttribute("src") && i.complete && i.naturalWidth === 0).map((i) => i.getAttribute("src").slice(0, 60))`), []);
       await noBanner("journey");
       noProblems("journey");
+    });
+
+    await check("app: bundled zone art and cached official icons show in Journey with no broken images", async () => {
+      const loaded = (selector) => `(() => { const nodes = [...document.querySelectorAll(${js(selector)})]; return nodes.length > 0 && nodes.every((i) => i.complete && i.naturalWidth > 0); })()`;
+      await app.until(loaded("#jx-poster:not([hidden])"), "the Journey poster loads");
+      expectTrue("the poster is bundled zone art", /art\/zones\/zone-[a-z0-9]+\.webp$/.test(await app.evaluate(`document.getElementById("jx-poster").getAttribute("src")`)));
+      await app.until(loaded(".jx-map-part img"), "the act map thumbnails load");
+      await app.until(loaded("img.jx-areaart"), "the area art loads");
+      const ggg = path.join(home, "art", "ggg");
+      const items = path.join(home, "art", "items");
+      for (const name of ["skills.webp", "skills.json", "tree-index.json", "background-warrior.webp", "background-warrior.json", "trade-static.json", "trade-items.json", "url-index.json", "patch.txt"]) {
+        await waitFile(() => fs.existsSync(path.join(ggg, name)), `${name} is cached under art/ggg`, 20_000);
+      }
+      for (const name of ["gem-ice-nova.png", "item-rattling-sceptre.png"]) {
+        await waitFile(() => fs.existsSync(path.join(items, name)), `${name} is cached under art/items`, 20_000);
+      }
+      const tileLoaded = (lane, title) => `(() => { const step = [...document.querySelectorAll('[data-lane="${lane}"] .jx-step')].find((s) => s.querySelector(".jx-sname")?.textContent.includes(${js(title)})); const img = step?.querySelector("img.jx-ico"); return Boolean(img && img.complete && img.naturalWidth > 0); })()`;
+      await app.until(loaded('[data-lane="passives"] .jx-step img.jx-ico'), "passive tiles swap to cropped sprite images");
+      await app.until(tileLoaded("skills", "Ice Nova"), "the Ice Nova tile swaps to its cached icon");
+      await app.until(tileLoaded("items", "Rattling Sceptre"), "the Rattling Sceptre tile swaps to its cached icon");
+      await app.until(loaded("#build-btn-art:not([hidden])"), "the ascendancy portrait shows on the build button");
+      expectEqual("pending tiles with a cached icon", await app.evaluate(`[...document.querySelectorAll('[data-lane="passives"] .jx-noart[data-art-key]')].length`), 0);
+      expectEqual("broken images", await app.evaluate(`[...document.images].filter((i) => i.getAttribute("src") && i.complete && i.naturalWidth === 0).map((i) => i.getAttribute("src").slice(0, 60))`), []);
+      for (const request of ["GET /tree/data.json", "GET /tree/assets/skills.webp", "GET /tree/assets/background-warrior.webp", "GET /trade/api/trade2/data/items", "POST /trade/api/trade2/search/poe2/Standard", "GET /cdn/gen/image/mock/ice-nova.png"]) {
+        expectTrue(`the art mock saw ${request}`, art.requests.includes(request));
+      }
+      const sceptreSearch = art.searches.find((query) => query.type === "Rattling Sceptre");
+      expectEqual("base item search filters out uniques", sceptreSearch?.filters?.type_filters?.filters?.rarity?.option ?? null, "nonunique");
+      const gemSearch = art.searches.find((query) => query.type === "Ice Nova");
+      expectEqual("gem search omits rarity filter", gemSearch?.filters ?? null, null);
+      expectEqual("art requests outside the mock", art.requests.filter((request) => !/ \/(tree|trade|cdn)\//.test(request)), []);
+      await noBanner("art");
+      noProblems("art");
+      await shot("journey-art");
     });
 
     await check("app: lines appended to Client.txt reach the open window with no Scan click", async () => {
@@ -599,6 +706,8 @@ async function appLane(ctx) {
       expectEqual("PoB health", await app.evaluate(text("#st-pob-health")), "1 PoB2 builds found");
       expectEqual("website sync is off", await app.evaluate(`document.getElementById("sy-enabled").checked`), false);
       expectEqual("the game folder field", await app.evaluate(`document.getElementById("st-game").value`), fx.game);
+      expectEqual("official icon download switch", await app.evaluate(`document.getElementById("st-official-art").checked`), true);
+      expectTrue("cached icon count", /^\d+ cached icons$/.test(await app.evaluate(text("#st-data-health"))));
       await app.evaluate(click("#up-check"));
       await app.until(`document.getElementById("up-info").innerText.includes(${js(LATEST_FEED_VERSION)})`, "the mock feed version shows as Latest", 20_000);
       expectTrue("the feed was requested", feed.requests.includes("GET /beta/latest.json"));
@@ -618,7 +727,7 @@ async function appLane(ctx) {
       expectEqual("launcher exit code (null means it had to be killed)", code, 0);
       await sleep(500);
       expectEqual("the app process is gone", processAlive(pid), false);
-      expectEqual("any pathway-app.exe left", imageRunning("pathway-app.exe"), false);
+      expectEqual("any copy of the app under test left", exeRunning(path.resolve(ctx.appExe)), false);
       app = null;
     });
   } finally {
@@ -626,6 +735,7 @@ async function appLane(ctx) {
       await app.close().catch(() => null);
     }
     await new Promise((resolve) => feed.server.close(resolve));
+    await new Promise((resolve) => art.server.close(resolve));
   }
 }
 
@@ -638,9 +748,14 @@ function processAlive(pid) {
   }
 }
 
-function imageRunning(image) {
-  const run = spawnSync("tasklist", ["/FI", `IMAGENAME eq ${image}`, "/NH"], { encoding: "utf8" });
-  return (run.stdout ?? "").toLowerCase().includes(image.toLowerCase());
+function exeRunning(exe) {
+  const script = "@(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $env:PATHWAY_E2E_EXE }).Count";
+  const run = spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", env: { ...process.env, PATHWAY_E2E_EXE: exe }, windowsHide: true });
+  const out = (run.stdout ?? "").trim();
+  if (run.status !== 0 || !/^\d+$/.test(out)) {
+    throw new Error(`process check failed (exit ${run.status}): ${out} ${(run.stderr ?? "").trim()}`);
+  }
+  return Number(out) > 0;
 }
 
 async function waitFile(predicate, what, ms = 5000) {

@@ -2376,6 +2376,9 @@ version = "0.0.0-dev"
 dependencies = [
  "fleet-updater",
  "pathway-core",
+ "reqwest",
+ "rustls",
+ "serde",
  "serde_json",
  "tauri",
  "tauri-build",

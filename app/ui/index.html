@@ -15,7 +15,7 @@
     <nav class="sd-nav jx-nav" aria-label="Sections">
       <a href="#journey" data-nav="journey" aria-current="page">Journey</a><a href="#overlay" data-nav="overlay">Overlay</a><a href="#vetting" data-nav="vetting">Vetting</a><a href="#settings" data-nav="settings">Settings</a>
     </nav>
-    <button class="jx-buildbtn" type="button" id="build-btn" data-sd-open="builds"><b id="build-btn-name">No build selected</b><span id="build-btn-sub">Choose a build</span></button>
+    <button class="jx-buildbtn" type="button" id="build-btn" data-sd-open="builds"><img class="jx-buildart" id="build-btn-art" alt="" hidden><b id="build-btn-name">No build selected</b><span id="build-btn-sub">Choose a build</span></button>
     <span class="pw-grow"></span>
     <div class="jx-metrics"><span>Game <b id="m-patch">-</b></span><span>Log <b id="m-log">-</b></span></div>
     <span class="sd-status" id="watch-status" data-tone="pending">Waiting for log</span>
@@ -175,6 +175,7 @@
               </div>
               <label class="sd-check"><input type="checkbox" role="switch" id="st-watch"> Watch Client.txt live</label>
               <label class="sd-check"><input type="checkbox" role="switch" id="st-clip"> Grade Ctrl+C items automatically</label>
+              <label class="sd-check"><input type="checkbox" role="switch" id="st-official-art"> Download official PoE2 icons</label>
               <div class="sd-field"><span class="sd-field-label">Tracked character</span><span class="sd-status" id="st-char-status" data-tone="pending">Waiting for first level-up</span></div>
               <div class="sd-actions">
                 <button class="sd-btn" type="button" id="st-unpin" disabled>Switch character</button>

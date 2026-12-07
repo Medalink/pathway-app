@@ -4,10 +4,26 @@ use pathway_core::model::{
     AppSnapshot, DiscoveredPaths, ItemGrade, OverlayConfig, SettingsPatch, UpdaterStatus,
 };
 use pathway_core::{GameData, Workspace};
+use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::state::{publish, snapshot, text};
-use crate::{clipboard, overlay, updater, watch};
+use crate::{art, clipboard, overlay, updater, watch};
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ArtAsset {
+    DataUrl {
+        url: String,
+    },
+    Sprite {
+        sheet: String,
+        x: u32,
+        y: u32,
+        w: u32,
+        h: u32,
+    },
+}
 
 fn publish_after<T>(
     app: &AppHandle,
@@ -59,12 +75,17 @@ pub fn set_settings(
 ) -> Result<AppSnapshot, String> {
     let outcome = state.update_settings(patch);
     watch::wake();
+    art::trigger();
     publish_after(&app, outcome)
 }
 
 #[tauri::command(async)]
 pub fn ingest_now(app: AppHandle, state: State<'_, Workspace>) -> Result<AppSnapshot, String> {
-    publish_after(&app, state.ingest_now())
+    let snapshot = publish_after(&app, state.ingest_now())?;
+    if snapshot.active_build.is_some() {
+        art::trigger();
+    }
+    Ok(snapshot)
 }
 
 #[tauri::command(async)]
@@ -73,7 +94,9 @@ pub fn select_build(
     state: State<'_, Workspace>,
     build_id: String,
 ) -> Result<AppSnapshot, String> {
-    publish_after(&app, state.select_build(&build_id))
+    let outcome = state.select_build(&build_id);
+    art::trigger();
+    publish_after(&app, outcome)
 }
 
 #[tauri::command(async)]
@@ -176,6 +199,43 @@ pub fn export_vetting_report(state: State<'_, Workspace>) -> Result<String, Stri
 #[tauri::command(async)]
 pub fn read_local_art(app: AppHandle, key: String) -> Option<String> {
     app.state::<Workspace>().read_local_art(&key).ok().flatten()
+}
+
+#[tauri::command(async)]
+pub fn resolve_art(
+    app: AppHandle,
+    key: String,
+    passive_graph_id: Option<u32>,
+    title: Option<String>,
+    ascendancy: Option<String>,
+) -> Option<ArtAsset> {
+    let workspace = app.state::<Workspace>();
+    if let Ok(Some(url)) = workspace.read_local_art(&key) {
+        return Some(ArtAsset::DataUrl { url });
+    }
+    let art_dir = workspace.paths().art_dir();
+    let sprite = match ascendancy.as_deref() {
+        Some(name) => art::resolve_ascendancy(&art_dir, name),
+        None if key.starts_with("pas-") || passive_graph_id.is_some() => {
+            art::resolve_passive(&art_dir, passive_graph_id, title.as_deref())
+        }
+        None => None,
+    }?;
+    Some(ArtAsset::Sprite {
+        sheet: sprite.sheet,
+        x: sprite.rect.x,
+        y: sprite.rect.y,
+        w: sprite.rect.w,
+        h: sprite.rect.h,
+    })
+}
+
+#[tauri::command(async)]
+pub fn read_art_sheet(app: AppHandle, sheet: String) -> Option<String> {
+    app.state::<Workspace>()
+        .read_art_sheet(&sheet)
+        .ok()
+        .flatten()
 }
 
 #[tauri::command(async)]

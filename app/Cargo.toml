@@ -12,6 +12,9 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 fleet-updater = { git = "https://github.com/Medalink/fleet-kit", tag = "fleet-updater-v0.4.0" }
 pathway-core = { path = "../crates/pathway-core" }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider", "system-proxy"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", features = [] }
 tauri-plugin-updater = "2.14.1"

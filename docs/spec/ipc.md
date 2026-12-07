@@ -14,7 +14,7 @@ Each actor owns its own file (no mixed writes):
 - `vetting.jsonl`: Append-only `VettingEntry` records (matched gameplay signal categories + unmatched `: ` system lines for beta testing on new patches; chat channels and instance server lines are excluded).
 - `progress.json`: `ProgressState` (`selectedBuildId`, `pinnedCharacter`, `tickedStepIds`, `atlasCounts`, `manualLevelOverride`, `recentKeys`).
 - `overlay.json`: `OverlayConfig` (`visible`, `editMode`, `opacity`, `snapGrid`, `widgets` map of `id -> { enabled, x, y, width }`).
-- `art/`: Optional user-supplied offline art pack (`.webp` / `.png`, never read from game bundles by the app).
+- `art/`: Cached official PoE2 icons (`ggg/` skilltree sprites and signed URL index, `items/` cached `web.poecdn.com` PNGs) plus optional local overrides. Dark-masked zone banners live in `app/ui/art/zones/`.
 
 ## Game data (`GameData` embedded in `pathway-core`)
 
@@ -39,6 +39,7 @@ Each actor owns its own file (no mixed writes):
     "dataDir": "string",
     "watch": true,
     "clipboardGrade": true,
+    "fetchOfficialArt": true,
     "track": "beta | release | null",
     "upload": {
       "enabled": false,
@@ -110,6 +111,7 @@ Each actor owns its own file (no mixed writes):
         "supports": [{ "name": "string", "artKey": "string | null" }],
         "mods": ["string"],
         "passiveId": "string | null",
+        "passiveGraphId": 44871,
         "autoTicked": false
       }
     ]
@@ -200,7 +202,9 @@ Each actor owns its own file (no mixed writes):
 - `set_overlay_visible(visible: bool) -> OverlayConfig`
 - `set_overlay_edit_mode(edit_mode: bool) -> OverlayConfig`
 - `export_vetting_report() -> String` (writes sanitized report JSON into `<data>/vetting-report.json` and returns path)
-- `read_local_art(key: String) -> Option<String>` (returns base64 data URL for validated filename in `<data>/art/`)
+- `read_local_art(key: String) -> Option<String>` (returns base64 data URL for validated filename in `<data>/art/` or `<data>/art/items/`)
+- `resolve_art(key: String, passive_graph_id: Option<u32>, title: Option<String>, ascendancy: Option<String>) -> Option<ArtAsset>` (returns `{ kind: "dataUrl", url }` or `{ kind: "sprite", sheet, x, y, w, h }`)
+- `read_art_sheet(sheet: String) -> Option<String>` (returns base64 data URL for cached GGG WebP sprite sheet under `<data>/art/ggg/`)
 - `update_info() -> UpdaterStatus`
 - `update_check() -> UpdaterStatus`
 - `update_set_track(track: String) -> UpdaterStatus`
@@ -212,3 +216,4 @@ Each actor owns its own file (no mixed writes):
 - `pathway:overlay`: emits `OverlayConfig` whenever overlay settings or edit mode change.
 - `pathway:item-graded`: emits `ItemGrade` whenever clipboard grading parses a valid PoE2 item.
 - `pathway:updater`: emits `UpdaterStatus` whenever update check/install status changes.
+- `pathway:art-ready`: emits `{ kind: "tree" | "item", key?: String }` whenever cached official GGG sprite sheets or `web.poecdn.com` icons finish downloading.

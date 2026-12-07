@@ -1,6 +1,6 @@
 # Pathway
 
-The desktop companion and CLI for Path of Exile 2. This repository is public: keep secrets, tokens, internal host names, IP addresses, personal paths, real character names, and copyrighted game art or font files out of every file and commit message.
+The desktop companion and CLI for Path of Exile 2. This repository is public: keep secrets, tokens, internal host names, IP addresses, personal paths, real character names, and game font files out of every file and commit message.
 
 ## Layout
 
@@ -16,7 +16,7 @@ The desktop companion and CLI for Path of Exile 2. This repository is public: ke
 - Land every change with `ship`. Open no pull request and never hand-push to `main`.
 - No unit, component, or feature tests. Verify with `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo deny --all-features check bans licenses sources`, `cargo machete`, `node tools/deps-age.mjs`, and `node e2e/run.mjs`.
 - Pathway never reads game memory, never injects into the game process, never automates input, and never reads game bundle files (`Bundles2`) at runtime. It reads only `Client.txt`, Build Planner `.build` files, local Path of Building 2 `.xml` files, `poe2_production_Config.ini`, and native `Ctrl+C` clipboard item text.
-- Never commit copyrighted game art, textures, or game fonts. Optional local art packs live in `<data>/art/` on the user's machine.
+- Dark-masked zone banners live in `app/ui/art/zones/` (owner-approved). All skill, support, item, passive, and ascendancy icons are fetched on demand from official GGG sources (`grindinggear/poe2-skilltree-export`, `pathofexile.com/api/trade2`, `web.poecdn.com`) and cached under `<data>/art/` on the user's machine with zero third-party CDNs.
 - Run e2e checks only against synthetic folders in a temp directory (`PATHWAY_HOME`), never against a real game install or user profile. Any desktop window under test runs on an isolated Windows desktop via `e2e/hidden-desktop.ps1`.
 - Keep all workspace lints strict in `Cargo.toml`. Fix lints instead of silencing them.
 - Versions come from tags only (`v0.0.1-beta`, `v0.0.1`). `0.0.0-dev` in committed manifests is a placeholder that never offers updates.

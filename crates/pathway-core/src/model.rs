@@ -52,6 +52,7 @@ pub struct Settings {
     pub data_dir: String,
     pub watch: bool,
     pub clipboard_grade: bool,
+    pub fetch_official_art: bool,
     pub track: Option<String>,
     pub upload: UploadConfig,
 }
@@ -65,6 +66,7 @@ impl Default for Settings {
             data_dir: String::new(),
             watch: true,
             clipboard_grade: true,
+            fetch_official_art: true,
             track: None,
             upload: UploadConfig::default(),
         }
@@ -82,6 +84,7 @@ pub struct SettingsPatch {
     pub pob_dir: Option<Option<String>>,
     pub watch: Option<bool>,
     pub clipboard_grade: Option<bool>,
+    pub fetch_official_art: Option<bool>,
     #[serde(default, deserialize_with = "double_option")]
     pub track: Option<Option<String>>,
     pub upload: Option<UploadConfig>,
@@ -103,6 +106,9 @@ impl Settings {
         }
         if let Some(value) = patch.clipboard_grade {
             self.clipboard_grade = value;
+        }
+        if let Some(value) = patch.fetch_official_art {
+            self.fetch_official_art = value;
         }
         if let Some(value) = patch.track {
             self.track = value.filter(|text| matches!(text.as_str(), "beta" | "release"));
@@ -345,6 +351,7 @@ pub struct BuildStep {
     pub supports: Vec<SupportGemRef>,
     pub mods: Vec<String>,
     pub passive_id: Option<String>,
+    pub passive_graph_id: Option<u32>,
     pub auto_ticked: bool,
 }
 
