@@ -43,15 +43,36 @@
       <button id="win-close" type="button" aria-label="Close" title="Close"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M.5.5l9 9M9.5.5l-9 9"/></svg></button>
     </div>
   </header>
-  <div class="jx-top" role="toolbar" aria-label="Navigation and status">
-    <nav class="sd-nav jx-nav" aria-label="Sections">
-      <a href="#journey" data-nav="journey" aria-current="page">Journey</a><a href="#overlay" data-nav="overlay">Overlay</a><a href="#vetting" data-nav="vetting">Vetting</a><a href="#settings" data-nav="settings">Settings</a>
+  <div class="jx-top jx-rail" role="toolbar" aria-label="Navigation and status">
+    <nav class="jx-tabs" aria-label="Sections">
+      <a href="#journey" data-nav="journey" aria-current="page"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 12 6 8l3 3 5-7"/></svg><span>Journey</span></a>
+      <a href="#overlay" data-nav="overlay"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1"/><rect x="9" y="5.5" width="3" height="2.5" fill="currentColor" stroke="none"/></svg><span>Overlay</span></a>
+      <a href="#vetting" data-nav="vetting"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8.5 6 12l7.5-8"/></svg><span>Vetting</span></a>
+      <a href="#settings" data-nav="settings"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.5"/><path d="M8 2v2M8 12v2M2 8h2M12 8h2"/></svg><span>Settings</span></a>
     </nav>
-    <button class="jx-buildbtn" type="button" id="build-btn" data-sd-open="builds"><img class="jx-buildart" id="build-btn-art" alt="" hidden><b id="build-btn-name">No build selected</b><span id="build-btn-sub">Choose a build</span></button>
-    <span class="pw-grow"></span>
-    <div class="jx-metrics"><span>Game <b id="m-patch">-</b></span><span>Log <b id="m-log">-</b></span></div>
-    <span class="sd-status" id="watch-status" data-tone="pending">Waiting for log</span>
-    <button class="sd-btn sd-btn-sm" type="button" id="scan-btn">Scan now</button>
+    <button class="jx-rcell jx-rcell-btn jx-buildbtn" type="button" id="build-btn" data-sd-open="builds">
+      <span class="jx-build-mark" id="build-btn-mark" aria-hidden="true">-</span>
+      <img class="jx-buildart" id="build-btn-art" alt="" hidden>
+      <b id="build-btn-name">No build selected</b>
+      <span class="jx-build-sub" id="build-btn-sub">Choose a build</span>
+      <span class="jx-build-caret" aria-hidden="true">&#9662;</span>
+    </button>
+    <div class="jx-pop-wrap">
+      <button class="jx-rcell jx-rcell-btn jx-patch-cell" type="button" id="scan-btn" aria-describedby="scan-card" aria-label="Scan Client.txt now">
+        <span class="jx-sq-dot" id="watch-dot" data-tone="pending" aria-hidden="true"></span>
+        <b class="jx-mono" id="m-patch">-</b>
+      </button>
+      <div class="jx-popcard jx-popcard-down jx-popcard-end" id="scan-card" role="tooltip" data-tone="pending">
+        <div class="jx-pop-head">
+          <p class="jx-pop-title" id="watch-status" data-tone="pending">Waiting for log</p>
+          <span class="sd-badge" id="scan-patch-badge" data-tone="neutral">-</span>
+        </div>
+        <dl class="jx-pop-rows">
+          <div><dt>Last read</dt><dd id="m-log">-</dd></div>
+          <div class="jx-pop-row-stack"><dt>Last event</dt><dd id="scan-last">No log line yet</dd></div>
+        </dl>
+      </div>
+    </div>
   </div>
 
   <div class="pw-banner" id="banner" role="alert" hidden>
@@ -318,20 +339,128 @@
     </div>
   </main>
 
-  <footer class="sd-statusbar">
-    <div class="sd-statusbar-start">
-      <span class="sd-statusbar-seg sd-status" id="sb-watch" data-tone="pending">Waiting for log</span>
-      <span class="sd-statusbar-seg">Build Planner <span class="sd-statusbar-value" id="sb-build">none</span></span>
-      <span class="sd-statusbar-seg">Item Filter <span class="sd-statusbar-value" id="sb-filter">none</span></span>
-      <span class="sd-statusbar-seg pw-status"><span class="pw-last" id="sb-last">No log line yet</span></span>
+  <footer class="jx-statusbar jx-rail" aria-label="Status">
+    <div class="jx-pop-wrap">
+      <div class="jx-rcell" id="sb-pace" role="group" aria-label="Session pace" tabindex="0" aria-describedby="sb-pace-card">
+        <svg class="jx-spark" id="sb-spark" data-empty="true" width="46" height="18" viewBox="0 0 62 22" fill="none" aria-hidden="true">
+          <path id="sb-spark-fill" d="M3 16 L59 16 L59 22 L3 22 Z"/>
+          <path id="sb-spark-line" d="M3 16 L59 16"/>
+          <rect id="sb-spark-dot" x="57" y="14" width="4" height="4"/>
+        </svg>
+        <b id="sb-xph">-</b>
+        <span class="jx-sb-ttl" id="sb-ttl" hidden></span>
+      </div>
+      <div class="jx-popcard jx-popcard-up jx-popcard-start" id="sb-pace-card" role="tooltip" data-tone="accent">
+        <div class="jx-pop-head">
+          <p class="jx-pop-title" id="sb-pace-title">No pace measured yet</p>
+          <span class="sd-badge" id="sb-pace-badge" data-tone="neutral">-</span>
+        </div>
+        <dl class="jx-pop-rows">
+          <div><dt>Next level in</dt><dd id="sb-pace-ttl">-</dd></div>
+          <div><dt>Full experience</dt><dd id="sb-pace-range">-</dd></div>
+          <div><dt>Session</dt><dd id="sb-pace-sess">-</dd></div>
+          <div><dt>Deaths</dt><dd id="sb-pace-deaths">-</dd></div>
+        </dl>
+      </div>
     </div>
-    <div class="sd-statusbar-end">
-      <span class="sd-statusbar-seg jx-legend"><i data-when="past"></i>Done</span>
-      <span class="sd-statusbar-seg jx-legend"><i data-when="now"></i>Now</span>
-      <span class="sd-statusbar-seg jx-legend"><i data-when="due"></i>Due</span>
-      <span class="sd-statusbar-seg jx-legend"><i></i>Next</span>
-      <span class="sd-statusbar-seg jx-legend"><i data-when="band"></i>Full experience</span>
-      <span class="sd-statusbar-seg">Not affiliated with Grinding Gear Games.</span>
+
+    <div class="jx-pop-wrap">
+      <div class="jx-rcell" id="sb-skyline-cell" role="group" aria-label="Campaign and Atlas" tabindex="0" aria-describedby="sb-skyline-card">
+        <span class="jx-skyline" id="sb-skyline" aria-hidden="true"></span>
+        <b id="sb-part">-</b>
+      </div>
+      <div class="jx-popcard jx-popcard-up jx-popcard-start" id="sb-skyline-card" role="tooltip" data-tone="accent">
+        <div class="jx-pop-head">
+          <p class="jx-pop-title" id="sb-skyline-zone">No area yet</p>
+          <span class="sd-badge" id="sb-skyline-badge" data-tone="neutral">-</span>
+        </div>
+        <dl class="jx-pop-rows" id="sb-skyline-rows"></dl>
+      </div>
+    </div>
+
+    <div class="jx-pop-wrap jx-rcell-grow">
+      <div class="jx-rcell jx-rcell-grow" id="sb-progress-cell" role="group" aria-label="Build progress" tabindex="0" aria-describedby="sb-meter-card">
+        <span class="jx-meter" id="sb-meter" role="meter" aria-label="Build step progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <i class="jx-m-done" id="sb-m-done"></i>
+          <i class="jx-m-due" id="sb-m-due"></i>
+          <i class="jx-m-now" id="sb-m-now"></i>
+        </span>
+        <b id="sb-steps">-</b>
+        <span class="jx-sb-due" id="sb-due" hidden></span>
+      </div>
+      <div class="jx-popcard jx-popcard-up jx-popcard-end" id="sb-meter-card" role="tooltip" data-tone="success">
+        <div class="jx-pop-head">
+          <p class="jx-pop-title" id="sb-meter-title">No build selected</p>
+          <span class="sd-badge" id="sb-meter-pct" data-tone="neutral">-</span>
+        </div>
+        <dl class="jx-pop-rows" id="sb-meter-rows"></dl>
+      </div>
+    </div>
+
+    <div class="jx-rcell jx-sb-dock">
+      <div class="jx-pop-wrap">
+        <button class="jx-dock-btn" type="button" id="sb-dock-log" data-tone="pending" aria-label="Open parsed log" aria-describedby="sb-log-card">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h2.5l1.8-4.2 3.2 8.4L11.2 8H14"/></svg>
+        </button>
+        <div class="jx-popcard jx-popcard-up jx-popcard-end" id="sb-log-card" role="tooltip" data-tone="pending">
+          <div class="jx-pop-head">
+            <p class="jx-pop-title" id="sb-watch" data-tone="pending">Waiting for log</p>
+          </div>
+          <dl class="jx-pop-rows">
+            <div class="jx-pop-row-stack"><dt>Last event</dt><dd id="sb-last">No log line yet</dd></div>
+          </dl>
+        </div>
+      </div>
+
+      <div class="jx-pop-wrap">
+        <button class="jx-dock-btn" type="button" id="sb-dock-filter" data-tone="neutral" aria-label="Open Town and filter" aria-describedby="sb-filter-card">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11L9.5 8.2v4.3l-3-1.5V8.2L2.5 3.5Z"/></svg>
+        </button>
+        <div class="jx-popcard jx-popcard-up jx-popcard-end" id="sb-filter-card" role="tooltip" data-tone="neutral">
+          <div class="jx-pop-head">
+            <p class="jx-pop-title" id="sb-filter">none</p>
+            <span class="sd-badge" id="sb-filter-stage" data-tone="neutral">-</span>
+          </div>
+          <dl class="jx-pop-rows">
+            <div><dt>Strictness</dt><dd id="sb-filter-strict">-</dd></div>
+            <div><dt>Local files</dt><dd id="sb-filter-local">0</dd></div>
+          </dl>
+        </div>
+      </div>
+
+      <div class="jx-pop-wrap">
+        <button class="jx-dock-btn" type="button" id="sb-dock-overlay" data-tone="neutral" aria-label="Toggle in-game overlay" aria-pressed="false" aria-describedby="sb-overlay-card">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1"/><rect x="9" y="5.5" width="3" height="2.5" fill="currentColor" stroke="none"/></svg>
+        </button>
+        <div class="jx-popcard jx-popcard-up jx-popcard-end" id="sb-overlay-card" role="tooltip" data-tone="neutral">
+          <div class="jx-pop-head">
+            <p class="jx-pop-title" id="sb-overlay-state">Overlay off</p>
+            <span class="sd-badge" id="sb-overlay-widgets" data-tone="neutral">-</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="jx-pop-wrap">
+        <span class="jx-dock-btn jx-dock-mark" id="sb-dock-info" role="group" tabindex="0" data-tone="neutral" aria-label="Ruler key and Build Planner" aria-describedby="sb-info-card">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 7.2v3.6M8 5.2h.01"/></svg>
+        </span>
+        <div class="jx-popcard jx-popcard-up jx-popcard-end" id="sb-info-card" role="tooltip" data-tone="neutral">
+          <div class="jx-pop-head">
+            <p class="jx-pop-title">Ruler key</p>
+          </div>
+          <dl class="jx-pop-rows">
+            <div><dt>Build Planner</dt><dd id="sb-build">none</dd></div>
+          </dl>
+          <div class="jx-pop-legend">
+            <span class="jx-leg"><i data-when="past"></i>Done</span>
+            <span class="jx-leg"><i data-when="now"></i>Now</span>
+            <span class="jx-leg"><i data-when="due"></i>Due</span>
+            <span class="jx-leg"><i></i>Next</span>
+            <span class="jx-leg"><i data-when="band"></i>Full experience</span>
+          </div>
+          <div class="jx-pop-foot">Not affiliated with Grinding Gear Games.</div>
+        </div>
+      </div>
     </div>
   </footer>
 </div>

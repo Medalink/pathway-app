@@ -177,15 +177,21 @@ function renderPortrait(force) {
   const build = snap?.activeBuild;
   const key = build?.ascendancyArtKey ?? null;
   const sig = key ? `${key}|${build.ascendancy}` : "";
+  const mark = $("build-btn-mark");
+  const initial = build?.name?.match(/[\p{L}\p{N}]/u)?.[0]?.toUpperCase() ?? "-";
+  setText(mark, initial);
+  setData(mark, "active", String(Boolean(build)));
   if (!force && sig === portraitSig) return;
   portraitSig = sig;
   const slot = $("build-btn-art");
   slot.hidden = true;
+  mark.hidden = false;
   if (!key) return;
   loadArt(key, { ascendancy: build.ascendancy }).then((url) => {
     if (portraitSig === sig && url) {
       slot.src = url;
       slot.hidden = false;
+      mark.hidden = true;
     }
   });
 }
@@ -722,15 +728,77 @@ function renderPrep() {
   });
 }
 
+function renderSparkline(levelTimes) {
+  const done = (levelTimes ?? [])
+    .filter((entry) => entry?.done && finite(entry.secs) && entry.secs > 0)
+    .sort((a, b) => a.level - b.level);
+  const points = done
+    .map((entry) => (game ? needAt(entry.level) : 0))
+    .map((xp, index) => (finite(xp) && xp > 0 ? xp / done[index].secs : null))
+    .filter((rate) => rate != null)
+    .slice(-8);
+  const sig = points.map((p) => Math.round(p)).join(",");
+  renderIf("sb-spark", sig, () => {
+    const svg = $("sb-spark");
+    const line = $("sb-spark-line");
+    const fill = $("sb-spark-fill");
+    const dot = $("sb-spark-dot");
+    if (points.length < 2) {
+      setData(svg, "empty", "true");
+      line.setAttribute("d", "M3 16 L59 16");
+      fill.setAttribute("d", "M3 16 L59 16 L59 22 L3 22 Z");
+      dot.setAttribute("x", "57");
+      dot.setAttribute("y", "14");
+      return;
+    }
+    setData(svg, "empty", "false");
+    const max = Math.max(...points);
+    const min = Math.min(...points);
+    const range = max - min || 1;
+    const coords = points.map((value, index) => [
+      3 + (index / (points.length - 1)) * 56,
+      19 - ((value - min) / range) * 16,
+    ]);
+    const path = coords.map(([x, y], index) => `${index === 0 ? "M" : "L"}${x.toFixed(1)} ${y.toFixed(1)}`).join(" ");
+    const first = coords[0];
+    const last = coords[coords.length - 1];
+    line.setAttribute("d", path);
+    fill.setAttribute("d", `${path} L${last[0].toFixed(1)} 22 L${first[0].toFixed(1)} 22 Z`);
+    dot.setAttribute("x", (last[0] - 2).toFixed(1));
+    dot.setAttribute("y", (last[1] - 2).toFixed(1));
+  });
+}
+
+function renderOverlayDock() {
+  const cfg = overlayState();
+  const visible = Boolean(cfg?.visible);
+  const shown = cfg ? WIDGETS.filter((widget) => cfg.widgets?.[widget.id]?.enabled).length : 0;
+  const tone = visible ? "accent" : "neutral";
+  const btn = $("sb-dock-overlay");
+  setData(btn, "tone", tone);
+  btn.setAttribute("aria-pressed", String(visible));
+  setData($("sb-overlay-card"), "tone", tone);
+  setText($("sb-overlay-state"), visible ? (cfg?.editMode ? "Overlay on (Edit mode)" : "Overlay on") : "Overlay off");
+  setText($("sb-overlay-widgets"), `${shown}/${WIDGETS.length}`);
+  setData($("sb-overlay-widgets"), "tone", tone);
+}
+
 function renderChrome() {
   const run = snap.run;
   const health = snap.health;
   const reading = Boolean(health.watching && health.clientLogFound);
+  const watchTone = reading ? "success" : "pending";
+  const watchLabel = reading ? "Reading Client.txt" : "Waiting for log";
   for (const id of ["watch-status", "sb-watch"]) {
-    setText($(id), reading ? "Reading Client.txt" : "Waiting for log");
-    setData($(id), "tone", reading ? "success" : "pending");
+    setText($(id), watchLabel);
+    setData($(id), "tone", watchTone);
   }
-  setText($("m-patch"), run.patch ?? "-");
+  for (const id of ["watch-dot", "scan-card", "sb-dock-log", "sb-log-card"]) {
+    setData($(id), "tone", watchTone);
+  }
+  const patch = run.patch ?? "-";
+  setText($("m-patch"), patch);
+  setText($("scan-patch-badge"), patch);
   setText($("m-log"), fmtClock(health.lastReadTsMs));
   const build = snap.activeBuild;
   setText($("build-btn-name"), build?.name ?? "No build selected");
@@ -741,7 +809,110 @@ function renderChrome() {
   setText($("sb-filter"), filterId ? `${filterId}${run.filterLoadedOk === false ? " (failed)" : ""}` : "none");
   const log = run.recentLog ?? [];
   const latest = log[log.length - 1];
-  setText($("sb-last"), latest ? `${latest.ts} ${latest.text}` : "No log line yet");
+  const latestText = latest ? `${latest.ts} ${latest.text}` : "No log line yet";
+  setText($("sb-last"), latestText);
+  setText($("scan-last"), latestText);
+
+  const level = finite(run.level) ? run.level : null;
+  const xphText = finite(run.xpPerHour) ? `${compact(run.xpPerHour)}/h` : "-";
+  setText($("sb-xph"), xphText);
+  const ttlText = finite(run.ttlSecs) && run.ttlSecs > 0 ? duration(run.ttlSecs) : "";
+  setText($("sb-ttl"), ttlText);
+  $("sb-ttl").hidden = !ttlText;
+  setText($("sb-pace-title"), finite(run.xpPerHour) ? `${compact(run.xpPerHour)} XP per hour` : "No pace measured yet");
+  setText($("sb-pace-badge"), level != null ? `Lv ${level}` : "-");
+  setData($("sb-pace-badge"), "tone", level != null ? "accent" : "neutral");
+  setText($("sb-pace-ttl"), duration(run.ttlSecs));
+  setText($("sb-pace-range"), finite(run.safeRangeMin) && finite(run.safeRangeMax) ? `${run.safeRangeMin} to ${run.safeRangeMax}` : "-");
+  setText($("sb-pace-sess"), run.hasRealEvents ? duration(run.sessionSecs) : "-");
+  setText($("sb-pace-deaths"), finite(run.deaths) ? String(run.deaths) : "-");
+  renderSparkline(run.levelTimes);
+
+  if (game) {
+    const part = partForRun(game, run);
+    const partIndex = part ? game.parts.indexOf(part) : -1;
+    const visited = new Set(run.visitedAreas ?? []);
+    const partStats = game.parts.map((entry, index) => {
+      const stops = game.stops.filter((stop) => (entry.name === "Interlude" ? stop.group?.startsWith("Interlude") : stop.group === entry.name));
+      const count = stops.filter((stop) => visited.has(stop.id)).length;
+      const total = stops.length;
+      const when = partIndex < 0 ? "next" : index < partIndex ? "past" : index === partIndex ? "now" : "next";
+      const ratio = total > 0 ? count / total : when === "past" ? 1 : when === "now" ? 0.5 : 0;
+      const pct = Math.max(18, Math.round(ratio * 100));
+      return { name: entry.name, count, total, when, pct };
+    });
+    setText($("sb-part"), part ? part.name : "-");
+    setText($("sb-skyline-zone"), run.areaName ?? "No area yet");
+    setText($("sb-skyline-badge"), part ? `${partIndex + 1} of ${game.parts.length}` : "-");
+    setData($("sb-skyline-badge"), "tone", part ? "accent" : "neutral");
+    renderIf("sb-skyline", JSON.stringify(partStats), () => {
+      $("sb-skyline").replaceChildren(...partStats.map((entry) => h("i", { dataset: { when: entry.when }, style: { "block-size": `${entry.pct}%` } })));
+      $("sb-skyline-rows").replaceChildren(...partStats.map((entry) => h("div", null, h("dt", null, entry.name), h("dd", null, entry.total > 0 ? `${entry.count}/${entry.total}` : entry.when === "now" ? "active" : "-"))));
+    });
+
+    const advice = filterAdvice(snap, game);
+    const filterTone = advice.failed ? "danger" : advice.activeId ? "success" : (advice.stage === "Maps" || advice.stage === "To level 100") ? "pending" : "neutral";
+    setData($("sb-dock-filter"), "tone", filterTone);
+    setData($("sb-filter-card"), "tone", filterTone);
+    setText($("sb-filter-stage"), advice.stage);
+    setData($("sb-filter-stage"), "tone", filterTone);
+    setText($("sb-filter-strict"), advice.strictness);
+    setText($("sb-filter-local"), advice.localFilters.length ? `${advice.localFilters.length} (${advice.localFilters[0]})` : "0");
+  }
+
+  const lists = stepLists(snap);
+  const meter = $("sb-meter");
+  const dueEl = $("sb-due");
+  if (build && lists.steps.length > 0) {
+    const total = lists.steps.length;
+    const done = lists.steps.filter((step) => lists.ticked.has(step.id)).length;
+    const due = lists.due.length;
+    const upcoming = Math.max(0, total - done - due);
+    const pct = Math.round((done / total) * 100);
+    const donePct = (done / total) * 100;
+    const duePct = (due / total) * 100;
+    const nowPct = done + due < total ? Math.min(3, Math.max(0, 100 - donePct - duePct)) : 0;
+    $("sb-m-done").style.inlineSize = `${donePct.toFixed(1)}%`;
+    $("sb-m-due").style.inlineSize = `${duePct.toFixed(1)}%`;
+    $("sb-m-now").style.inlineSize = `${nowPct.toFixed(1)}%`;
+    meter.setAttribute("aria-label", "Build step progress");
+    meter.setAttribute("aria-valuenow", String(pct));
+    setText($("sb-steps"), `${done}/${total}`);
+    setText(dueEl, due > 0 ? `${due} due` : "");
+    dueEl.hidden = due === 0;
+    setText($("sb-meter-title"), build.name);
+    setText($("sb-meter-pct"), `${pct}%`);
+    setData($("sb-meter-pct"), "tone", due > 0 ? "pending" : "success");
+    setData($("sb-meter-card"), "tone", due > 0 ? "pending" : "success");
+    renderIf("sb-meter-rows", `b:${done}:${due}:${upcoming}`, () => {
+      $("sb-meter-rows").replaceChildren(
+        h("div", null, h("dt", null, "Done"), h("dd", null, `${done} steps`)),
+        h("div", null, h("dt", null, "Due now"), h("dd", null, `${due} steps`)),
+        h("div", null, h("dt", null, "Upcoming"), h("dd", null, `${upcoming} steps`)),
+      );
+    });
+  } else {
+    const lvlPct = level ?? 0;
+    $("sb-m-done").style.inlineSize = `${lvlPct}%`;
+    $("sb-m-due").style.inlineSize = "0%";
+    $("sb-m-now").style.inlineSize = level != null && level < 100 ? "2%" : "0%";
+    meter.setAttribute("aria-label", "Character level");
+    meter.setAttribute("aria-valuenow", String(lvlPct));
+    setText($("sb-steps"), level != null ? `Lv ${level}` : build ? "No steps" : "No build");
+    dueEl.hidden = true;
+    setText($("sb-meter-title"), build ? build.name : "No build selected");
+    setText($("sb-meter-pct"), level != null ? `${lvlPct}%` : "-");
+    setData($("sb-meter-pct"), "tone", level != null ? "accent" : "neutral");
+    setData($("sb-meter-card"), "tone", level != null ? "accent" : "neutral");
+    const visitedCount = (run.visitedAreas ?? []).length;
+    renderIf("sb-meter-rows", `l:${level ?? "-"}:${visitedCount}`, () => {
+      $("sb-meter-rows").replaceChildren(
+        h("div", null, h("dt", null, "Level"), h("dd", null, level != null ? `${level} of 100` : "-")),
+        h("div", null, h("dt", null, "Areas visited"), h("dd", null, String(visitedCount))),
+      );
+    });
+  }
+  renderOverlayDock();
 }
 
 function overlayState() {
@@ -801,6 +972,7 @@ function buildOverlayView() {
 }
 
 function renderOverlay() {
+  renderOverlayDock();
   const cfg = overlayState();
   if (!cfg || !game || !snap) return;
   const stage = $("pw-stage");
@@ -1203,6 +1375,41 @@ function bindChrome() {
     applySnapshot(await call("ingest_now"));
     button.disabled = false;
   });
+  $("sb-dock-log").addEventListener("click", () => {
+    location.hash = "#vetting/log";
+  });
+  $("sb-dock-filter").addEventListener("click", () => {
+    location.hash = "#journey";
+    route();
+    $("jx-prep")?.scrollIntoView({ block: "nearest" });
+  });
+  $("sb-dock-overlay").addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    if (button.disabled) return;
+    button.disabled = true;
+    try {
+      const visible = !Boolean(overlayState()?.visible);
+      const cfg = await call("set_overlay_visible", { visible });
+      if (cfg) overlayCfg = cfg;
+      renderOverlay();
+    } finally {
+      button.disabled = false;
+    }
+  });
+  for (const wrap of document.querySelectorAll(".jx-pop-wrap")) {
+    wrap.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") wrap.dataset.dismissed = "true";
+    });
+    const clear = () => delete wrap.dataset.dismissed;
+    wrap.addEventListener("mouseleave", clear);
+    wrap.addEventListener("pointerenter", clear);
+    wrap.addEventListener("focusin", (event) => {
+      if (!wrap.contains(event.relatedTarget)) clear();
+    });
+    wrap.addEventListener("focusout", (event) => {
+      if (!wrap.contains(event.relatedTarget)) clear();
+    });
+  }
   window.addEventListener("hashchange", route);
   window.addEventListener("resize", () => requestAnimationFrame(syncView));
 }
