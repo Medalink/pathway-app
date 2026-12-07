@@ -6,6 +6,7 @@ mod commands;
 mod home;
 mod overlay;
 mod platform;
+mod runtime;
 mod state;
 mod updater;
 mod watch;
@@ -45,6 +46,9 @@ fn open_main_window(app: &AppHandle) -> tauri::Result<()> {
     let mut builder =
         WebviewWindowBuilder::new(app, MAIN_LABEL, WebviewUrl::App("index.html".into()))
             .title("Way of Exile")
+            .decorations(false)
+            .shadow(true)
+            .background_color(tauri::window::Color(0x0c, 0x0c, 0x10, 255))
             .inner_size(1420.0, 860.0)
             .min_inner_size(960.0, 620.0)
             .resizable(true);
@@ -114,6 +118,7 @@ fn main() {
             commands::update_check,
             commands::update_set_track,
             commands::update_install,
+            runtime::runtime_stats,
         ])
         .on_window_event(on_window_event)
         .setup(|app| {

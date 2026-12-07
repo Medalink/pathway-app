@@ -3,5 +3,7 @@
   "identifier": "default",
   "description": "Way of Exile main and overlay windows",
   "windows": ["main", "overlay"],
-  "permissions": ["core:default"]
+  "permissions": [
+    "core:default"
+  ]
 }

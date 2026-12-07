@@ -211,6 +211,7 @@ Each actor owns its own file (no mixed writes):
 - `update_check() -> UpdaterStatus`
 - `update_set_track(track: String) -> UpdaterStatus`
 - `update_install() -> Result<(), String>`
+- `runtime_stats() -> RuntimeStats` (`cpuPercent` core-normalized 0..100, `residentBytes`, `virtualBytes`, `threads`, `uptimeSecs`, `readBytes`, `writeBytes` summed across the host and WebView2 descendant process tree)
 
 ## Tauri Events
 

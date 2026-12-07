@@ -10,8 +10,40 @@
 <body data-view="journey">
 <a class="sd-skip" href="#main">Skip to content</a>
 <div class="jx-app" id="app">
-  <header class="jx-top">
-    <b class="jx-brand">Way of Exile</b>
+  <header class="jx-titlebar" id="titlebar">
+    <svg class="jx-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18.5L10.5 12L14 15.5L20 6.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="20" cy="6.5" r="2.6" fill="currentColor"/></svg>
+    <b class="jx-title">Way of Exile</b>
+    <span class="jx-beta" id="title-beta" hidden>Beta</span>
+    <span class="jx-ver" id="title-ver"></span>
+    <button class="jx-upd" type="button" id="title-upd" hidden></button>
+    <span class="pw-grow"></span>
+    <div class="jx-telemetry">
+      <button type="button" id="telemetry" aria-describedby="telemetry-card">
+        <span class="jx-metric">CPU: <b data-t="cpu">0%</b></span>
+        <span class="jx-metric">MEM: <b data-t="mem">--</b></span>
+        <span class="jx-metric">FPS: <b data-t="fps">--</b></span>
+      </button>
+      <div class="jx-telemetry-card" id="telemetry-card" role="tooltip">
+        <dl>
+          <dt>CPU</dt><dd data-t="cpu">0%</dd>
+          <dt>Resident Memory</dt><dd data-t="resident">Unavailable</dd>
+          <dt>Virtual Memory</dt><dd data-t="virtual">Unavailable</dd>
+          <dt>FPS Average</dt><dd data-t="fpsAvg">Unavailable</dd>
+          <dt>FPS Low</dt><dd data-t="fpsLow">Unavailable</dd>
+          <dt>Threads</dt><dd data-t="threads">Unavailable</dd>
+          <dt>Uptime</dt><dd data-t="uptime">Unavailable</dd>
+          <dt>Read I/O</dt><dd data-t="read">Unavailable</dd>
+          <dt>Write I/O</dt><dd data-t="write">Unavailable</dd>
+        </dl>
+      </div>
+    </div>
+    <div class="jx-winctl">
+      <button id="win-min" type="button" aria-label="Minimize" title="Minimize"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5.5h10"/></svg></button>
+      <button id="win-max" type="button" aria-label="Maximize" title="Maximize"><svg class="i-max" viewBox="0 0 10 10" aria-hidden="true"><path d="M.5.5h9v9h-9z"/></svg><svg class="i-restore" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 2.5V.5h7v7h-2M.5 2.5h7v7h-7z"/></svg></button>
+      <button id="win-close" type="button" aria-label="Close" title="Close"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M.5.5l9 9M9.5.5l-9 9"/></svg></button>
+    </div>
+  </header>
+  <div class="jx-top" role="toolbar" aria-label="Navigation and status">
     <nav class="sd-nav jx-nav" aria-label="Sections">
       <a href="#journey" data-nav="journey" aria-current="page">Journey</a><a href="#overlay" data-nav="overlay">Overlay</a><a href="#vetting" data-nav="vetting">Vetting</a><a href="#settings" data-nav="settings">Settings</a>
     </nav>
@@ -20,7 +52,7 @@
     <div class="jx-metrics"><span>Game <b id="m-patch">-</b></span><span>Log <b id="m-log">-</b></span></div>
     <span class="sd-status" id="watch-status" data-tone="pending">Waiting for log</span>
     <button class="sd-btn sd-btn-sm" type="button" id="scan-btn">Scan now</button>
-  </header>
+  </div>
 
   <div class="pw-banner" id="banner" role="alert" hidden>
     <span id="banner-text"></span>
@@ -105,117 +137,142 @@
 
     <div class="jx-scroll" id="content" role="region" aria-label="Page" tabindex="0" hidden>
       <section class="pw-page" data-page="overlay" id="overlay" aria-label="Overlay" hidden>
+        <h2 class="pw-pagetitle">Overlay</h2>
         <div class="pw-overlay">
           <div class="pw-overlay-main">
             <div class="pw-stage" id="pw-stage" role="group" aria-label="Overlay layout preview on a 16 by 9 screen"></div>
             <p class="sd-meta"><span>Drag a widget to move it. Positions save when you let go.</span><span id="pw-stage-readout">Preview snaps against a 1920 by 1080 screen</span></p>
-            <section class="sd-region" aria-labelledby="ov-widgets">
-              <header class="sd-region-head"><h2 class="sd-region-title" id="ov-widgets">Widgets</h2><span class="sd-region-meta" id="ov-widgets-meta"></span></header>
+            <section class="pw-panel" aria-labelledby="ov-widgets">
+              <header class="pw-panel-head"><h3 id="ov-widgets">Widgets</h3><span class="pw-panel-meta" id="ov-widgets-meta"></span></header>
               <div class="pw-toggles" id="ov-toggles"></div>
             </section>
           </div>
-          <div class="sd-regions">
-            <section class="sd-region" aria-labelledby="ov-window">
-              <header class="sd-region-head"><h2 class="sd-region-title" id="ov-window">Overlay window</h2></header>
-              <div class="pw-stack">
-                <label class="sd-check"><input type="checkbox" role="switch" id="ov-visible"> Show Overlay</label>
-                <label class="sd-check"><input type="checkbox" role="switch" id="ov-edit"> Edit Mode (Unlock &amp; Drag)</label>
-                <p class="sd-field-hint">Edit Mode makes the overlay window clickable so you can drag widgets in the game. Lock it again for click-through.</p>
-                <label class="sd-check"><input type="checkbox" role="switch" id="ov-snap"> Snap to 20px grid</label>
-                <div class="sd-field">
-                  <label class="sd-field-label" for="ov-opacity">Opacity <output id="ov-opacity-out" for="ov-opacity">92%</output></label>
-                  <input type="range" id="ov-opacity" min="40" max="100" step="1" value="92">
-                </div>
-                <div class="sd-field">
-                  <span class="sd-field-label" id="ov-preset-l">Preset</span>
-                  <div class="sd-btn-group" role="group" aria-labelledby="ov-preset-l" id="ov-presets"></div>
-                </div>
+          <section class="pw-panel pw-panel-side" aria-labelledby="ov-window">
+            <header class="pw-panel-head"><h3 id="ov-window">Overlay window</h3></header>
+            <div class="pw-stack">
+              <label class="sd-check"><input type="checkbox" role="switch" id="ov-visible"> Show Overlay</label>
+              <label class="sd-check"><input type="checkbox" role="switch" id="ov-edit"> Edit Mode (Unlock &amp; Drag)</label>
+              <p class="sd-field-hint">Edit Mode makes the overlay window clickable so you can drag widgets in the game. Lock it again for click-through.</p>
+              <label class="sd-check"><input type="checkbox" role="switch" id="ov-snap"> Snap to 20px grid</label>
+              <div class="sd-field">
+                <label class="sd-field-label" for="ov-opacity">Opacity <output id="ov-opacity-out" for="ov-opacity">92%</output></label>
+                <input type="range" id="ov-opacity" min="40" max="100" step="1" value="92">
               </div>
-            </section>
-          </div>
+              <div class="sd-field">
+                <span class="sd-field-label" id="ov-preset-l">Preset</span>
+                <div class="sd-btn-group" role="group" aria-labelledby="ov-preset-l" id="ov-presets"></div>
+              </div>
+            </div>
+          </section>
         </div>
       </section>
 
       <section class="pw-page" data-page="vetting" id="vetting" aria-label="Vetting" hidden>
-        <section class="sd-region" aria-labelledby="vt-signals">
-          <header class="sd-region-head"><h2 class="sd-region-title" id="vt-signals">Signal confirmation</h2><span class="sd-region-meta" id="vt-signals-meta"></span></header>
-          <div class="pw-signals" id="vt-grid"></div>
-        </section>
-        <div class="pw-columns">
-          <section class="sd-region" aria-labelledby="vt-grader">
-            <header class="sd-region-head"><h2 class="sd-region-title" id="vt-grader">Ctrl+C item grader</h2></header>
-            <div id="vt-grader-slot"></div>
-          </section>
-          <section class="sd-region" aria-labelledby="vt-export">
-            <header class="sd-region-head"><h2 class="sd-region-title" id="vt-export">Vetting report</h2></header>
-            <p class="sd-field-hint">Writes the signal counts and unmatched system lines to a file in your data folder. Chat channels and instance server lines are excluded; review the file before sharing.</p>
-            <div class="sd-actions"><button class="sd-btn sd-btn-primary" type="button" id="vt-export-btn">Export Vetting Report</button></div>
+        <h2 class="pw-pagetitle">Vetting</h2>
+        <nav class="pw-subnav" aria-label="Vetting sections" data-subnav="vetting">
+          <a href="#vetting/signals" data-sub="signals" aria-current="page">Signals</a>
+          <a href="#vetting/grader" data-sub="grader">Item grader</a>
+          <a href="#vetting/log" data-sub="log">Log</a>
+        </nav>
+        <div class="pw-subpanel" data-subpanel="signals">
+          <section class="pw-panel" aria-labelledby="vt-signals">
+            <header class="pw-panel-head">
+              <div class="pw-panel-title"><h3 id="vt-signals">Signal confirmation</h3><span class="pw-panel-meta" id="vt-signals-meta"></span></div>
+              <button class="sd-btn sd-btn-primary" type="button" id="vt-export-btn">Export Vetting Report</button>
+            </header>
             <p class="sd-meta" id="vt-export-path"></p>
+            <div class="pw-signals" id="vt-grid"></div>
           </section>
         </div>
-        <div class="pw-columns">
-          <section class="sd-region" aria-labelledby="vt-feed-h">
-            <header class="sd-region-head"><h2 class="sd-region-title" id="vt-feed-h">Recent parsed log</h2><span class="sd-region-meta">Newest first</span></header>
+        <div class="pw-subpanel" data-subpanel="grader" hidden>
+          <section class="pw-panel" aria-labelledby="vt-grader">
+            <header class="pw-panel-head"><h3 id="vt-grader">Ctrl+C item grader</h3></header>
+            <div id="vt-grader-slot"></div>
+          </section>
+        </div>
+        <div class="pw-subpanel" data-subpanel="log" hidden>
+          <section class="pw-panel" aria-labelledby="vt-feed-h">
+            <header class="pw-panel-head"><h3 id="vt-feed-h">Recent parsed log</h3><span class="pw-panel-meta">Newest first</span></header>
             <ol class="pw-log-list" id="vt-feed" tabindex="0" aria-labelledby="vt-feed-h"></ol>
           </section>
-          <section class="sd-region" aria-labelledby="vt-unmatched-h">
-            <header class="sd-region-head"><h2 class="sd-region-title" id="vt-unmatched-h">Unmatched system lines</h2><span class="sd-region-meta" id="vt-unmatched-n"></span></header>
+          <section class="pw-panel" aria-labelledby="vt-unmatched-h">
+            <header class="pw-panel-head"><h3 id="vt-unmatched-h">Unmatched system lines</h3><span class="pw-panel-meta" id="vt-unmatched-n"></span></header>
             <ol class="pw-log-list" id="vt-unmatched" tabindex="0" aria-labelledby="vt-unmatched-h"></ol>
           </section>
         </div>
       </section>
 
       <section class="pw-page" data-page="settings" id="settings" aria-label="Settings" hidden>
-        <div class="pw-columns">
-          <section class="sd-region" aria-labelledby="st-paths">
-            <header class="sd-region-head"><h2 class="sd-region-title" id="st-paths">Paths and health</h2></header>
-            <div class="pw-stack">
-              <div class="sd-field"><label class="sd-field-label" for="st-game">Game folder</label><input class="sd-input" id="st-game" type="text" autocomplete="off" spellcheck="false"><span class="sd-status" id="st-game-health" data-tone="pending"></span></div>
-              <div class="sd-field"><label class="sd-field-label" for="st-docs">Documents folder</label><input class="sd-input" id="st-docs" type="text" autocomplete="off" spellcheck="false"><span class="sd-status" id="st-docs-health" data-tone="pending"></span><span class="sd-status" id="st-dialogue-health" data-tone="pending"></span></div>
-              <div class="sd-field"><label class="sd-field-label" for="st-pob">PoB2 builds folder</label><input class="sd-input" id="st-pob" type="text" autocomplete="off" spellcheck="false"><span class="sd-status" id="st-pob-health" data-tone="pending"></span></div>
-              <div class="sd-field"><label class="sd-field-label" for="st-data">Data folder</label><input class="sd-input" id="st-data" type="text" readonly><span class="sd-status" id="st-data-health" data-tone="pending"></span></div>
+        <h2 class="pw-pagetitle">Settings</h2>
+        <nav class="pw-subnav" aria-label="Settings sections" data-subnav="settings">
+          <a href="#settings/general" data-sub="general" aria-current="page">General</a>
+          <a href="#settings/sync" data-sub="sync">Wayofexile.com</a>
+          <a href="#settings/updates" data-sub="updates">Updates</a>
+        </nav>
+        <div class="pw-subpanel" data-subpanel="general">
+          <section class="pw-panel" aria-labelledby="st-paths">
+            <header class="pw-panel-head">
+              <h3 id="st-paths">Folders and health</h3>
               <div class="sd-actions">
                 <button class="sd-btn" type="button" id="st-discover">Auto-detect folders</button>
                 <button class="sd-btn sd-btn-primary" type="button" id="st-save">Save paths</button>
               </div>
+            </header>
+            <div class="pw-form">
+              <div class="sd-field"><label class="sd-field-label" for="st-game">Game folder</label><input class="sd-input" id="st-game" type="text" autocomplete="off" spellcheck="false"><span class="sd-status" id="st-game-health" data-tone="pending"></span></div>
+              <div class="sd-field"><label class="sd-field-label" for="st-docs">Documents folder</label><input class="sd-input" id="st-docs" type="text" autocomplete="off" spellcheck="false"><span class="sd-status" id="st-docs-health" data-tone="pending"></span><span class="sd-status" id="st-dialogue-health" data-tone="pending"></span></div>
+              <div class="sd-field"><label class="sd-field-label" for="st-pob">PoB2 builds folder</label><input class="sd-input" id="st-pob" type="text" autocomplete="off" spellcheck="false"><span class="sd-status" id="st-pob-health" data-tone="pending"></span></div>
+              <div class="sd-field"><label class="sd-field-label" for="st-data">Data folder</label><input class="sd-input" id="st-data" type="text" readonly><span class="sd-status" id="st-data-health" data-tone="pending"></span></div>
+            </div>
+          </section>
+          <section class="pw-panel" aria-labelledby="st-behavior">
+            <header class="pw-panel-head"><h3 id="st-behavior">Tracking and art</h3></header>
+            <div class="pw-stack">
               <label class="sd-check"><input type="checkbox" role="switch" id="st-watch"> Watch Client.txt live</label>
               <label class="sd-check"><input type="checkbox" role="switch" id="st-clip"> Grade Ctrl+C items automatically</label>
               <label class="sd-check"><input type="checkbox" role="switch" id="st-official-art"> Download official PoE2 icons</label>
-              <div class="sd-field"><span class="sd-field-label">Tracked character</span><span class="sd-status" id="st-char-status" data-tone="pending">Waiting for first level-up</span></div>
+            </div>
+          </section>
+          <section class="pw-panel" aria-labelledby="st-character">
+            <header class="pw-panel-head"><h3 id="st-character">Character and progress</h3></header>
+            <div class="pw-stack">
+              <div class="sd-field"><span class="sd-field-label">Tracked character</span><span class="sd-status" id="st-char-status" data-tone="pending">Waiting for level-up or /whois</span></div>
               <div class="sd-actions">
                 <button class="sd-btn" type="button" id="st-unpin" disabled>Switch character</button>
                 <button class="sd-btn" type="button" id="st-reset">Reset local progress</button>
               </div>
             </div>
           </section>
-          <div class="sd-regions">
-            <section class="sd-region" aria-labelledby="st-updates">
-              <header class="sd-region-head"><h2 class="sd-region-title" id="st-updates">Updates</h2><span class="sd-region-meta" id="up-version"></span></header>
-              <div class="pw-stack">
-                <div class="sd-field">
-                  <span class="sd-field-label" id="up-track-l">Track</span>
-                  <div class="sd-seg" role="group" aria-labelledby="up-track-l" id="up-track">
-                    <button type="button" data-track="beta" aria-pressed="false">Beta</button><button type="button" data-track="release" aria-pressed="false">Release</button>
-                  </div>
+        </div>
+        <div class="pw-subpanel" data-subpanel="sync" hidden>
+          <section class="pw-panel" aria-labelledby="st-sync">
+            <header class="pw-panel-head"><h3 id="st-sync">Website sync</h3><span class="pw-panel-meta">Preview of the wayofexile.com sync contract</span></header>
+            <div class="pw-form">
+              <label class="sd-check"><input type="checkbox" role="switch" id="sy-enabled"> Upload session data</label>
+              <p class="sd-field-hint">Off by default. This previews the future wayofexile.com sync contract and shows what each group would contain.</p>
+              <div class="sd-field"><label class="sd-field-label" for="sy-server">Server URL</label><input class="sd-input" id="sy-server" type="url" autocomplete="off" spellcheck="false" placeholder="https://"></div>
+              <div class="pw-toggles" id="sy-groups"></div>
+            </div>
+          </section>
+        </div>
+        <div class="pw-subpanel" data-subpanel="updates" hidden>
+          <section class="pw-panel" aria-labelledby="st-updates">
+            <header class="pw-panel-head"><h3 id="st-updates">Updates</h3><span class="pw-panel-meta" id="up-version"></span></header>
+            <div class="pw-form">
+              <div class="sd-field">
+                <span class="sd-field-label" id="up-track-l">Track</span>
+                <div class="sd-seg" role="group" aria-labelledby="up-track-l" id="up-track">
+                  <button type="button" data-track="beta" aria-pressed="false">Beta</button><button type="button" data-track="release" aria-pressed="false">Release</button>
                 </div>
-                <div class="sd-actions">
-                  <button class="sd-btn" type="button" id="up-check">Check for updates</button>
-                  <button class="sd-btn sd-btn-primary" type="button" id="up-install" hidden>Install update</button>
-                </div>
-                <dl class="sd-kv sd-kv-plain" id="up-info"></dl>
-                <p class="pw-notes" id="up-notes"></p>
               </div>
-            </section>
-            <section class="sd-region" aria-labelledby="st-sync">
-              <header class="sd-region-head"><h2 class="sd-region-title" id="st-sync">Website sync</h2><span class="sd-region-meta">Preview of the wayofexile.com sync contract</span></header>
-              <div class="pw-stack">
-                <label class="sd-check"><input type="checkbox" role="switch" id="sy-enabled"> Upload session data</label>
-                <p class="sd-field-hint">Off by default. This previews the future wayofexile.com sync contract and shows what each group would contain.</p>
-                <div class="sd-field"><label class="sd-field-label" for="sy-server">Server URL</label><input class="sd-input" id="sy-server" type="url" autocomplete="off" spellcheck="false" placeholder="https://"></div>
-                <div class="pw-toggles" id="sy-groups"></div>
+              <div class="sd-actions">
+                <button class="sd-btn" type="button" id="up-check">Check for updates</button>
+                <button class="sd-btn sd-btn-primary" type="button" id="up-install" hidden>Install update</button>
               </div>
-            </section>
-          </div>
+              <dl class="sd-kv sd-kv-plain" id="up-info"></dl>
+              <p class="pw-notes" id="up-notes"></p>
+            </div>
+          </section>
         </div>
       </section>
     </div>

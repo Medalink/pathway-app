@@ -3,6 +3,8 @@ import {
   WIDGETS, PRESETS, h, icon, errorText, tauriInvoke, tauriListen, num, finite, compact, duration,
   indexGame, partForRun, stepLists, applyPreset, withWidget, createWidgetNode, fillWidget, placeWidgetNode, attachDrag,
 } from "./shared.js";
+import { initTitlebar } from "./titlebar.js";
+import { initTelemetry } from "./telemetry.js";
 
 const PITCH = 124;
 const LANES = [
@@ -24,6 +26,10 @@ const GROUPS = [
   ["builds", "Builds"],
 ];
 const VIEWS = ["journey", "overlay", "vetting", "settings"];
+const SUBVIEWS = {
+  vetting: ["signals", "grader", "log"],
+  settings: ["general", "sync", "updates"],
+};
 
 const $ = (id) => document.getElementById(id);
 const setData = (node, key, value) => {
@@ -844,9 +850,14 @@ function renderSettings() {
 
 function renderUpdater() {
   if (!updater) return;
+  $("title-beta").hidden = updater.track !== "beta";
+  setText($("title-ver"), updater.isDev ? "dev" : `v${updater.version}`);
   setText($("up-version"), `Version ${updater.version}${updater.isDev ? " (development build)" : ""}`);
   for (const button of $("up-track").querySelectorAll("button")) button.setAttribute("aria-pressed", String(button.dataset.track === updater.track));
   const offer = updater.offerVersion;
+  const titleUpd = $("title-upd");
+  titleUpd.hidden = !offer;
+  setText(titleUpd, offer ? `Update to ${offer}` : "");
   $("up-install").hidden = !offer;
   $("up-install").disabled = Boolean(updater.installing);
   setText($("up-install"), updater.installing ? "Installing" : offer ? `Install ${offer}` : "Install update");
@@ -937,7 +948,8 @@ async function loadGame() {
 }
 
 function route() {
-  const view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "journey";
+  const [rawView, rawSub] = location.hash.slice(1).split("/");
+  const view = VIEWS.includes(rawView) ? rawView : "journey";
   document.body.dataset.view = view;
   journey.hidden = view !== "journey";
   $("content").hidden = view === "journey";
@@ -945,6 +957,19 @@ function route() {
   for (const link of document.querySelectorAll("[data-nav]")) {
     if (link.dataset.nav === view) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
+  }
+  const subs = SUBVIEWS[view];
+  if (subs) {
+    const sub = subs.includes(rawSub) ? rawSub : subs[0];
+    const page = $(view);
+    page.dataset.sub = sub;
+    for (const link of page.querySelectorAll(`[data-subnav="${view}"] [data-sub]`)) {
+      if (link.dataset.sub === sub) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    }
+    for (const panel of page.querySelectorAll("[data-subpanel]")) {
+      panel.hidden = panel.dataset.subpanel !== sub;
+    }
   }
   if (view === "journey") requestAnimationFrame(() => {
     flushCenter();
@@ -1047,6 +1072,9 @@ function bindJourney() {
 
 function bindChrome() {
   for (const node of document.querySelectorAll("[data-icon-btn]")) node.append(icon(node.dataset.iconBtn));
+  $("title-upd").addEventListener("click", () => {
+    location.hash = "#settings/updates";
+  });
   $("banner-close").addEventListener("click", () => {
     $("banner").hidden = true;
   });
@@ -1158,6 +1186,8 @@ function bindSettings() {
 
 async function boot() {
   init();
+  initTitlebar();
+  initTelemetry();
   bindChrome();
   bindJourney();
   bindSettings();

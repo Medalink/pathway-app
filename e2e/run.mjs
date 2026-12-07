@@ -626,6 +626,22 @@ async function appLane(ctx) {
       await noBanner("select build");
     });
 
+    await check("app: themed titlebar shows Way of Exile, Beta flag, version, live telemetry, and window controls", async () => {
+      expectEqual("titlebar brand", await app.evaluate(text(".jx-title")), "Way of Exile");
+      expectEqual("titlebar beta flag visible", await app.evaluate(`document.getElementById("title-beta").hidden`), false);
+      expectEqual("titlebar version", await app.evaluate(text("#title-ver")), "dev");
+      await app.until(`/^\\d+[MG]$/.test(document.querySelector('#telemetry b[data-t="mem"]')?.textContent.trim() ?? "")`, "runtime_stats populates resident memory", 6000);
+      await app.until(`/^\\d+$/.test(document.querySelector('#telemetry b[data-t="fps"]')?.textContent.trim() ?? "")`, "telemetry burst populates FPS", 4000);
+      expectTrue("telemetry CPU shows percent", /^\d+%$/.test(await app.evaluate(text('#telemetry b[data-t="cpu"]'))));
+      expectTrue("telemetry threads populated", /^\d[\d,]*$/.test(await app.evaluate(text('#telemetry-card dd[data-t="threads"]'))));
+      expectEqual("window controls present", await app.evaluate(count(".jx-winctl button")), 3);
+      await app.evaluate(`(() => { const b = document.getElementById("telemetry"); b.focus(); b.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); })()`);
+      expectEqual("Escape dismisses telemetry tooltip", await app.evaluate(`document.querySelector(".jx-telemetry").dataset.dismissed`), "true");
+      await app.evaluate(`(() => { document.getElementById("telemetry").blur(); })()`);
+      await noBanner("titlebar");
+      noProblems("titlebar");
+    });
+
     await check("app: Journey shows level 11, Freythorn, XP per hour and the five lanes", async () => {
       await app.until(`${text("#jx-level")} === "11"`, "the level numeral reads 11");
       await app.until(`${text("#jx-zone")} === "Freythorn"`, "the zone reads Freythorn");
@@ -739,6 +755,15 @@ async function appLane(ctx) {
         const badge = await app.evaluate(`(() => { const a = [...document.querySelectorAll("#vt-grid .pw-signal")].find((s) => s.querySelector("h3").textContent.trim() === ${js(label)}); return a ? a.querySelector(".sd-badge").textContent.trim() : null; })()`);
         expectTrue(`${label} reads "Seen (n)" (saw ${JSON.stringify(badge)})`, /^Seen \(\d+\)$/.test(badge ?? ""));
       }
+      await app.evaluate(click("#vt-export-btn"));
+      await app.until(`${text("#vt-export-path")}.startsWith("Saved to ")`, "the export reports its path");
+      const report = path.join(home, "vetting-report.json");
+      expectTrue("vetting-report.json exists", fs.existsSync(report));
+      expectAbsent("vetting-report.json", readText(report), [...CHAT_MARKERS, SERVER_IP]);
+      expectTrue("the saved path is the report file", (await app.evaluate(text("#vt-export-path"))).endsWith("vetting-report.json"));
+      await shot("vetting");
+      await app.evaluate(click('[data-subnav="vetting"] [data-sub="grader"]'));
+      await app.until(`document.getElementById("vetting").dataset.sub === "grader"`, "Vetting item grader tab opens");
       await app.evaluate(`(() => { const box = document.querySelector("#vt-grader-slot textarea"); box.value = ${js(ITEM_TEXT)}; box.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
       await app.evaluate(`(() => { [...document.querySelectorAll("#vt-grader-slot button")].find((b) => b.textContent.trim() === "Grade pasted text").click(); return true; })()`);
       await app.until(`document.querySelector("#vt-grader-slot .pw-grade-card .sd-badge")`, "a grade appears");
@@ -746,15 +771,8 @@ async function appLane(ctx) {
       expectTrue(`the verdict badge shows a score of 60 or more (saw ${badge})`, Number(/(\d+)%/.exec(badge)?.[1]) >= 60);
       expectEqual("matched mod rows", await app.evaluate(count('#vt-grader-slot .pw-mods li[data-matched="true"]')), 3);
       expectEqual("grade title", await app.evaluate(text("#vt-grader-slot .pw-grade-head b")), "Dread Song");
-      await app.evaluate(click("#vt-export-btn"));
-      await app.until(`${text("#vt-export-path")}.startsWith("Saved to ")`, "the export reports its path");
-      const report = path.join(home, "vetting-report.json");
-      expectTrue("vetting-report.json exists", fs.existsSync(report));
-      expectAbsent("vetting-report.json", readText(report), [...CHAT_MARKERS, SERVER_IP]);
-      expectTrue("the saved path is the report file", (await app.evaluate(text("#vt-export-path"))).endsWith("vetting-report.json"));
       await noBanner("vetting");
       noProblems("vetting");
-      await shot("vetting");
     });
 
     await check("app: Settings shows the folders found, sync off, and reads the mock update feed", async () => {
@@ -763,19 +781,25 @@ async function appLane(ctx) {
       expectEqual("documents health", await app.evaluate(text("#st-docs-health")), "poe2_production_Config.ini found");
       expectEqual("dialogue health", await app.evaluate(text("#st-dialogue-health")), "output_all_dialogue_to_chat is on");
       expectEqual("PoB health", await app.evaluate(text("#st-pob-health")), "1 PoB2 builds found");
-      expectEqual("website sync is off", await app.evaluate(`document.getElementById("sy-enabled").checked`), false);
       expectEqual("the game folder field", await app.evaluate(`document.getElementById("st-game").value`), fx.game);
       expectEqual("official icon download switch", await app.evaluate(`document.getElementById("st-official-art").checked`), true);
       expectTrue("cached icon count", /^\d+ cached icons$/.test(await app.evaluate(text("#st-data-health"))));
+      await shot("settings");
+      await app.evaluate(click('[data-subnav="settings"] [data-sub="sync"]'));
+      await app.until(`document.getElementById("settings").dataset.sub === "sync"`, "Wayofexile.com sync tab opens");
+      expectEqual("website sync is off", await app.evaluate(`document.getElementById("sy-enabled").checked`), false);
+      await app.evaluate(click('[data-subnav="settings"] [data-sub="updates"]'));
+      await app.until(`document.getElementById("settings").dataset.sub === "updates"`, "Updates tab opens");
       await app.evaluate(click("#up-check"));
       await app.until(`document.getElementById("up-info").innerText.includes(${js(LATEST_FEED_VERSION)})`, "the mock feed version shows as Latest", 20_000);
       expectTrue("the feed was requested", feed.requests.includes("GET /beta/latest.json"));
       expectEqual("no update error", await app.evaluate(`[...document.querySelectorAll("#up-info dt")].some((d) => d.textContent.trim() === "Error")`), false);
       expectEqual("the install offer", await app.evaluate(text("#up-install")), `Install ${LATEST_FEED_VERSION}`);
+      expectEqual("titlebar update offer visible", await app.evaluate(text("#title-upd")), `Update to ${LATEST_FEED_VERSION}`);
       expectEqual("the track", await app.evaluate(`document.querySelector("#up-track [aria-pressed='true']").dataset.track`), "beta");
+      await shot("settings-updates");
       await noBanner("settings");
       noProblems("settings");
-      await shot("settings");
     });
 
     await check("app: the window closes like a user closes it, with exit 0 and no process left", async () => {
