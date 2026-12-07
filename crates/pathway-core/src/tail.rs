@@ -98,7 +98,7 @@ fn modified_ms(path: &Path) -> Option<i64> {
 }
 
 fn infer_zone_offset_ms(log_path: &Path, last_ts_ms: i64) -> Option<i64> {
-    let raw = modified_ms(log_path)? - last_ts_ms;
+    let raw = last_ts_ms - modified_ms(log_path)?;
     let rounded = (raw + QUARTER_HOUR_MS / 2).div_euclid(QUARTER_HOUR_MS) * QUARTER_HOUR_MS;
     (rounded.abs() <= MAX_ZONE_OFFSET_MS).then_some(rounded)
 }

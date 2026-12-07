@@ -118,10 +118,10 @@ export const WIDGETS = [
 
 const DEFAULT_POSITIONS = {
   where: { x: 2, y: 3 },
-  xp: { x: 2, y: 18 },
-  donow: { x: 2, y: 38 },
-  next: { x: 78, y: 3 },
-  item: { x: 76, y: 20 },
+  xp: { x: 2, y: 29 },
+  donow: { x: 2, y: 56 },
+  next: { x: 74, y: 3 },
+  item: { x: 74, y: 29 },
 };
 
 export const PRESETS = {

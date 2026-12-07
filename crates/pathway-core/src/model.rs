@@ -395,11 +395,11 @@ pub struct OverlayConfig {
 impl Default for OverlayConfig {
     fn default() -> Self {
         let placements = [
-            ("where", 2.0, 4.0),
-            ("xp", 2.0, 14.0),
-            ("donow", 2.0, 24.0),
-            ("next", 78.0, 4.0),
-            ("item", 76.0, 16.0),
+            ("where", 2.0, 3.0),
+            ("xp", 2.0, 29.0),
+            ("donow", 2.0, 56.0),
+            ("next", 74.0, 3.0),
+            ("item", 74.0, 29.0),
         ];
         let widgets = placements
             .into_iter()

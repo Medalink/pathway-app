@@ -101,7 +101,7 @@ function applySnapshot(next) {
 
 function fmtClock(ms) {
   if (!finite(ms) || ms <= 0) return "-";
-  return new Date(ms).toLocaleTimeString("en-GB");
+  return new Date(ms).toLocaleTimeString("en-GB", { timeZone: "UTC" });
 }
 
 function showDetail(spec, anchor) {
@@ -201,7 +201,7 @@ function buildRuler() {
   });
 
   const laneEls = { areas: areaLane };
-  const need = { areas: Math.max(183, maxRows * 61), skills: 109, items: 144, passives: 80 };
+  const need = { areas: Math.min(240, Math.max(183, maxRows * 36)), skills: 109, items: 144, passives: 80 };
   for (const laneId of ["skills", "items", "passives"]) {
     const laneSteps = steps.filter((step) => laneOf(step) === laneId);
     const levels = new Map();

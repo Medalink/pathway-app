@@ -50,9 +50,6 @@ param(
     [string]$ToolCache,
     [switch]$AllowToolCacheOnC,
     [string]$UpdaterKey,
-    # -DryRun only, for trying the updater: another tauri config merged over the build (a test copy of the app
-    # with its own name and identifier, so it never touches a real install) and the address the manifest names
-    # the installer at (a local server).
     [string]$TestConfig,
     [string]$TestUrlBase
 )
@@ -63,13 +60,11 @@ $FirstVersion = '0.0.1'
 $TimestampUrl = 'http://timestamp.acs.microsoft.com'
 $BetaPattern = '^v(\d+\.\d+\.\d+)-beta$'
 $StablePattern = '^v(\d+\.\d+\.\d+)$'
-# The fixed release whose latest.json is the Beta track's feed. Its tag matches neither pattern above.
 $FeedTag = 'beta-channel'
 $Placeholder = '0.0.0-dev'
 
 function Write-Step([string]$Text) { Write-Host "==> $Text" -ForegroundColor Cyan }
 
-# Runs a native tool; returns its stdout lines and throws with its stderr on a non-zero exit.
 function Invoke-Tool([string]$Exe, [string[]]$Arguments) {
     $errPath = (New-TemporaryFile).FullName
     try {
@@ -85,13 +80,11 @@ function Invoke-Tool([string]$Exe, [string[]]$Arguments) {
 
 function Get-Gh([string[]]$Arguments) { Invoke-Tool 'gh' $Arguments }
 
-# ---- settings -----------------------------------------------------------------------------------------------
 
 $localSettings = @{}
 $localPath = Join-Path (Split-Path $PSScriptRoot) 'release.local.json'
 if (Test-Path -LiteralPath $localPath) { $localSettings = Get-Content -Raw -LiteralPath $localPath | ConvertFrom-Json -AsHashtable }
 
-# The parameter, else the environment variable, else the release.local.json key, else $null.
 function Resolve-Setting([string]$Value, [string]$EnvName, [string]$Key) {
     if ($Value) { return $Value }
     $fromEnv = if ($EnvName) { [Environment]::GetEnvironmentVariable($EnvName) } else { $null }
@@ -108,7 +101,6 @@ if (-not $TargetDir) { $TargetDir = Join-Path $Root 'target-release' }
 $UpdaterKey = Resolve-Setting $UpdaterKey 'PATHWAY_UPDATER_KEY' 'updaterKey'
 $ToolCache = Resolve-Setting $ToolCache $null 'toolCache'
 
-# ---- tags -> versions ---------------------------------------------------------------------------------------
 
 function Get-Releases {
     $json = (Get-Gh @('release', 'list', '-R', $AppRepo, '--limit', '1000', '--json', 'tagName,isDraft,isPrerelease,createdAt')) -join "`n"
@@ -122,7 +114,6 @@ function Get-LatestStable([object[]]$Releases) {
     return ($stable | Sort-Object { [version]$_.tagName.TrimStart('v') } -Descending | Select-Object -First 1)
 }
 
-# Orders x.y.z (a release) above x.y.z-beta, and both by number.
 function Get-VersionOrder([string]$Text) {
     if ($Text -notmatch '^(\d+)\.(\d+)\.(\d+)(-beta)?$') { throw "'$Text' is not x.y.z or x.y.z-beta" }
     return '{0:D6}.{1:D6}.{2:D6}.{3}' -f [int]$Matches[1], [int]$Matches[2], [int]$Matches[3], $(if ($Matches[4]) { '0' } else { '1' })
@@ -164,14 +155,12 @@ function Get-NewestBeta([object[]]$Releases) {
     return $pick[0].Tag
 }
 
-# The commit a release was built from, read back from its notes (a fixed line, see New-Notes).
 function Get-ReleaseSha([string]$Tag) {
     $body = (Get-Gh @('release', 'view', $Tag, '-R', $AppRepo, '--json', 'body', '--jq', '.body')) -join "`n"
     if ($body -notmatch '(?m)^App commit: ([0-9a-f]{40})\s*$') { return $null }
     return $Matches[1]
 }
 
-# ---- sources ------------------------------------------------------------------------------------------------
 
 function Sync-Repo([string]$Repo, [string]$Name) {
     $dir = Join-Path $Root "repos\$Name"
@@ -191,7 +180,6 @@ function Assert-OnMain([string]$Repo, [string]$Sha) {
     if ($status -notin @('behind', 'identical')) { throw "-AppSha $Sha is not an ancestor of $Repo main." }
 }
 
-# git archive of one commit extracted to $Dest: the committed tree only, never a working copy.
 function Export-Tree([string]$RepoDir, [string]$Sha, [string]$Dest) {
     if (Test-Path -LiteralPath $Dest) { Remove-Item -LiteralPath $Dest -Recurse -Force }
     New-Item -ItemType Directory -Force $Dest | Out-Null
@@ -201,7 +189,6 @@ function Export-Tree([string]$RepoDir, [string]$Sha, [string]$Dest) {
     Remove-Item -LiteralPath $zip -Force
 }
 
-# Replaces the 0.0.0-dev placeholder so pathway-core, pathway and pathway-app carry the real version too.
 function Set-SourceVersion([string]$Src, [string]$Stamp) {
     $manifest = Join-Path $Src 'Cargo.toml'
     $text = [IO.File]::ReadAllText($manifest)
@@ -227,7 +214,6 @@ function Get-CommitTitles([string]$RepoDir, [string]$Base, [string]$Tip) {
     return $lines
 }
 
-# ---- signing ------------------------------------------------------------------------------------------------
 
 function Read-SignCommand {
     if (-not $SignCommand) { throw 'Signing is not set up: pass -SignCommand, set PATHWAY_SIGN_COMMAND, or put "signCommand" in release.local.json.' }
@@ -245,7 +231,6 @@ function Read-SignCommand {
     return $sign
 }
 
-# The dlib signs through the cached Azure CLI login. Check it before a long build, never print the token.
 function Get-AzTokenExpiry([string]$Resource) {
     [datetime]::Parse((Invoke-Tool 'az' @('account', 'get-access-token', '--resource', $Resource, '--query', 'expiresOn', '-o', 'tsv'))[0])
 }
@@ -259,7 +244,6 @@ function Test-SignLogin {
     Write-Host 'signing login valid; az renews the signing token as it signs'
 }
 
-# Throws unless the file carries a trusted, timestamped Authenticode signature; returns the signer.
 function Assert-Signed([string]$Path) {
     $s = Get-AuthenticodeSignature -LiteralPath $Path
     if ($s.Status -ne 'Valid') { throw "$(Split-Path $Path -Leaf) is not signed with a certificate Windows trusts: $($s.Status), $($s.StatusMessage)" }
@@ -267,7 +251,6 @@ function Assert-Signed([string]$Path) {
     return $s.SignerCertificate.Subject
 }
 
-# Tauri's NSIS download goes to %LOCALAPPDATA%\tauri. With a tool cache set, that must be a junction to it.
 function Assert-ToolCacheOffC {
     if ($AllowToolCacheOnC -or -not $ToolCache) { return }
     $dir = Join-Path $env:LOCALAPPDATA 'tauri'
@@ -276,10 +259,7 @@ function Assert-ToolCacheOffC {
     throw "Tauri keeps its NSIS tools in $dir, which is not a junction to $ToolCache, so the build would write to C:. Make it a junction, or pass -AllowToolCacheOnC on a PC where C: is fine."
 }
 
-# ---- updater signature --------------------------------------------------------------------------------------
 
-# The key id of a minisign public key or signature given as the base64 text Tauri uses for both: the 8 bytes after
-# the 2-byte algorithm in the second line of the decoded text.
 function Get-MinisignKeyId([string]$Base64Text) {
     $text = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Base64Text.Trim()))
     $line = @($text -split '\r?\n' | Where-Object { $_ })[1]
@@ -293,8 +273,6 @@ function Read-UpdaterPubkey([string]$ConfigPath) {
     return $key
 }
 
-# Signs a file with the updater key and returns the signature (the text of the .sig file). Throws unless the key is
-# the one whose public half is in the app: an update signed with another key would fail on every PC.
 function New-UpdaterSignature([string]$File, [string]$Pubkey) {
     if (-not $UpdaterKey) { throw 'The updater key is not set: pass -UpdaterKey, set PATHWAY_UPDATER_KEY, or put "updaterKey" in release.local.json (docs/RELEASING.md).' }
     if (-not (Test-Path -LiteralPath $UpdaterKey)) { throw "The updater key $UpdaterKey does not exist (docs/RELEASING.md)." }
@@ -306,7 +284,6 @@ function New-UpdaterSignature([string]$File, [string]$Pubkey) {
     return $sig
 }
 
-# latest.json: what the app reads on its track. The installer's signature is over the file that is uploaded.
 function New-Manifest($Plan, [string]$Notes, [string]$InstallerSig, [string]$BaseUrl) {
     $manifest = [ordered]@{
         version   = $Plan.Version
@@ -317,8 +294,6 @@ function New-Manifest($Plan, [string]$Notes, [string]$InstallerSig, [string]$Bas
     return ($manifest | ConvertTo-Json -Depth 6) + "`n"
 }
 
-# Puts the new manifest in the Beta track's feed unless the feed already names a newer version (a release outranks
-# the betas before it). The feed is a fixed prerelease; the first call creates it.
 function Update-BetaFeed($Plan, [string]$ManifestPath) {
     $exists = $true
     try { $null = Get-Gh @('release', 'view', $FeedTag, '-R', $AppRepo) } catch { $exists = $false }
@@ -333,12 +308,10 @@ function Update-BetaFeed($Plan, [string]$ManifestPath) {
     return 'replaced'
 }
 
-# Reads a feed the way the app does and checks it names this version.
 function Assert-Feed([string]$Url, [string]$Version) {
     $last = $null
     foreach ($try in 1..4) {
         try {
-            # A release asset comes back as application/octet-stream, which Invoke-RestMethod does not parse.
             $file = Join-Path ([IO.Path]::GetTempPath()) "pathway-feed-$PID.json"
             Invoke-WebRequest -Uri $Url -Headers @{ 'User-Agent' = 'pathway-release' } -OutFile $file
             $feed = Get-Content -Raw -LiteralPath $file | ConvertFrom-Json
@@ -352,7 +325,6 @@ function Assert-Feed([string]$Url, [string]$Version) {
     throw "The feed $Url does not name $Version ($last)."
 }
 
-# ---- notes --------------------------------------------------------------------------------------------------
 
 function New-Notes($Plan, [string]$Titles) {
     $since = if ($Plan.Previous) { "since $($Plan.Previous)" } else { 'in the latest commits' }
@@ -373,7 +345,6 @@ function New-Notes($Plan, [string]$Titles) {
     return ($lines -join "`n") + "`n"
 }
 
-# ---- main ---------------------------------------------------------------------------------------------------
 
 if (($TestConfig -or $TestUrlBase) -and -not $DryRun) { throw '-TestConfig and -TestUrlBase are for -DryRun only: a published release must be the real app.' }
 if ($TestConfig -and -not (Test-Path -LiteralPath $TestConfig)) { throw "-TestConfig $TestConfig does not exist." }
@@ -429,15 +400,12 @@ try {
     Export-Tree $repoDir $plan.AppSha $src
     Set-SourceVersion $src $plan.Version
 
-    # The updater key must exist and be the app's key before a build that takes minutes.
     $pubkey = Read-UpdaterPubkey (Join-Path $src 'app\tauri.conf.json')
     $probe = Join-Path $work 'key-probe.txt'
     Set-Content -LiteralPath $probe -Value 'probe' -Encoding ascii
     $null = New-UpdaterSignature $probe $pubkey
     Remove-Item -LiteralPath $probe, "$probe.sig" -Force
 
-    # Commit titles since the last release this lane's readers know: the newest published version release for a
-    # beta, the latest stable one for a release. The feed release is not a base for the notes.
     $newest = @($releases | Where-Object { -not $_.isDraft -and ($_.tagName -match $BetaPattern -or $_.tagName -match $StablePattern) } | Sort-Object createdAt -Descending | Select-Object -First 1)
     $baseTag = if ($Lane -eq 'release') { if ($latestStable) { $latestStable.tagName } else { $null } }
     elseif ($newest.Count) { $newest[0].tagName }
@@ -467,7 +435,6 @@ try {
         Pop-Location
         $env:CARGO_TARGET_DIR = $previousTarget
     }
-    # Named <product>_<version>_x64-setup.exe: Pathway_..., or a test copy's own name.
     $found = @(Get-ChildItem -LiteralPath $bundleDir -Filter "*_$($plan.Version)_x64-setup.exe" -File -ErrorAction SilentlyContinue)
     if ($found.Count -ne 1) { throw "The build did not produce one installer for $($plan.Version) in $bundleDir." }
     $plan.InstallerName = $found[0].Name
@@ -479,8 +446,6 @@ try {
     $installerSigner = Assert-Signed $installer
     Write-Host "$($plan.InstallerName) signed by $installerSigner"
 
-    # The updater signature covers the installer as it is now, after the Authenticode signature: signing it any
-    # earlier makes every update fail verification.
     Write-Step 'Signing for the updater'
     $installerSig = New-UpdaterSignature $installer $pubkey
     Write-Host "signed $($plan.InstallerName) with key $(Get-MinisignKeyId $pubkey)"
