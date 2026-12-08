@@ -1095,7 +1095,7 @@ async function appLane(ctx) {
       expectEqual("level ticks", await app.evaluate(count("#jx-tape .jx-tick")), 100);
       expectEqual("lane columns", await app.evaluate(`[...document.querySelectorAll("#jx-tape .jx-ln")].map((l) => l.dataset.lane)`), ["areas", "skills", "items", "passives", "time"]);
       expectEqual("lane labels", await app.evaluate(`[...document.querySelectorAll("#jx-tape .jx-lbl .jx-lbl-name")].map((l) => l.textContent.trim())`), ["Areas", "Skills", "Items", "Passives", "Time"]);
-      expectEqual("XP per hour label", await app.evaluate(`!!([...document.querySelectorAll(".sd-stat-label")].find((l) => l.textContent.trim() === "XP per hour"))`), true);
+      expectEqual("XP/h label", await app.evaluate(`!!([...document.querySelectorAll(".jx-stat-k")].find((l) => l.textContent.trim() === "XP/h"))`), true);
       expectEqual("active build name", await app.evaluate(text("#build-btn-name")), BUILD_NAME);
       expectEqual("deaths", await app.evaluate(text("#jx-deaths")), "1");
       expectEqual("watcher status", await app.evaluate(text("#watch-status")), "Reading Client.txt");

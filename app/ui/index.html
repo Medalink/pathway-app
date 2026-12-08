@@ -62,7 +62,6 @@
       <span class="jx-build-mark" id="build-btn-mark" aria-hidden="true">-</span>
       <img class="jx-buildart" id="build-btn-art" alt="" hidden>
       <b id="build-btn-name">No build selected</b>
-      <span class="jx-build-sub" id="build-btn-sub">Choose a build</span>
       <span class="jx-build-caret" aria-hidden="true">&#9662;</span>
     </button>
     <div class="jx-pop-wrap">
@@ -119,7 +118,6 @@
           <div class="jx-where">
             <span class="jx-label" id="jx-part">Act</span>
             <p class="jx-zone-name" id="jx-zone">No area yet</p>
-            <div class="jx-pips" id="jx-pips"></div>
             <span class="jx-pips-label" id="jx-pips-label"></span>
           </div>
           <form class="jx-lvl-sync" id="jx-lvl-sync" hidden>
@@ -131,88 +129,124 @@
             <div class="jx-xp-head"><span class="jx-label" id="jx-xp-label">Experience</span><span class="jx-xp-text" id="jx-xp-text">-</span></div>
             <div class="jx-bar" id="jx-xp-bar" role="progressbar" aria-labelledby="jx-xp-label" aria-valuemin="0" aria-valuemax="100"><i></i></div>
           </div>
-          <div class="jx-pace">
-            <div class="sd-stat jx-pace-fig"><span class="sd-stat-label">XP per hour</span><b class="sd-stat-value" id="jx-xph">-</b></div>
-            <div class="sd-stat jx-pace-fig"><span class="sd-stat-label">Next level in</span><b class="sd-stat-value" id="jx-ttl">-</b></div>
-          </div>
-          <dl class="jx-facts">
-            <div class="jx-facts-row">
-              <div><dt>Full experience</dt><dd><span id="jx-range">-</span> <span class="sd-badge" id="jx-penalty" data-tone="success" hidden></span></dd></div>
-              <div><dt>Session</dt><dd id="jx-sess">-</dd></div>
-              <div><dt>Deaths</dt><dd id="jx-deaths">-</dd></div>
+          <div class="jx-hero-stats">
+            <div class="jx-pace">
+              <div class="jx-stat-inline"><span class="jx-stat-k">XP/h</span><b class="jx-pace-val" id="jx-xph">-</b></div>
+              <div class="jx-stat-inline"><span class="jx-stat-k">Next level</span><b class="jx-pace-val" id="jx-ttl">-</b></div>
             </div>
-            <div class="jx-skills"><dt>Skills in use</dt><dd id="jx-inuse" class="jx-inuse"></dd></div>
-          </dl>
+            <div class="jx-facts-inline">
+              <div class="jx-stat-inline"><span class="jx-stat-k">Full XP</span><span class="jx-fact-val"><span id="jx-range">-</span> <span class="sd-badge" id="jx-penalty" data-tone="success" hidden></span></span></div>
+              <div class="jx-stat-inline"><span class="jx-stat-k">Session</span><b class="jx-fact-val" id="jx-sess">-</b></div>
+              <div class="jx-stat-inline"><span class="jx-stat-k">Deaths</span><b class="jx-fact-val" id="jx-deaths">-</b></div>
+            </div>
+            <div class="jx-skills" id="jx-skills-row" hidden>
+              <span class="jx-stat-k">Active skills</span>
+              <div id="jx-inuse" class="jx-inuse"></div>
+            </div>
+          </div>
         </div>
         <div class="jx-lists">
-          <section class="jx-list jx-prep" id="jx-prep" aria-labelledby="jx-prep-h">
-            <header class="jx-list-head"><h3 id="jx-prep-h">Town &amp; filter</h3><span class="sd-badge" id="jx-prep-badge" data-tone="neutral"></span></header>
-            <div class="jx-prep-card" id="jx-vendor-box">
-              <div class="jx-prep-row">
-                <span class="jx-prep-label" id="jx-vendor-label">Vendor regex</span>
-                <span class="sd-badge" id="jx-vendor-src" data-tone="neutral" hidden></span>
-                <div class="jx-prep-actions">
-                  <button class="sd-btn sd-btn-sm" type="button" id="jx-vendor-copy" hidden>Copy</button>
-                  <button class="sd-btn sd-btn-ghost sd-btn-sm" type="button" id="jx-vendor-edit" aria-expanded="false" aria-controls="jx-vendor-form" hidden>Edit</button>
-                </div>
-              </div>
-              <p class="jx-prep-meta" id="jx-vendor-empty">Select or import a build for a vendor search regex</p>
-              <code class="jx-regex-code" id="jx-vendor-code" hidden></code>
-              <form class="jx-prep-edit" id="jx-vendor-form" hidden>
-                <input class="sd-input" id="jx-vendor-input" type="text" maxlength="250" spellcheck="false" autocomplete="off" placeholder='e.g. "movement speed|spirit|minion skills"' aria-label="Custom vendor regex">
-                <div class="sd-actions">
-                  <button class="sd-btn sd-btn-primary sd-btn-sm" type="submit" id="jx-vendor-save">Save regex</button>
-                  <button class="sd-btn sd-btn-ghost sd-btn-sm" type="button" id="jx-vendor-clear">Reset</button>
-                </div>
-              </form>
-            </div>
-            <div class="jx-prep-card" id="jx-filter-box">
-              <div class="jx-prep-row">
-                <span class="jx-prep-label">Loot filter</span>
-                <span class="sd-badge" id="jx-filter-status" data-tone="neutral">None</span>
-                <div class="jx-prep-actions">
-                  <a class="sd-btn sd-btn-ghost sd-btn-sm" href="#filter" id="jx-filter-open">Helper</a>
-                  <button class="sd-btn sd-btn-ghost sd-btn-sm" type="button" id="jx-filter-edit" aria-label="Set custom loot filter link" aria-expanded="false" aria-controls="jx-filter-form" hidden>Set link</button>
-                </div>
-              </div>
-              <p class="jx-prep-meta" id="jx-filter-stage"></p>
-              <div class="jx-filter-links" id="jx-filter-links"></div>
-              <form class="jx-prep-edit" id="jx-filter-form" hidden>
-                <input class="sd-input" id="jx-filter-input" type="url" maxlength="300" spellcheck="false" autocomplete="off" placeholder="https://www.filterblade.xyz/..." aria-label="Custom loot filter link">
-                <div class="sd-actions">
-                  <button class="sd-btn sd-btn-primary sd-btn-sm" type="submit" id="jx-filter-save">Save link</button>
-                  <button class="sd-btn sd-btn-ghost sd-btn-sm" type="button" id="jx-filter-clear">Clear</button>
-                </div>
-              </form>
-            </div>
-          </section>
           <section class="jx-list jx-donow" id="jx-donow-box" aria-labelledby="jx-donow-h">
             <header class="jx-list-head"><h3 id="jx-donow-h">Do now</h3><span class="jx-count" id="jx-donow-n"></span><button class="sd-btn sd-btn-sm" type="button" id="tick-all">Tick all</button></header>
             <ol class="jx-rows jx-scrollrows" id="jx-donow" tabindex="0" aria-labelledby="jx-donow-h"></ol>
             <p class="jx-none" id="jx-donow-none">Nothing due</p>
           </section>
-          <section class="jx-list jx-bonuses" id="jx-bonuses" aria-labelledby="jx-bonuses-h">
-            <header class="jx-list-head"><h3 id="jx-bonuses-h">Campaign bonuses</h3><span class="sd-badge" id="jx-bonuses-badge" data-tone="neutral"></span><button class="sd-btn sd-btn-ghost sd-btn-sm sd-toolbar-btn" type="button" id="jx-bonuses-all" aria-pressed="false">Show all</button></header>
-            <ol class="jx-rows jx-scrollrows" id="jx-bonuses-list" tabindex="0" aria-labelledby="jx-bonuses-h"></ol>
-            <p class="jx-none" id="jx-bonuses-none" hidden>All campaign bonuses earned</p>
-          </section>
-          <section class="jx-list jx-maps" id="jx-maps" aria-labelledby="jx-maps-h" hidden>
-            <header class="jx-list-head"><h3 id="jx-maps-h">Map runs</h3><span class="sd-badge" id="jx-maps-meta" data-tone="neutral"></span></header>
-            <ol class="jx-rows jx-scrollrows" id="jx-maps-list" tabindex="0" aria-labelledby="jx-maps-h"></ol>
-            <p class="jx-none" id="jx-maps-none" hidden>Enter a Waystone map to track run times, portals, and deaths</p>
-          </section>
-          <section class="jx-list jx-atlas" id="jx-atlas" aria-labelledby="jx-atlas-h" hidden>
-            <header class="jx-list-head"><h3 id="jx-atlas-h">Atlas</h3></header>
-            <div class="jx-atlas-rows jx-scrollrows" id="jx-atlas-rows" tabindex="0" aria-labelledby="jx-atlas-h"></div>
-          </section>
-          <section class="jx-list jx-nextup" aria-labelledby="jx-next-h">
-            <header class="jx-list-head"><h3 id="jx-next-h">Up next</h3></header>
-            <ol class="jx-rows" id="jx-next"></ol>
-          </section>
-          <section class="jx-list jx-justdone" aria-labelledby="jx-before-h">
-            <header class="jx-list-head"><h3 id="jx-before-h">Just done</h3></header>
-            <ol class="jx-rows" id="jx-before"></ol>
-          </section>
+          <details class="jx-list jx-fold jx-prep" id="jx-prep" aria-labelledby="jx-prep-h">
+            <summary class="jx-fold-head">
+              <h3 id="jx-prep-h">Town &amp; filter</h3>
+              <span class="sd-badge" id="jx-prep-badge" data-tone="neutral"></span>
+            </summary>
+            <div class="jx-fold-body">
+              <div class="jx-prep-card" id="jx-vendor-box">
+                <div class="jx-prep-row">
+                  <span class="jx-prep-label" id="jx-vendor-label">Vendor regex</span>
+                  <span class="sd-badge" id="jx-vendor-src" data-tone="neutral" hidden></span>
+                  <div class="jx-prep-actions">
+                    <button class="sd-btn sd-btn-sm" type="button" id="jx-vendor-copy" hidden>Copy</button>
+                    <button class="sd-btn sd-btn-ghost sd-btn-sm" type="button" id="jx-vendor-edit" aria-expanded="false" aria-controls="jx-vendor-form" hidden>Edit</button>
+                  </div>
+                </div>
+                <p class="jx-prep-meta" id="jx-vendor-empty">Select a build for a vendor regex</p>
+                <code class="jx-regex-code" id="jx-vendor-code" hidden></code>
+                <form class="jx-prep-edit" id="jx-vendor-form" hidden>
+                  <input class="sd-input" id="jx-vendor-input" type="text" maxlength="250" spellcheck="false" autocomplete="off" placeholder='e.g. "movement speed|spirit|minion skills"' aria-label="Custom vendor regex">
+                  <div class="sd-actions">
+                    <button class="sd-btn sd-btn-primary sd-btn-sm" type="submit" id="jx-vendor-save">Save regex</button>
+                    <button class="sd-btn sd-btn-ghost sd-btn-sm" type="button" id="jx-vendor-clear">Reset</button>
+                  </div>
+                </form>
+              </div>
+              <div class="jx-prep-card" id="jx-filter-box">
+                <div class="jx-prep-row">
+                  <span class="jx-prep-label">Loot filter</span>
+                  <span class="sd-badge" id="jx-filter-status" data-tone="neutral">None</span>
+                  <div class="jx-prep-actions">
+                    <a class="sd-btn sd-btn-ghost sd-btn-sm" href="#filter" id="jx-filter-open">Helper</a>
+                    <button class="sd-btn sd-btn-ghost sd-btn-sm" type="button" id="jx-filter-edit" aria-label="Set custom loot filter link" aria-expanded="false" aria-controls="jx-filter-form" hidden>Set link</button>
+                  </div>
+                </div>
+                <p class="jx-prep-meta" id="jx-filter-stage"></p>
+                <div class="jx-filter-links" id="jx-filter-links"></div>
+                <form class="jx-prep-edit" id="jx-filter-form" hidden>
+                  <input class="sd-input" id="jx-filter-input" type="url" maxlength="300" spellcheck="false" autocomplete="off" placeholder="https://www.filterblade.xyz/..." aria-label="Custom loot filter link">
+                  <div class="sd-actions">
+                    <button class="sd-btn sd-btn-primary sd-btn-sm" type="submit" id="jx-filter-save">Save link</button>
+                    <button class="sd-btn sd-btn-ghost sd-btn-sm" type="button" id="jx-filter-clear">Clear</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </details>
+          <details class="jx-list jx-fold jx-bonuses" id="jx-bonuses" aria-labelledby="jx-bonuses-h">
+            <summary class="jx-fold-head">
+              <h3 id="jx-bonuses-h">Campaign bonuses</h3>
+              <span class="sd-badge" id="jx-bonuses-badge" data-tone="neutral"></span>
+            </summary>
+            <div class="jx-fold-body">
+              <div class="jx-fold-actions">
+                <button class="sd-btn sd-btn-ghost sd-btn-sm sd-toolbar-btn" type="button" id="jx-bonuses-all" aria-pressed="false">Show all</button>
+              </div>
+              <ol class="jx-rows jx-scrollrows" id="jx-bonuses-list" tabindex="0" aria-labelledby="jx-bonuses-h"></ol>
+              <p class="jx-none" id="jx-bonuses-none" hidden>All campaign bonuses earned</p>
+            </div>
+          </details>
+          <details class="jx-list jx-fold jx-maps" id="jx-maps" aria-labelledby="jx-maps-h" open hidden>
+            <summary class="jx-fold-head">
+              <h3 id="jx-maps-h">Map runs</h3>
+              <span class="sd-badge" id="jx-maps-meta" data-tone="neutral"></span>
+            </summary>
+            <div class="jx-fold-body">
+              <ol class="jx-rows jx-scrollrows" id="jx-maps-list" tabindex="0" aria-labelledby="jx-maps-h"></ol>
+              <p class="jx-none" id="jx-maps-none" hidden>Enter a Waystone map to track runs</p>
+            </div>
+          </details>
+          <details class="jx-list jx-fold jx-atlas" id="jx-atlas" aria-labelledby="jx-atlas-h" hidden>
+            <summary class="jx-fold-head">
+              <h3 id="jx-atlas-h">Atlas</h3>
+              <span class="sd-badge" id="jx-atlas-badge" data-tone="neutral"></span>
+            </summary>
+            <div class="jx-fold-body">
+              <div class="jx-atlas-rows jx-scrollrows" id="jx-atlas-rows" tabindex="0" aria-labelledby="jx-atlas-h"></div>
+            </div>
+          </details>
+          <details class="jx-list jx-fold jx-nextup" id="jx-nextup" aria-labelledby="jx-next-h">
+            <summary class="jx-fold-head">
+              <h3 id="jx-next-h">Up next</h3>
+              <span class="jx-fold-meta" id="jx-next-meta"></span>
+            </summary>
+            <div class="jx-fold-body">
+              <ol class="jx-rows" id="jx-next"></ol>
+            </div>
+          </details>
+          <details class="jx-list jx-fold jx-justdone" id="jx-justdone" aria-labelledby="jx-before-h">
+            <summary class="jx-fold-head">
+              <h3 id="jx-before-h">Just done</h3>
+              <span class="jx-fold-meta" id="jx-before-meta"></span>
+            </summary>
+            <div class="jx-fold-body">
+              <ol class="jx-rows" id="jx-before"></ol>
+            </div>
+          </details>
         </div>
       </aside>
 
@@ -252,10 +286,9 @@
         <div class="tr-hover" id="tr-hover" hidden></div>
         <div class="tr-legend" aria-label="Passive node key">
           <span class="tr-leg"><i data-k="alloc"></i>Allocated</span>
-          <span class="tr-leg"><i data-k="due"></i>Due now</span>
-          <span class="tr-leg"><i data-k="later"></i>Planned later</span>
+          <span class="tr-leg"><i data-k="due"></i>Due</span>
+          <span class="tr-leg"><i data-k="later"></i>Planned</span>
           <span class="tr-leg"><i data-k="extra"></i>Off-plan</span>
-          <span class="tr-leg"><i data-k="idle"></i>Other</span>
         </div>
         <div class="tr-empty" id="tr-empty" hidden>
           <p id="tr-empty-msg">Loading passive tree graph...</p>
@@ -290,7 +323,8 @@
           <header class="pw-panel-head">
             <div class="pw-panel-title"><h3 id="gr-link-h">Linked poe.ninja character</h3><span class="sd-badge" id="gr-badge" data-tone="neutral">Not linked</span></div>
             <div class="sd-actions">
-              <button class="sd-btn sd-btn-sm" type="button" id="gr-refresh-btn" hidden>Refresh crawl</button>
+              <button class="sd-btn sd-btn-ghost sd-btn-sm" type="button" id="gr-change-btn" aria-expanded="false" aria-controls="gr-link-form" hidden>Change link</button>
+              <button class="sd-btn sd-btn-sm" type="button" id="gr-refresh-btn" hidden>Refresh</button>
               <button class="sd-btn sd-btn-ghost sd-btn-sm" type="button" id="gr-unlink-btn" hidden>Unlink</button>
             </div>
           </header>
@@ -345,9 +379,12 @@
               <button class="sd-btn sd-btn-primary sd-btn-sm" type="button" id="fl-write">Write wayofexile-level-sync.filter</button>
             </div>
           </header>
-          <label class="sd-check"><input type="checkbox" role="switch" id="fl-include-base" checked> Include active filter below override rules (creates a new file; existing filters are never edited)</label>
+          <label class="sd-check"><input type="checkbox" role="switch" id="fl-include-base" checked> Include active filter below override</label>
           <p class="sd-meta" id="fl-written-path"></p>
-          <pre class="fl-code" id="fl-code" tabindex="0"></pre>
+          <details class="fl-fold">
+            <summary>Preview generated rules</summary>
+            <pre class="fl-code" id="fl-code" tabindex="0"></pre>
+          </details>
         </section>
         <section class="pw-panel" aria-labelledby="fl-installed-h">
           <header class="pw-panel-head">

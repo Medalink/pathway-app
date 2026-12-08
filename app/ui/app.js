@@ -63,6 +63,9 @@ let ruler = null;
 let vendorEditBuildId = null;
 let filterEditBuildId = null;
 let removeArmed = null;
+let lastInTown = false;
+let gearFormOpen = false;
+let lastGearUrl = "";
 
 const journey = $("journey");
 const treePage = $("tree");
@@ -259,7 +262,7 @@ function showHoverTip(spec, anchor) {
         ...(stop.quest ?? []).slice(0, 2).map((q) => `Quest: ${q}`),
       ].filter(Boolean);
       if (bullets.length) kids.push(h("ul", { class: "jx-hovertip-list" }, bullets.map((line) => h("li", null, line))));
-      kids.push(h("p", { class: "jx-hovertip-foot" }, "Click for full area notes."));
+      kids.push(h("p", { class: "jx-hovertip-foot" }, "Click for area details"));
     } else {
       const step = snap?.activeBuild?.steps?.find((entry) => entry.id === spec.id);
       if (!step) return;
@@ -269,7 +272,7 @@ function showHoverTip(spec, anchor) {
         ? (step.autoTicked ? "Allocated" : "Done")
         : state === "due"
           ? "Due now"
-          : `Planned Lv ${step.level}`;
+          : `Lv ${step.level}`;
       tone = state === "done" ? "success" : state === "due" ? "pending" : "accent";
       kids.push(
         h("div", { class: "jx-hovertip-head" }, h("b", null, step.title), h("span", { class: "sd-badge", dataset: { tone } }, stateText)),
@@ -281,29 +284,21 @@ function showHoverTip(spec, anchor) {
         if (stats.length) {
           kids.push(h("ul", { class: "jx-hovertip-list" }, stats.slice(0, 5).map((line) => h("li", null, line))));
         } else {
-          kids.push(h("p", { class: "jx-hovertip-foot" }, "Passive tree node from your active build."));
+          kids.push(h("p", { class: "jx-hovertip-foot" }, "Build passive node"));
         }
-        kids.push(h("p", { class: "jx-hovertip-foot" }, state === "due"
-          ? "Yellow dot = due at your current level. Click for details or jump to Tree."
-          : state === "done"
-            ? "Checkmark = allocated on your character. Click to inspect."
-            : "Click to inspect or view on the interactive passive tree."));
+        kids.push(h("p", { class: "jx-hovertip-foot" }, "Click for details or Show on Tree"));
       } else if (step.kind === "item") {
         const mods = step.mods ?? [];
         if (mods.length) {
           kids.push(h("ul", { class: "jx-hovertip-list" }, mods.slice(0, 5).map((line) => h("li", null, line))));
         }
-        kids.push(h("p", { class: "jx-hovertip-foot" }, state === "due"
-          ? "Yellow dot = equip or upgrade around this level. Copy an item in-game (Ctrl+C) to grade it."
-          : "Equipment target from your active build. Click to view wanted stats."));
+        kids.push(h("p", { class: "jx-hovertip-foot" }, "Copy in-game (Ctrl+C) to grade"));
       } else if (step.kind === "skill") {
         const supports = (step.supports ?? []).map((s) => s.name);
         if (supports.length) {
           kids.push(h("ul", { class: "jx-hovertip-list" }, h("li", null, `Supports: ${supports.join(", ")}`)));
         }
-        kids.push(h("p", { class: "jx-hovertip-foot" }, state === "due"
-          ? "Yellow dot = uncut gem unlocks by your current level. Click for full links."
-          : "Active skill gem from your build. Click to view support links."));
+        kids.push(h("p", { class: "jx-hovertip-foot" }, "Click for linked supports"));
       }
     }
     hovertip.dataset.tone = tone;
@@ -593,7 +588,6 @@ function updateRuler() {
       text = entry?.done ? duration(entry.secs) : "-";
     } else if (level != null && finite(run.xpPerHour) && run.xpPerHour > 0 && l < 100) {
       text = `~${duration((needAt(l) / run.xpPerHour) * 3600)}`;
-      noteText = "estimate";
     } else if (entry?.done) {
       kind = "past";
       text = duration(entry.secs);
@@ -687,9 +681,6 @@ function renderStage() {
   setText($("jx-zone"), run.areaName ?? (run.hasRealEvents ? "Unknown area" : "No area yet"));
 
   const partIndex = part ? game.parts.indexOf(part) : -1;
-  renderIf("pips", `${game.parts.length}:${partIndex}`, () => {
-    $("jx-pips").replaceChildren(...game.parts.map((entry, index) => h("i", { dataset: { when: partIndex < 0 ? "next" : index < partIndex ? "past" : index === partIndex ? "now" : "next" }, title: entry.name })));
-  });
   setText($("jx-pips-label"), part ? `${part.name} · ${partIndex + 1} of ${game.parts.length}` : "");
 
   const needed = finite(run.xpNeededInLevel) ? run.xpNeededInLevel : 0;
@@ -714,8 +705,9 @@ function renderStage() {
   setText($("jx-deaths"), finite(run.deaths) ? String(run.deaths) : "-");
 
   const used = lists.steps.filter((step) => step.kind === "skill" && lists.ticked.has(step.id) && (level == null || step.level <= level));
+  $("jx-skills-row").hidden = used.length === 0;
   renderIf("inuse", `${level == null}:${used.map((step) => step.id).join()}`, () => {
-    $("jx-inuse").replaceChildren(...(used.length ? used.slice(0, 10).map((step) => h("span", { title: step.title }, artTile(step.artKey, "bolt", "jx-ico", stepMeta(step)))) : [h("span", { class: "jx-faint" }, "None ticked yet")]));
+    $("jx-inuse").replaceChildren(...used.slice(0, 10).map((step) => h("span", { title: step.title }, artTile(step.artKey, "bolt", "jx-ico", stepMeta(step)))));
   });
 
   renderIf("donow", lists.due.map((step) => `${step.id}`).join(), () => {
@@ -734,6 +726,7 @@ function renderStage() {
     ...(level != null ? lists.upcoming.map((step) => ({ key: step.id, level: step.level, step })) : []),
     ...game.stops.filter((entry) => entry.level > minStopLevel && !(run.visitedAreas ?? []).includes(entry.id)).map((entry) => ({ key: entry.id, level: entry.level, stop: entry })),
   ].sort((a, b) => a.level - b.level).slice(0, 3);
+  setText($("jx-next-meta"), upcoming.length ? String(upcoming.length) : "");
   renderIf("next", `${level ?? "-"}:${minStopLevel}:${upcoming.map((entry) => entry.key).join()}`, () => {
     $("jx-next").replaceChildren(...upcoming.map((entry, index) => entry.step
       ? miniRow({ state: "next", first: index === 0, glyph: LANE_GLYPH[laneOf(entry.step)], artKey: entry.step.artKey, title: entry.step.title, sub: `${entry.step.label} · level ${entry.step.level}`, away: awayNode(entry.level, level), detailSpec: { type: "step", id: entry.step.id }, step: entry.step })
@@ -743,6 +736,7 @@ function renderStage() {
 
   const ticks = snap.progress?.tickedStepIds ?? [];
   const recent = ticks.map((id) => lists.steps.find((step) => step.id === id)).filter((step) => step && (level == null || step.level <= level)).slice(-2).reverse();
+  setText($("jx-before-meta"), recent.length ? String(recent.length) : "");
   renderIf("before", `${level ?? "-"}:${recent.map((step) => step.id).join()}`, () => {
     $("jx-before").replaceChildren(...(recent.length
       ? recent.map((step) => miniRow({ state: "done", first: false, glyph: LANE_GLYPH[laneOf(step)], artKey: step.artKey, title: step.title, sub: `${step.label} · level ${step.level}`, away: awayNode(step.level, level), detailSpec: { type: "step", id: step.id }, step, ticked: true }))
@@ -755,6 +749,9 @@ function renderStage() {
   $("jx-atlas").hidden = !atlasOn;
   if (atlasOn) {
     const counts = snap.progress?.atlasCounts ?? {};
+    const totalPts = game.atlas.reduce((sum, tree) => sum + (counts[tree.id] ?? 0), 0);
+    const totalCap = game.atlas.reduce((sum, tree) => sum + (tree.notables ?? 0), 0);
+    setText($("jx-atlas-badge"), `${totalPts}/${totalCap}`);
     renderIf("atlas", game.atlas.map((tree) => `${tree.id}:${counts[tree.id] ?? 0}`).join(), () => {
       $("jx-atlas-rows").replaceChildren(...game.atlas.map((tree) => {
         const count = counts[tree.id] ?? 0;
@@ -934,6 +931,12 @@ function renderPrep() {
   const build = snap.activeBuild;
   const prep = $("jx-prep");
   const inTown = Boolean(run.inTown);
+  if (inTown !== lastInTown) {
+    if (inTown || !(vendorEditBuildId || filterEditBuildId || prep.contains(document.activeElement))) {
+      prep.open = inTown;
+    }
+    lastInTown = inTown;
+  }
   setData(prep, "town", String(inTown));
   setText($("jx-prep-h"), inTown ? "Town stop" : "Town & filter");
   const advice = filterAdvice(snap, game);
@@ -1087,7 +1090,6 @@ function renderChrome() {
   setData($("char-dot"), "tone", activeChar ? "success" : "pending");
   const build = snap.activeBuild;
   setText($("build-btn-name"), build?.name ?? "No build selected");
-  setText($("build-btn-sub"), build ? [build.author, build.ascendancy].filter(Boolean).join(" · ") : "Choose a build");
   renderPortrait(false);
   setText($("sb-build"), run.buildLoadedName ?? (build ? "selected" : "none"));
   const filterId = run.filterLoadedId ?? health.configFilterId;
@@ -1669,14 +1671,24 @@ function renderBuilds() {
 function renderGear() {
   const url = snap.linkedPoeninjaUrl ?? "";
   const linked = snap.linkedCharacter ?? null;
+  if (url !== lastGearUrl) {
+    lastGearUrl = url;
+    gearFormOpen = false;
+  }
   syncInput("gr-url", url);
   const badge = $("gr-badge");
+  const changeBtn = $("gr-change-btn");
   const refreshBtn = $("gr-refresh-btn");
   const unlinkBtn = $("gr-unlink-btn");
+  const linkForm = $("gr-link-form");
   const summary = $("gr-summary");
 
+  changeBtn.hidden = !linked;
   refreshBtn.hidden = !url;
   unlinkBtn.hidden = !url;
+  linkForm.hidden = Boolean(linked && !gearFormOpen);
+  setText(changeBtn, gearFormOpen ? "Hide link" : "Change link");
+  changeBtn.setAttribute("aria-expanded", String(gearFormOpen));
 
   if (!linked) {
     setText(badge, "Not linked");
@@ -1693,8 +1705,7 @@ function renderGear() {
     return;
   }
 
-  const label = [linked.characterName, `Lv ${linked.level}`, linked.ascendancy || linked.className].filter(Boolean).join(" · ");
-  setText(badge, label);
+  setText(badge, `Linked · ${linked.characterName}`);
   setData(badge, "tone", "success");
 
   const crawledAt = linked.fetchedTsMs > 0
@@ -1781,10 +1792,10 @@ function renderFilter() {
 
   renderIf("fl-summary", JSON.stringify([active, report.currentLevel, report.areaLevel, report.recommendedStrictness]), () => {
     const cards = [
-      ["Active filter", active ? `${active.displayName}${active.isOnline ? " (Online)" : " (Local)"}` : "None detected"],
-      ["Detected strictness", active ? active.strictnessLabel : "-"],
+      ["Loaded", active ? `${active.displayName}${active.isOnline ? " (Online)" : " (Local)"}` : "None detected"],
+      ["Strictness", active ? active.strictnessLabel : "-"],
       [`Recommended (Lv ${report.currentLevel})`, report.recommendedStrictness],
-      ["Parsed rules", active ? `${num(active.ruleCount)} (${num(active.showCount)} Show / ${num(active.hideCount)} Hide)` : "0"],
+      ["Rules", active ? `${num(active.ruleCount)} (${num(active.showCount)} Show / ${num(active.hideCount)} Hide)` : "0"],
     ];
     $("fl-summary").replaceChildren(...cards.map(([label, val]) => h("div", { class: "fl-stat" }, h("span", { class: "sd-stat-label" }, label), h("b", null, val))));
   });
@@ -2143,6 +2154,7 @@ function bindChrome() {
   });
   $("jx-bonuses-all").addEventListener("click", () => {
     showAllBonuses = !showAllBonuses;
+    if (showAllBonuses) $("jx-bonuses").open = true;
     if (snap) renderBonuses(snap.run);
   });
   $("sb-dock-log").addEventListener("click", () => {
@@ -2151,7 +2163,11 @@ function bindChrome() {
   $("sb-dock-filter").addEventListener("click", () => {
     location.hash = "#journey";
     route();
-    $("jx-prep")?.scrollIntoView({ block: "nearest" });
+    const prep = $("jx-prep");
+    if (prep) {
+      prep.open = true;
+      prep.scrollIntoView({ block: "nearest" });
+    }
   });
   $("sb-dock-overlay").addEventListener("click", async (event) => {
     const button = event.currentTarget;
@@ -2551,6 +2567,11 @@ function bindGear() {
     setData(el, "tone", tone);
     el.hidden = !msg;
   };
+  $("gr-change-btn").addEventListener("click", () => {
+    gearFormOpen = !gearFormOpen;
+    if (snap) renderGear();
+    if (gearFormOpen) $("gr-url").focus();
+  });
   $("gr-link-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const url = $("gr-url").value.trim();
@@ -2560,8 +2581,10 @@ function bindGear() {
     try {
       const next = await tauriInvoke("link_poeninja_character", { url });
       dirtyInputs.delete("gr-url");
+      gearFormOpen = false;
       applySnapshot(next);
-      setStatus("Character linked and crawled.", "success");
+      setStatus("");
+      $("gr-change-btn").focus();
       toast("poe.ninja character synced", { tone: "success" });
     } catch (err) {
       setStatus(errorText(err), "danger");
@@ -2575,7 +2598,7 @@ function bindGear() {
     try {
       const next = await tauriInvoke("refresh_poeninja_character", {});
       applySnapshot(next);
-      setStatus("Character refreshed.", "success");
+      setStatus("");
       toast("poe.ninja character refreshed", { tone: "success" });
     } catch (err) {
       setStatus(errorText(err), "danger");
@@ -2587,8 +2610,9 @@ function bindGear() {
     const next = await call("unlink_poeninja_character");
     if (next) {
       dirtyInputs.delete("gr-url");
+      gearFormOpen = false;
       applySnapshot(next);
-      setStatus("Unlinked poe.ninja character.");
+      setStatus("");
       toast("poe.ninja character unlinked", { tone: "success" });
     }
   });

@@ -434,7 +434,7 @@ export function createTreeController({ call, applySnapshot, toast }) {
       : h("p", { class: "pw-empty" }, "Travel or class start node.");
 
     box.replaceChildren(
-      h("div", { class: "tr-insp-head" }, h("b", null, node.name || `Node #${node.id}`), h("span", { class: "jx-mono tr-node-id" }, `#${node.id}`)),
+      h("div", { class: "tr-insp-head" }, h("b", null, node.name || "Passive node")),
       h("div", { class: "tr-badges" }, ...badges),
       stats,
       h("div", { class: "sd-actions" },
