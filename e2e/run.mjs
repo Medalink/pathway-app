@@ -897,13 +897,18 @@ async function appLane(ctx) {
     });
     if (!app) return;
 
-    await check("app: choosing the first build in the build dialog selects it", async () => {
+    await check("app: auto-selects BuildPlanner build from Client.txt and switches builds in the dialog", async () => {
+      await app.until(`${text("#build-btn-name")} === ${js(BUILD_NAME)}`, "Demo.build auto-selects Alpha Demo from Client.txt");
+      await waitFile(() => typeof progress().selectedBuildId === "string", "progress.json records the auto-selected build");
       await app.evaluate(click("#build-btn"));
       await app.until(`${count("#builds-list li")} === 2`, "both builds are listed");
       expectEqual("the listed builds", await app.evaluate(`[...document.querySelectorAll("#builds-list li .pw-build-main b")].map((b) => b.textContent)`), [BUILD_NAME, POB_NAME]);
+      await app.evaluate(click(`#builds-list li:nth-child(2) button`));
+      await app.until(`${text("#build-btn-name")} === ${js(POB_NAME)}`, "switching to the second build updates the header");
+      await app.evaluate(click("#build-btn"));
+      await app.until(`document.getElementById("builds").open`, "build dialog re-opens");
       await app.evaluate(click(`#builds-list li:first-child button`));
-      await app.until(`${text("#build-btn-name")} === ${js(BUILD_NAME)}`, "the active build name shows in the header");
-      await waitFile(() => typeof progress().selectedBuildId === "string", "progress.json records the selected build");
+      await app.until(`${text("#build-btn-name")} === ${js(BUILD_NAME)}`, "switching back to Alpha Demo updates the header");
       await noBanner("select build");
     });
 
@@ -1014,10 +1019,17 @@ async function appLane(ctx) {
       await shot("journey");
     });
 
-    await check("app: the Overlay view opens and turns the real overlay window on and off", async () => {
+    await check("app: the Overlay view opens, auto-hides on focus loss, manages hotkeys, and shows transient Ctrl+C item grade toasts", async () => {
       await view("overlay");
       expectEqual("vendor town-only toggle defaults on", await app.evaluate(`document.getElementById("ov-vendor-town").checked`), true);
       expectEqual("vendor auto-copy defaults off", await app.evaluate(`document.getElementById("ov-vendor-autocopy").checked`), false);
+      expectEqual("auto-hide unfocused defaults on", await app.evaluate(`document.getElementById("ov-autohide").checked`), true);
+      expectEqual("transient item toast defaults on", await app.evaluate(`document.getElementById("ov-item-toast").checked`), true);
+      expectEqual("toggle overlay hotkey defaults off", await app.evaluate(`document.getElementById("ov-hk-toggleOverlay-on").checked`), false);
+      await app.evaluate(click("#ov-hk-toggleOverlay-on"));
+      await waitFile(() => overlayFile().hotkeys?.toggleOverlay === "Ctrl+Shift+O", "overlay.json records toggleOverlay hotkey");
+      await app.evaluate(click("#ov-hk-toggleOverlay-on"));
+      await waitFile(() => overlayFile().hotkeys?.toggleOverlay == null, "overlay.json clears toggleOverlay hotkey");
       await app.evaluate(click("#ov-visible"));
       await app.until(`document.getElementById("ov-visible").checked`, "Show Overlay stays on");
       await waitFile(() => overlayFile().visible === true, "overlay.json records visible");
@@ -1025,14 +1037,34 @@ async function appLane(ctx) {
       try {
         await overlay.until(`document.body.hidden === false && Boolean(document.querySelector('#hud [data-widget="vendor"]'))`, "the overlay page shows");
         await overlay.until(`document.querySelector('#hud [data-widget="vendor"]').hidden === true`, "vendor overlay stays hidden outside town");
+
+        const focusLoss = logWriter();
+        focusLoss.at(Date.now() + 500, "[WINDOW] Lost focus");
+        fs.appendFileSync(fx.clientTxt, focusLoss.text());
+        await overlay.until(`document.body.hidden === true`, "overlay hides when PoE2 loses focus", 8000);
+
         await app.evaluate(click("#ov-edit"));
         await waitFile(() => overlayFile().editMode === true, "overlay.json records edit mode");
-        await overlay.until(`document.body.dataset.edit === "true" && document.getElementById("edit-bar").hidden === false`, "the overlay window enters edit mode");
+        await overlay.until(`document.body.hidden === false && document.body.dataset.edit === "true" && document.getElementById("edit-bar").hidden === false`, "overlay reappears in edit mode even while unfocused");
         expectEqual("vendor overlay shows in edit mode for placement", await overlay.evaluate(`document.querySelector('#hud [data-widget="vendor"]').hidden`), false);
         expectTrue("overlay widgets are drawn", (await overlay.evaluate(count("#hud .pw-widget:not([hidden])"))) >= 2);
         expectTrue("the overlay shows the level", /Level 12/.test(await overlay.evaluate(`document.getElementById("hud").innerText`)));
         await app.evaluate(click("#ov-edit"));
         await waitFile(() => overlayFile().editMode === false, "overlay.json records edit mode off");
+
+        const focusGain = logWriter();
+        focusGain.at(Date.now() + 1000, "[WINDOW] Gained focus");
+        fs.appendFileSync(fx.clientTxt, focusGain.text());
+        await overlay.until(`document.body.hidden === false`, "overlay reappears when PoE2 regains focus", 8000);
+
+        await app.evaluate(click('#ov-toggles input[data-widget="item"]'));
+        await waitFile(() => overlayFile().widgets?.item?.enabled === false, "item widget disabled");
+        await app.evaluate(`window.__TAURI__.core.invoke("grade_item_text", { raw: ${js(ITEM_TEXT)} })`);
+        await overlay.until(`document.getElementById("ov-toast").hidden === false && document.getElementById("ov-toast").textContent.includes("Dread Song")`, "transient item grade toast shows when item widget is off", 6000);
+        await app.evaluate(click('#ov-toggles input[data-widget="item"]'));
+        await waitFile(() => overlayFile().widgets?.item?.enabled === true, "item widget re-enabled");
+        await overlay.until(`document.getElementById("ov-toast").hidden === true`, "enabling item widget clears transient toast");
+
         await shot("overlay");
         if (ctx.shots) await overlay.screenshot(path.join(ctx.shots, "overlay-window.png"));
         expectEqual("overlay page problems", overlay.problems, []);
@@ -1166,7 +1198,8 @@ async function appLane(ctx) {
       await app.until(`document.getElementById("builds").open`, "builds dialog opens for ZIP upload");
       const uiZipB64 = makeZip([
         { name: "lvl 1-11 - Zip Demo.build", data: buildPlannerJson("lvl 1-11 - Zip Demo"), compress: false },
-        { name: "lvl 12-30 - Zip Demo.build", data: buildPlannerJson("lvl 12-30 - Zip Demo"), compress: true },
+        { name: "lvl 12-12 - Zip Demo.build", data: buildPlannerJson("lvl 12-12 - Zip Demo"), compress: true },
+        { name: "lvl 13-30 - Zip Demo.build", data: buildPlannerJson("lvl 13-30 - Zip Demo"), compress: true },
       ]).toString("base64");
       await app.evaluate(`(() => {
         const bin = atob(${js(uiZipB64)});
@@ -1179,16 +1212,21 @@ async function appLane(ctx) {
         input.dispatchEvent(new Event("change", { bubbles: true }));
         return true;
       })()`);
-      await app.until(`!document.getElementById("builds").open && ${text("#build-btn-name")} === "lvl 12-30 - Zip Demo"`, "ZIP upload auto-selects level 12-30 variant");
+      await app.until(`!document.getElementById("builds").open && ${text("#build-btn-name")} === "lvl 12-12 - Zip Demo"`, "ZIP upload auto-selects level 12-12 variant");
+
+      const lvlStep = logWriter();
+      lvlStep.at(Date.now() + 4000, `: ${CHARACTER} (${CLASS}) is now level 13`);
+      fs.appendFileSync(fx.clientTxt, lvlStep.text());
+      await app.until(`${text("#build-btn-name")} === "lvl 13-30 - Zip Demo"`, "leveling up auto-advances to sibling lvl 13-30 variant", 8000);
 
       await app.evaluate(click("#build-btn"));
-      await app.until(`${count("#builds-list li")} === 6`, "local, Maxroll, pobb.in, and both ZIP variants appear");
-      expectEqual("imported builds have Remove buttons only", await app.evaluate(count("#builds-list [data-remove-build]")), 4);
+      await app.until(`${count("#builds-list li")} === 7`, "local, Maxroll, pobb.in, and all three ZIP variants appear");
+      expectEqual("imported builds have Remove buttons only", await app.evaluate(count("#builds-list [data-remove-build]")), 5);
       await app.evaluate(click("#builds-list [data-remove-build]"));
       expectEqual("first Remove click arms confirmation", await app.evaluate(text("#builds-list [data-remove-build]")), "Confirm?");
-      expectEqual("first Remove click does not delete yet", await app.evaluate(count("#builds-list li")), 6);
+      expectEqual("first Remove click does not delete yet", await app.evaluate(count("#builds-list li")), 7);
       await app.evaluate(click("#builds-list [data-remove-build]"));
-      await app.until(`${count("#builds-list li")} === 5`, "second Remove click deletes the imported build");
+      await app.until(`${count("#builds-list li")} === 6`, "second Remove click deletes the imported build");
       await app.evaluate(`document.getElementById("builds").close()`);
       await noBanner("import build");
       noProblems("import build");

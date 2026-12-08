@@ -300,23 +300,59 @@ impl Workspace {
         let (report, added_events) = tail::ingest_with_events(&self.paths, &log)?;
         if !added_events.is_empty() {
             let mut progress = self.load_progress()?;
-            if progress.pinned_character.is_none() {
-                let all_events = self.load_events()?;
-                let reduced = reducer::reduce(&all_events, self.game, &ProgressState::default(), 0);
-                if let Some(name) = reduced.character_name {
-                    let identified_in_batch = added_events.iter().any(|event| {
-                        matches!(
-                            &event.kind,
-                            LogEventKind::LevelUp { name: event_name, .. }
-                                | LogEventKind::CharacterWhois { name: event_name, .. }
-                                if event_name == &name
-                        )
-                    });
-                    if identified_in_batch {
-                        progress.pinned_character = Some(name);
-                        self.save_progress(&progress)?;
-                    }
+            let mut dirty = false;
+            let all_events = self.load_events()?;
+            let reduced_for_pin =
+                reducer::reduce(&all_events, self.game, &ProgressState::default(), 0);
+            if progress.pinned_character.is_none()
+                && let Some(name) = reduced_for_pin.character_name
+            {
+                let identified_in_batch = added_events.iter().any(|event| {
+                    matches!(
+                        &event.kind,
+                        LogEventKind::LevelUp { name: event_name, .. }
+                            | LogEventKind::CharacterWhois { name: event_name, .. }
+                            if event_name == &name
+                    )
+                });
+                if identified_in_batch {
+                    progress.pinned_character = Some(name);
+                    dirty = true;
                 }
+            }
+            if settings.auto_select_build {
+                let reduced = reducer::reduce(&all_events, self.game, &progress, self.log_now_ms());
+                let builds = self.refresh_builds_for(&settings);
+                let newly_loaded = added_events
+                    .iter()
+                    .rev()
+                    .find_map(|event| match &event.kind {
+                        LogEventKind::BuildLoaded { file_name } => Some(file_name.as_str()),
+                        _ => None,
+                    });
+                let target_loaded = newly_loaded.or_else(|| {
+                    progress
+                        .selected_build_id
+                        .is_none()
+                        .then_some(reduced.build_loaded_name.as_deref())
+                        .flatten()
+                });
+                if let Some(loaded_name) = target_loaded
+                    && let Some(matched) = find_matching_loaded_build(&builds, loaded_name)
+                    && progress.selected_build_id.as_deref() != Some(matched.id.as_str())
+                {
+                    progress.selected_build_id = Some(matched.id.clone());
+                    progress.ticked_step_ids.clear();
+                    dirty = true;
+                }
+                if let Some(level) = reduced.level
+                    && advance_variant_for_level(&mut progress, &builds, level)
+                {
+                    dirty = true;
+                }
+            }
+            if dirty {
+                self.save_progress(&progress)?;
             }
         }
         Ok(report)
@@ -447,6 +483,7 @@ impl Workspace {
             art_pack_count,
             watching: settings.watch && client_log_found,
             last_read_ts_ms: state.last_line_ts,
+            hotkey_errors: std::collections::BTreeMap::new(),
         }
     }
 
@@ -969,6 +1006,13 @@ impl Workspace {
                 progress.manual_level_set_ms = None;
             }
         }
+        let settings = self.load_settings()?;
+        if settings.auto_select_build
+            && let Some(value) = progress.manual_level_override
+        {
+            let builds = self.refresh_builds_for(&settings);
+            advance_variant_for_level(&mut progress, &builds, value);
+        }
         self.save_progress(&progress)?;
         Ok(progress)
     }
@@ -1073,4 +1117,81 @@ fn json_has_name(raw: &str) -> bool {
                 .map(|name| !name.trim().is_empty())
         })
         .unwrap_or(false)
+}
+
+fn normalized_build_stem(raw: &str) -> String {
+    let base = Path::new(raw)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(raw)
+        .trim();
+    let without_ext = base
+        .strip_suffix(".maxroll.json")
+        .or_else(|| Path::new(base).file_stem().and_then(|stem| stem.to_str()))
+        .unwrap_or(base);
+    let without_tag = match without_ext.rsplit_once("--") {
+        Some((head, tail))
+            if !head.is_empty()
+                && tail.len() == 8
+                && tail.bytes().all(|b| b.is_ascii_hexdigit()) =>
+        {
+            head
+        }
+        _ => without_ext,
+    };
+    without_tag.trim().to_ascii_lowercase()
+}
+
+fn find_matching_loaded_build<'a>(
+    builds: &'a [BuildSummary],
+    loaded_name: &str,
+) -> Option<&'a BuildSummary> {
+    let needle = normalized_build_stem(loaded_name);
+    if needle.is_empty() {
+        return None;
+    }
+    builds
+        .iter()
+        .find(|build| normalized_build_stem(&build.path) == needle)
+        .or_else(|| {
+            builds
+                .iter()
+                .find(|build| build.name.trim().to_ascii_lowercase() == needle)
+        })
+}
+
+fn advance_variant_for_level(
+    progress: &mut ProgressState,
+    builds: &[BuildSummary],
+    level: u8,
+) -> bool {
+    let Some(current_id) = progress.selected_build_id.as_deref() else {
+        return false;
+    };
+    let Some(current) = builds.iter().find(|build| build.id == current_id) else {
+        return false;
+    };
+    let Some((lo, hi)) = import::parse_level_range_hint(&current.name) else {
+        return false;
+    };
+    if level >= lo && level <= hi {
+        return false;
+    }
+    let Some(family) = import::variant_family_key(&current.name, current.source_url.as_deref())
+    else {
+        return false;
+    };
+    let Some(next) = builds.iter().find(|candidate| {
+        candidate.id != current.id
+            && import::variant_family_key(&candidate.name, candidate.source_url.as_deref())
+                .as_deref()
+                == Some(family.as_str())
+            && import::parse_level_range_hint(&candidate.name)
+                .is_some_and(|(cand_lo, cand_hi)| level >= cand_lo && level <= cand_hi)
+    }) else {
+        return false;
+    };
+    progress.selected_build_id = Some(next.id.clone());
+    progress.ticked_step_ids.clear();
+    true
 }

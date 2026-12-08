@@ -41,6 +41,7 @@ Each actor owns its own file (no mixed writes):
     "watch": true,
     "clipboardGrade": true,
     "fetchOfficialArt": true,
+    "autoSelectBuild": true,
     "track": "beta | release | null",
     "upload": {
       "enabled": false,
@@ -59,7 +60,8 @@ Each actor owns its own file (no mixed writes):
     "pobCount": 5,
     "artPackCount": 0,
     "watching": true,
-    "lastReadTsMs": 0
+    "lastReadTsMs": 0,
+    "hotkeyErrors": {}
   },
   "run": {
     "hasRealEvents": true,
@@ -75,6 +77,7 @@ Each actor owns its own file (no mixed writes):
     "areaArtKey": "string | null",
     "visitedAreas": ["G1_1", "G1_2"],
     "inTown": false,
+    "gameFocused": true,
     "xpPerHour": "number | null",
     "ttlSecs": "number | null",
     "projectedXpInLevel": "number | null",
@@ -140,6 +143,9 @@ Each actor owns its own file (no mixed writes):
     "snapGrid": true,
     "vendorTownOnly": true,
     "autoCopyVendorInTown": false,
+    "autoHideUnfocused": true,
+    "transientItemToast": true,
+    "hotkeys": { "toggleOverlay": null, "toggleEdit": null, "copyVendor": null },
     "widgets": {
       "where": { "enabled": true, "x": 2, "y": 3 },
       "xp": { "enabled": true, "x": 2, "y": 29 },

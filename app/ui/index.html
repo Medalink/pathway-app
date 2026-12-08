@@ -205,6 +205,10 @@
               <header class="pw-panel-head"><h3 id="ov-widgets">Widgets</h3><span class="pw-panel-meta" id="ov-widgets-meta"></span></header>
               <div class="pw-toggles" id="ov-toggles"></div>
             </section>
+            <section class="pw-panel" aria-labelledby="ov-hotkeys-h">
+              <header class="pw-panel-head"><h3 id="ov-hotkeys-h">Global hotkeys</h3></header>
+              <div class="pw-stack" id="ov-hotkeys"></div>
+            </section>
           </div>
           <section class="pw-panel pw-panel-side" aria-labelledby="ov-window">
             <header class="pw-panel-head"><h3 id="ov-window">Overlay window</h3></header>
@@ -212,9 +216,11 @@
               <label class="sd-check"><input type="checkbox" role="switch" id="ov-visible"> Show Overlay</label>
               <label class="sd-check"><input type="checkbox" role="switch" id="ov-edit"> Edit Mode (Unlock &amp; Drag)</label>
               <p class="sd-field-hint">Edit Mode makes the overlay window clickable so you can drag widgets in the game. Lock it again for click-through.</p>
+              <label class="sd-check"><input type="checkbox" role="switch" id="ov-autohide"> Hide overlay when PoE2 loses focus</label>
               <label class="sd-check"><input type="checkbox" role="switch" id="ov-snap"> Snap to 20px grid</label>
               <label class="sd-check"><input type="checkbox" role="switch" id="ov-vendor-town"> Show vendor regex only in town</label>
               <label class="sd-check"><input type="checkbox" role="switch" id="ov-vendor-autocopy"> Auto-copy vendor regex when entering town</label>
+              <label class="sd-check"><input type="checkbox" role="switch" id="ov-item-toast"> Show Ctrl+C item grade popup when Item widget is off</label>
               <div class="sd-field">
                 <label class="sd-field-label" for="ov-opacity">Opacity <output id="ov-opacity-out" for="ov-opacity">92%</output></label>
                 <input type="range" id="ov-opacity" min="40" max="100" step="1" value="92">
@@ -290,6 +296,7 @@
             <header class="pw-panel-head"><h3 id="st-behavior">Tracking and art</h3></header>
             <div class="pw-stack">
               <label class="sd-check"><input type="checkbox" role="switch" id="st-watch"> Watch Client.txt live</label>
+              <label class="sd-check"><input type="checkbox" role="switch" id="st-auto-build"> Auto-select build from Client.txt and level variants</label>
               <label class="sd-check"><input type="checkbox" role="switch" id="st-clip"> Grade Ctrl+C items automatically</label>
               <label class="sd-check"><input type="checkbox" role="switch" id="st-official-art"> Download official PoE2 icons</label>
             </div>

@@ -1424,20 +1424,64 @@ pub fn extract_zip_build_entries(bytes: &[u8]) -> Result<Vec<(String, String)>> 
     Ok(extracted)
 }
 
+fn split_level_range_span(lower: &str) -> Option<(usize, usize, u8, u8)> {
+    let idx = lower.find("lvl ").or_else(|| lower.find("level "))?;
+    let kw_len = if lower[idx..].starts_with("lvl ") {
+        4
+    } else {
+        6
+    };
+    let after_kw = idx + kw_len;
+    let rest = &lower[after_kw..];
+    let first_start = rest.find(|ch: char| ch.is_ascii_digit())?;
+    if !rest[..first_start].chars().all(char::is_whitespace) {
+        return None;
+    }
+    let d1_rest = &rest[first_start..];
+    let d1_len = d1_rest
+        .find(|ch: char| !ch.is_ascii_digit())
+        .unwrap_or(d1_rest.len());
+    let first: u8 = d1_rest[..d1_len].parse().ok()?;
+    let mut end = after_kw + first_start + d1_len;
+    let tail = &lower[end..];
+    let trimmed = tail.trim_start();
+    let second = if let Some(after_dash) = trimmed.strip_prefix('-') {
+        let after_ws = after_dash.trim_start();
+        let d2_len = after_ws
+            .find(|ch: char| !ch.is_ascii_digit())
+            .unwrap_or(after_ws.len());
+        if d2_len > 0 {
+            if let Ok(val) = after_ws[..d2_len].parse::<u8>() {
+                end += tail.len() - after_ws.len() + d2_len;
+                val
+            } else {
+                first
+            }
+        } else {
+            first
+        }
+    } else {
+        first
+    };
+    Some((idx, end, first.min(second), first.max(second)))
+}
+
 pub fn parse_level_range_hint(name: &str) -> Option<(u8, u8)> {
     let lower = name.to_ascii_lowercase();
-    let idx = lower.find("lvl ").or_else(|| lower.find("level "))?;
-    let rest = lower[idx..]
-        .trim_start_matches("lvl ")
-        .trim_start_matches("level ");
-    let mut digits = rest
-        .split(|ch: char| !ch.is_ascii_digit() && ch != '-')
-        .next()?
-        .split('-');
-    let first: u8 = digits.next()?.parse().ok()?;
-    let second: u8 = digits
-        .next()
-        .and_then(|val| val.parse().ok())
-        .unwrap_or(first);
-    Some((first.min(second), first.max(second)))
+    let (_, _, lo, hi) = split_level_range_span(&lower)?;
+    Some((lo, hi))
+}
+
+pub fn variant_family_key(name: &str, source_url: Option<&str>) -> Option<String> {
+    let lower = name.to_ascii_lowercase();
+    let (start, end, _, _) = split_level_range_span(&lower)?;
+    if let Some(url) = source_url.map(str::trim).filter(|val| !val.is_empty()) {
+        return Some(url.to_ascii_lowercase());
+    }
+    let prefix = lower[..start]
+        .trim_end_matches(|ch: char| ch.is_whitespace() || matches!(ch, '-' | ':' | '|'));
+    let suffix = lower[end..]
+        .trim_start_matches(|ch: char| ch.is_whitespace() || matches!(ch, '-' | ':' | '|'));
+    let combined = format!("{prefix} {suffix}").trim().to_owned();
+    (!combined.is_empty()).then_some(combined)
 }

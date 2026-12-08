@@ -5,6 +5,7 @@ mod build_import;
 mod clipboard;
 mod commands;
 mod home;
+mod hotkey;
 mod overlay;
 mod platform;
 mod runtime;
@@ -62,6 +63,7 @@ fn open_main_window(app: &AppHandle) -> tauri::Result<()> {
 
 fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
     if window.label() == MAIN_LABEL && matches!(event, WindowEvent::Destroyed) {
+        hotkey::stop();
         overlay::close(window.app_handle());
         window.app_handle().exit(0);
     }
@@ -136,7 +138,8 @@ fn main() {
                 overlay_config.edit_mode = false;
                 best_effort(workspace.set_overlay_edit_mode(false));
             }
-            best_effort(overlay::apply(app.handle(), &overlay_config));
+            best_effort(state::apply_overlay_now(app.handle(), &overlay_config));
+            let _ = hotkey::sync(app.handle(), &overlay_config.hotkeys);
             watch::start(app.handle().clone());
             clipboard::start(app.handle().clone());
             art::start(app.handle().clone());

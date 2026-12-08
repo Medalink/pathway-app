@@ -9,8 +9,8 @@ use wayofexile_core::model::{
 use wayofexile_core::{GameData, Workspace};
 
 use crate::build_import::{self, ImportBuildResult};
-use crate::state::{publish, snapshot, text};
-use crate::{art, clipboard, overlay, updater, watch};
+use crate::state::{apply_overlay_now, publish, snapshot, text};
+use crate::{art, clipboard, hotkey, updater, watch};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -48,7 +48,7 @@ pub fn grade_and_publish(app: &AppHandle, raw: &str) -> Result<Option<ItemGrade>
 }
 
 fn apply_overlay(app: &AppHandle, config: OverlayConfig) -> Result<OverlayConfig, String> {
-    overlay::apply(app, &config)?;
+    apply_overlay_now(app, &config)?;
     let _ = app.emit("wayofexile:overlay", &config);
     publish(app)?;
     Ok(config)
@@ -242,9 +242,11 @@ pub fn grade_clipboard(app: AppHandle) -> Result<Option<ItemGrade>, String> {
 pub fn set_overlay_config(
     app: AppHandle,
     state: State<'_, Workspace>,
-    config: OverlayConfig,
+    mut config: OverlayConfig,
 ) -> Result<OverlayConfig, String> {
+    config.hotkeys = hotkey::normalize_hotkeys(&config.hotkeys)?;
     let saved = state.set_overlay_config(config).map_err(text)?;
+    let _ = hotkey::sync(&app, &saved.hotkeys);
     apply_overlay(&app, saved)
 }
 

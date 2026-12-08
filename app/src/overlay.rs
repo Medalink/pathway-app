@@ -35,6 +35,7 @@ fn window(app: &AppHandle) -> Result<WebviewWindow, String> {
         .skip_taskbar(true)
         .shadow(false)
         .resizable(false)
+        .focusable(false)
         .focused(false)
         .visible(false)
         .position(x, y)
@@ -47,9 +48,14 @@ fn window(app: &AppHandle) -> Result<WebviewWindow, String> {
     Ok(created)
 }
 
-pub fn apply(app: &AppHandle, config: &OverlayConfig) -> Result<(), String> {
-    if !config.visible {
+pub fn should_show(config: &OverlayConfig, game_focused: bool) -> bool {
+    config.visible && (config.edit_mode || !config.auto_hide_unfocused || game_focused)
+}
+
+pub fn apply(app: &AppHandle, config: &OverlayConfig, game_focused: bool) -> Result<(), String> {
+    if !should_show(config, game_focused) {
         if let Some(existing) = app.get_webview_window(LABEL) {
+            let _ = existing.set_focusable(false);
             existing.hide().map_err(text)?;
         }
         return Ok(());
@@ -58,6 +64,7 @@ pub fn apply(app: &AppHandle, config: &OverlayConfig) -> Result<(), String> {
     overlay
         .set_ignore_cursor_events(!config.edit_mode)
         .map_err(text)?;
+    overlay.set_focusable(config.edit_mode).map_err(text)?;
     overlay.show().map_err(text)?;
     if config.edit_mode {
         overlay.set_focus().map_err(text)?;

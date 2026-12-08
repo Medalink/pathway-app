@@ -920,17 +920,45 @@ function overlayState() {
 }
 
 async function saveOverlay(next) {
+  const prev = overlayCfg;
   overlayCfg = next;
   renderOverlay();
   const saved = await call("set_overlay_config", { config: next });
   if (saved) {
     overlayCfg = saved;
-    renderOverlay();
+  } else {
+    overlayCfg = prev;
   }
+  renderOverlay();
 }
 
 let stageDrag = null;
 const stageNodes = new Map();
+
+const HOTKEY_SPECS = [
+  { id: "toggleOverlay", label: "Toggle overlay", fallback: "Ctrl+Shift+O" },
+  { id: "toggleEdit", label: "Toggle edit mode", fallback: "Ctrl+Shift+E" },
+  { id: "copyVendor", label: "Copy vendor regex", fallback: "Ctrl+Shift+V" },
+];
+let capturingHotkey = null;
+
+function chordFromEvent(event) {
+  const mods = [];
+  if (event.ctrlKey) mods.push("Ctrl");
+  if (event.altKey) mods.push("Alt");
+  if (event.shiftKey) mods.push("Shift");
+  if (event.metaKey) mods.push("Win");
+  if (!mods.length) return null;
+  const code = event.code ?? "";
+  let key = null;
+  if (/^Key[A-Z]$/.test(code)) key = code.slice(3);
+  else if (/^Digit[0-9]$/.test(code)) key = code.slice(5);
+  else if (/^F([1-9]|1[0-9]|2[0-4])$/.test(code)) key = code;
+  else if (["Space", "Enter", "Tab", "Insert", "Delete", "Home", "End", "PageUp", "PageDown", "Semicolon", "Equal", "Comma", "Minus", "Period", "Slash", "Backquote", "BracketLeft", "Backslash", "BracketRight", "Quote"].includes(code)) key = code;
+  else if (/^Arrow(Left|Up|Right|Down)$/.test(code)) key = code.slice(5);
+  if (!key) return null;
+  return `${mods.join("+")}+${key}`;
+}
 
 function buildOverlayView() {
   const stage = $("pw-stage");
@@ -948,6 +976,56 @@ function buildOverlayView() {
   $("ov-toggles").append(...WIDGETS.map((widget) => h("label", { class: "sd-check" }, h("input", { type: "checkbox", role: "switch", dataset: { widget: widget.id }, onchange: (event) => saveOverlay(withWidget(overlayState(), widget.id, { enabled: event.target.checked })) }), widget.label)));
   $("ov-presets").append(...Object.entries(PRESETS).map(([key, preset]) => h("button", { class: "sd-btn sd-btn-sm", type: "button", onclick: () => saveOverlay(applyPreset(overlayState(), key)) }, preset.label)));
 
+  const saveHotkey = (id, value) => {
+    const cur = overlayState();
+    if (!cur) return;
+    const hotkeys = { ...(cur.hotkeys ?? {}), [id]: value };
+    saveOverlay({ ...cur, hotkeys });
+  };
+  $("ov-hotkeys").append(...HOTKEY_SPECS.map((spec) => {
+    const toggle = h("input", {
+      type: "checkbox",
+      role: "switch",
+      id: `ov-hk-${spec.id}-on`,
+      onchange: (event) => {
+        capturingHotkey = null;
+        saveHotkey(spec.id, event.target.checked ? (overlayState()?.hotkeys?.[spec.id] || spec.fallback) : null);
+      },
+    });
+    const keyBtn = h("button", {
+      class: "sd-btn pw-hk-key",
+      type: "button",
+      id: `ov-hk-${spec.id}-key`,
+      onclick: () => {
+        capturingHotkey = capturingHotkey === spec.id ? null : spec.id;
+        renderOverlay();
+      },
+      onkeydown: (event) => {
+        if (capturingHotkey !== spec.id) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.key === "Escape") {
+          capturingHotkey = null;
+          renderOverlay();
+          return;
+        }
+        const chord = chordFromEvent(event);
+        if (chord) {
+          capturingHotkey = null;
+          saveHotkey(spec.id, chord);
+        }
+      },
+      onblur: () => {
+        if (capturingHotkey === spec.id) {
+          capturingHotkey = null;
+          renderOverlay();
+        }
+      },
+    }, spec.fallback);
+    const err = h("p", { class: "pw-hk-err", id: `ov-hk-${spec.id}-err`, hidden: true });
+    return h("div", { class: "pw-hk-row" }, h("label", { class: "sd-check" }, toggle, spec.label), keyBtn, err);
+  }));
+
   $("ov-visible").addEventListener("change", async (event) => {
     const cfg = await call("set_overlay_visible", { visible: event.target.checked });
     if (cfg) overlayCfg = cfg;
@@ -958,9 +1036,11 @@ function buildOverlayView() {
     if (cfg) overlayCfg = cfg;
     renderOverlay();
   });
+  $("ov-autohide").addEventListener("change", (event) => saveOverlay({ ...overlayState(), autoHideUnfocused: event.target.checked }));
   $("ov-snap").addEventListener("change", (event) => saveOverlay({ ...overlayState(), snapGrid: event.target.checked }));
   $("ov-vendor-town").addEventListener("change", (event) => saveOverlay({ ...overlayState(), vendorTownOnly: event.target.checked }));
   $("ov-vendor-autocopy").addEventListener("change", (event) => saveOverlay({ ...overlayState(), autoCopyVendorInTown: event.target.checked }));
+  $("ov-item-toast").addEventListener("change", (event) => saveOverlay({ ...overlayState(), transientItemToast: event.target.checked }));
   let timer = 0;
   $("ov-opacity").addEventListener("input", (event) => {
     const opacity = Number(event.target.value);
@@ -991,9 +1071,23 @@ function renderOverlay() {
   setText($("ov-widgets-meta"), `${shown} of ${WIDGETS.length} shown`);
   $("ov-visible").checked = Boolean(cfg.visible);
   $("ov-edit").checked = Boolean(cfg.editMode);
+  $("ov-autohide").checked = cfg.autoHideUnfocused !== false;
   $("ov-snap").checked = Boolean(cfg.snapGrid);
   $("ov-vendor-town").checked = cfg.vendorTownOnly !== false;
   $("ov-vendor-autocopy").checked = Boolean(cfg.autoCopyVendorInTown);
+  $("ov-item-toast").checked = cfg.transientItemToast !== false;
+  const hkErrors = snap.health?.hotkeyErrors ?? {};
+  for (const spec of HOTKEY_SPECS) {
+    const val = cfg.hotkeys?.[spec.id] ?? null;
+    $(`ov-hk-${spec.id}-on`).checked = Boolean(val);
+    const btn = $(`ov-hk-${spec.id}-key`);
+    btn.disabled = !val && capturingHotkey !== spec.id;
+    setText(btn, capturingHotkey === spec.id ? "Press keys..." : (val ?? spec.fallback));
+    const errEl = $(`ov-hk-${spec.id}-err`);
+    const errMsg = hkErrors[spec.id] ?? "";
+    setText(errEl, errMsg);
+    errEl.hidden = !errMsg;
+  }
   if (document.activeElement !== $("ov-opacity")) $("ov-opacity").value = String(cfg.opacity);
   setText($("ov-opacity-out"), `${cfg.opacity}%`);
 }
@@ -1092,6 +1186,7 @@ function renderSettings() {
   status("st-char-status", Boolean(pinned), `Locked to ${pinned}`, "Waiting for level-up or /whois");
   $("st-unpin").disabled = !pinned;
   $("st-watch").checked = Boolean(settings.watch);
+  $("st-auto-build").checked = settings.autoSelectBuild !== false;
   $("st-clip").checked = Boolean(settings.clipboardGrade);
   const upload = settings.upload;
   $("sy-enabled").checked = Boolean(upload.enabled);
@@ -1663,6 +1758,7 @@ function bindSettings() {
     toast("Paths saved", { tone: "success" });
   });
   $("st-watch").addEventListener("change", (event) => patchSettings({ watch: event.target.checked }));
+  $("st-auto-build").addEventListener("change", (event) => patchSettings({ autoSelectBuild: event.target.checked }));
   $("st-clip").addEventListener("change", (event) => patchSettings({ clipboardGrade: event.target.checked }));
   $("st-official-art").addEventListener("change", (event) => patchSettings({ fetchOfficialArt: event.target.checked }));
   $("st-unpin").addEventListener("click", async () => {

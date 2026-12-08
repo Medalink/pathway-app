@@ -675,6 +675,7 @@ pub fn reduce(
         area_art_key,
         visited_areas: machine.visited.clone(),
         in_town,
+        game_focused: machine.focused,
         xp_per_hour,
         ttl_secs,
         projected_xp_in_level: projected,

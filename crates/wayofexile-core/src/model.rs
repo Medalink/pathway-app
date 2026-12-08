@@ -53,6 +53,7 @@ pub struct Settings {
     pub watch: bool,
     pub clipboard_grade: bool,
     pub fetch_official_art: bool,
+    pub auto_select_build: bool,
     pub track: Option<String>,
     pub upload: UploadConfig,
 }
@@ -67,6 +68,7 @@ impl Default for Settings {
             watch: true,
             clipboard_grade: true,
             fetch_official_art: true,
+            auto_select_build: true,
             track: None,
             upload: UploadConfig::default(),
         }
@@ -85,6 +87,7 @@ pub struct SettingsPatch {
     pub watch: Option<bool>,
     pub clipboard_grade: Option<bool>,
     pub fetch_official_art: Option<bool>,
+    pub auto_select_build: Option<bool>,
     #[serde(default, deserialize_with = "double_option")]
     pub track: Option<Option<String>>,
     pub upload: Option<UploadConfig>,
@@ -109,6 +112,9 @@ impl Settings {
         }
         if let Some(value) = patch.fetch_official_art {
             self.fetch_official_art = value;
+        }
+        if let Some(value) = patch.auto_select_build {
+            self.auto_select_build = value;
         }
         if let Some(value) = patch.track {
             self.track = value.filter(|text| matches!(text.as_str(), "beta" | "release"));
@@ -135,6 +141,8 @@ pub struct HealthInfo {
     pub art_pack_count: u32,
     pub watching: bool,
     pub last_read_ts_ms: i64,
+    #[serde(default)]
+    pub hotkey_errors: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -295,6 +303,7 @@ pub struct RunState {
     pub area_art_key: Option<String>,
     pub visited_areas: Vec<String>,
     pub in_town: bool,
+    pub game_focused: bool,
     pub xp_per_hour: Option<u64>,
     pub ttl_secs: Option<u64>,
     pub projected_xp_in_level: Option<u64>,
@@ -429,6 +438,14 @@ pub struct WidgetPlacement {
     pub width: Option<f64>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct OverlayHotkeys {
+    pub toggle_overlay: Option<String>,
+    pub toggle_edit: Option<String>,
+    pub copy_vendor: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct OverlayConfig {
@@ -438,6 +455,9 @@ pub struct OverlayConfig {
     pub snap_grid: bool,
     pub vendor_town_only: bool,
     pub auto_copy_vendor_in_town: bool,
+    pub auto_hide_unfocused: bool,
+    pub transient_item_toast: bool,
+    pub hotkeys: OverlayHotkeys,
     pub widgets: BTreeMap<String, WidgetPlacement>,
 }
 
@@ -472,6 +492,9 @@ impl Default for OverlayConfig {
             snap_grid: true,
             vendor_town_only: true,
             auto_copy_vendor_in_town: false,
+            auto_hide_unfocused: true,
+            transient_item_toast: true,
+            hotkeys: OverlayHotkeys::default(),
             widgets,
         }
     }
