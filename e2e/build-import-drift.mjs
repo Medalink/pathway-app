@@ -1,10 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
+import zlib from "node:zlib";
 
 const REPO = path.resolve(import.meta.dirname, "..");
 const GUIDE_URL = "https://maxroll.gg/poe2/build-guides/disciple-of-varashta-minion-build-guide";
 const PLANNER_URL = "https://planners.maxroll.gg/profiles/poe2/lo2p80kj";
 const POBBIN_MISSING_RAW = "https://pobb.in/wayofexile-drift-missing-000/raw";
+const POENINJA_SNAP_URL = "https://poe.ninja/poe2/api/data/snapshot-versions?league=forbiddenrites";
+const POENINJA_MISSING_RAW = "https://poe.ninja/poe2/pob/raw/wayofexile-drift-missing-000";
 const USER_AGENT = "WayOfExile/build-import-drift (+https://wayofexile.com)";
 
 const results = [];
@@ -139,6 +142,44 @@ async function main() {
 
   await check("pobb.in: /<id>/raw endpoint responds cleanly without anti-bot block", async () => {
     await fetchStatus(POBBIN_MISSING_RAW, 404);
+  });
+
+  await check("poe.ninja: snapshot-versions, latest and timeMachine PoB2 exports decode valid XML", async () => {
+    const snapResp = await fetchStatus(POENINJA_SNAP_URL, 200);
+    const snaps = await snapResp.json();
+    expectTrue("snapshot-versions is a non-empty array", Array.isArray(snaps) && snaps.length >= 1);
+    const leagueEntry = snaps.find((entry) => typeof entry?.url === "string" && entry.url.toLowerCase() === "forbiddenrites");
+    expectTrue("snapshot entry matches url === forbiddenrites", Boolean(leagueEntry));
+    const snapshotName = leagueEntry.snapshotName;
+    expectTrue("snapshotName is a non-empty string", typeof snapshotName === "string" && snapshotName.length > 0);
+    const graphIds = new Set(Object.values(game.passives).map((p) => p.graph_id));
+    const verifyCode = (code, label) => {
+      expectTrue(`${label}: PoB2 code is non-empty`, code.length > 100);
+      const b64 = code.replace(/-/g, "+").replace(/_/g, "/");
+      const xml = zlib.inflateSync(Buffer.from(b64, "base64")).toString("utf8");
+      expectTrue(`${label}: XML starts with PathOfBuilding2`, xml.includes("<PathOfBuilding2>"));
+      expectTrue(`${label}: XML has Skills and Items sections`, xml.includes("<Skills") && xml.includes("<ItemSet"));
+      const nodesMatch = xml.match(/<Spec[^>]*\bnodes="([^"]+)"/);
+      expectTrue(`${label}: Spec nodes attribute present`, Boolean(nodesMatch?.[1]));
+      const nodes = nodesMatch[1].split(",").map(Number).filter(Number.isFinite);
+      expectTrue(`${label}: expected >= 10 passive nodes, saw ${nodes.length}`, nodes.length >= 10);
+      const matched = nodes.filter((id) => graphIds.has(id));
+      expectTrue(`${label}: expected >= 80% passives matched (${matched.length}/${nodes.length})`, matched.length >= nodes.length * 0.8);
+    };
+
+    const rawUrl = `https://poe.ninja/poe2/pob/raw/overview/code?account=heygyus-0416&name=ResurrectForbidden&overview=${encodeURIComponent(snapshotName)}`;
+    const rawResp = await fetchStatus(rawUrl, 200);
+    verifyCode((await rawResp.text()).trim(), "latest");
+
+    const tmLabels = Array.isArray(leagueEntry.timeMachineLabels) ? leagueEntry.timeMachineLabels : [];
+    const tmLabel = tmLabels.includes("week-2") ? "week-2" : tmLabels[0];
+    expectTrue("timeMachineLabels has at least one label", typeof tmLabel === "string" && tmLabel.length > 0);
+    const tmResp = await fetchStatus(`${rawUrl}&timeMachine=${encodeURIComponent(tmLabel)}`, 200);
+    verifyCode((await tmResp.text()).trim(), `timeMachine=${tmLabel}`);
+  });
+
+  await check("poe.ninja: /poe2/pob/raw/<missing> responds 404 cleanly without anti-bot block", async () => {
+    await fetchStatus(POENINJA_MISSING_RAW, 404);
   });
 
   const passed = results.filter((entry) => entry.ok).length;

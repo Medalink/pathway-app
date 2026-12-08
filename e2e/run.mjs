@@ -691,6 +691,19 @@ function maxrollPlannerEnvelope() {
 function mockBuildServer() {
   const requests = [];
   const pobCode = pobShareCode(pobXmlWithAscendancy("Blood Mage"));
+  const ninjaCharXml = `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="95" className="Mercenary" ascendClassName="Gemling Legionnaire" mainSocketGroup="2"/>
+  <Tree activeSpec="1"><Spec title="Main" nodes="44871" ascendancyInternalId="Mercenary3"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true"><Gem gemId="Metadata/Items/Gem/SkillGemPlayerDefaultSpearThrow" nameSpec="Spear Throw" enabled="true"/></Skill>
+    <Skill enabled="true"><Gem gemId="Metadata/Items/Gems/SkillGemIceNova" nameSpec="Ice Nova" enabled="true"/></Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+</PathOfBuilding2>
+`;
+  const ninjaCharCode = pobShareCode(ninjaCharXml);
+  const ninjaPobCode = pobShareCode(pobXmlWithAscendancy("Stormweaver"));
   const remixCtx = {
     state: {
       loaderData: {
@@ -747,6 +760,27 @@ function mockBuildServer() {
       response.end(pobCode);
       return;
     }
+    if (url.pathname === "/poe2/api/data/snapshot-versions" && url.searchParams.get("league") === "forbiddenrites") {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify([{ url: "forbiddenrites", name: "Forbidden Rites", snapshotName: "forbidden-rites" }]));
+      return;
+    }
+    if (
+      url.pathname === "/poe2/pob/raw/overview/code" &&
+      url.searchParams.get("account") === "heygyus-0416" &&
+      url.searchParams.get("name") === "ResurrectForbidden" &&
+      url.searchParams.get("overview") === "forbidden-rites" &&
+      url.searchParams.get("timeMachine") === "week-2"
+    ) {
+      response.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+      response.end(ninjaCharCode);
+      return;
+    }
+    if (url.pathname === "/poe2/pob/raw/ninja-pob-1") {
+      response.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+      response.end(ninjaPobCode);
+      return;
+    }
     response.writeHead(404);
     response.end();
   });
@@ -759,6 +793,7 @@ function mockBuildServer() {
         WAYOFEXILE_MAXROLL_BASE: base,
         WAYOFEXILE_MAXROLL_PLANNER_BASE: base,
         WAYOFEXILE_POBBIN_BASE: base,
+        WAYOFEXILE_POENINJA_BASE: base,
       },
     });
   }));
@@ -904,11 +939,11 @@ async function appLane(ctx) {
       await app.until(`${count("#builds-list li")} === 2`, "both builds are listed");
       expectEqual("the listed builds", await app.evaluate(`[...document.querySelectorAll("#builds-list li .pw-build-main b")].map((b) => b.textContent)`), [BUILD_NAME, POB_NAME]);
       await app.evaluate(click(`#builds-list li:nth-child(2) button`));
-      await app.until(`${text("#build-btn-name")} === ${js(POB_NAME)}`, "switching to the second build updates the header");
+      await app.until(`!document.getElementById("builds").open && ${text("#build-btn-name")} === ${js(POB_NAME)}`, "switching to the second build closes the dialog and updates the header");
       await app.evaluate(click("#build-btn"));
       await app.until(`document.getElementById("builds").open`, "build dialog re-opens");
       await app.evaluate(click(`#builds-list li:first-child button`));
-      await app.until(`${text("#build-btn-name")} === ${js(BUILD_NAME)}`, "switching back to Alpha Demo updates the header");
+      await app.until(`!document.getElementById("builds").open && ${text("#build-btn-name")} === ${js(BUILD_NAME)}`, "switching back to Alpha Demo closes the dialog and updates the header");
       await noBanner("select build");
     });
 
@@ -1195,6 +1230,21 @@ async function appLane(ctx) {
       expectEqual("pobb.in fetched raw paste once", buildSrv.requests.filter((r) => r === "GET /demo-pob/raw").length, 1);
 
       await app.evaluate(click("#build-btn"));
+      await app.until(`document.getElementById("builds").open`, "builds dialog opens for poe.ninja character import");
+      await app.evaluate(fillImport("https://poe.ninja/poe2/builds/forbiddenrites/character/heygyus-0416/ResurrectForbidden?timemachine=week-2"));
+      await app.evaluate(click("#import-btn"));
+      await app.until(`!document.getElementById("builds").open && ${text("#build-btn-name")} === "ResurrectForbidden - Gemling Legionnaire - Ice Nova"`, "poe.ninja character imports with mainSocketGroup skill and activates");
+      expectEqual("poe.ninja fetched snapshot-versions once", buildSrv.requests.filter((r) => r === "GET /poe2/api/data/snapshot-versions").length, 1);
+      expectEqual("poe.ninja fetched character raw PoB once", buildSrv.requests.filter((r) => r === "GET /poe2/pob/raw/overview/code").length, 1);
+
+      await app.evaluate(click("#build-btn"));
+      await app.until(`document.getElementById("builds").open`, "builds dialog opens for poe.ninja PoB link import");
+      await app.evaluate(fillImport("https://poe.ninja/poe2/pob/ninja-pob-1"));
+      await app.evaluate(click("#import-btn"));
+      await app.until(`!document.getElementById("builds").open && ${text("#build-btn-name")} === "Stormweaver - Ice Nova"`, "poe.ninja PoB link imports and activates");
+      expectEqual("poe.ninja fetched PoB paste once", buildSrv.requests.filter((r) => r === "GET /poe2/pob/raw/ninja-pob-1").length, 1);
+
+      await app.evaluate(click("#build-btn"));
       await app.until(`document.getElementById("builds").open`, "builds dialog opens for ZIP upload");
       const uiZipB64 = makeZip([
         { name: "lvl 1-11 - Zip Demo.build", data: buildPlannerJson("lvl 1-11 - Zip Demo"), compress: false },
@@ -1220,13 +1270,13 @@ async function appLane(ctx) {
       await app.until(`${text("#build-btn-name")} === "lvl 13-30 - Zip Demo"`, "leveling up auto-advances to sibling lvl 13-30 variant", 8000);
 
       await app.evaluate(click("#build-btn"));
-      await app.until(`${count("#builds-list li")} === 7`, "local, Maxroll, pobb.in, and all three ZIP variants appear");
-      expectEqual("imported builds have Remove buttons only", await app.evaluate(count("#builds-list [data-remove-build]")), 5);
+      await app.until(`${count("#builds-list li")} === 9`, "local, Maxroll, pobb.in, poe.ninja, and all three ZIP variants appear");
+      expectEqual("imported builds have Remove buttons only", await app.evaluate(count("#builds-list [data-remove-build]")), 7);
       await app.evaluate(click("#builds-list [data-remove-build]"));
       expectEqual("first Remove click arms confirmation", await app.evaluate(text("#builds-list [data-remove-build]")), "Confirm?");
-      expectEqual("first Remove click does not delete yet", await app.evaluate(count("#builds-list li")), 7);
+      expectEqual("first Remove click does not delete yet", await app.evaluate(count("#builds-list li")), 9);
       await app.evaluate(click("#builds-list [data-remove-build]"));
-      await app.until(`${count("#builds-list li")} === 6`, "second Remove click deletes the imported build");
+      await app.until(`${count("#builds-list li")} === 8`, "second Remove click deletes the imported build");
       await app.evaluate(`document.getElementById("builds").close()`);
       await noBanner("import build");
       noProblems("import build");

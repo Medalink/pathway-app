@@ -19,12 +19,15 @@ use crate::state::{publish, text};
 const MAXROLL_ENV: &str = "WAYOFEXILE_MAXROLL_BASE";
 const MAXROLL_PLANNER_ENV: &str = "WAYOFEXILE_MAXROLL_PLANNER_BASE";
 const POBBIN_ENV: &str = "WAYOFEXILE_POBBIN_BASE";
+const POENINJA_ENV: &str = "WAYOFEXILE_POENINJA_BASE";
 const MAXROLL_DEFAULT: &str = "https://maxroll.gg";
 const MAXROLL_PLANNER_DEFAULT: &str = "https://planners.maxroll.gg";
 const POBBIN_DEFAULT: &str = "https://pobb.in";
+const POENINJA_DEFAULT: &str = "https://poe.ninja";
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const CACHE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
+const LIVE_SNAPSHOT_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
 const MAX_REDIRECTS: usize = 3;
 const MAX_HTML_BYTES: usize = 6 * 1024 * 1024;
 const MAX_JSON_BYTES: usize = 4 * 1024 * 1024;
@@ -158,7 +161,7 @@ async fn fetch_text(origin: &str, path: &str, cap: usize) -> Result<String, Stri
     Err("Too many redirects while importing build.".to_owned())
 }
 
-fn cache_fresh(path: &Path) -> bool {
+fn cache_fresh_for(path: &Path, ttl: Duration) -> bool {
     let Ok(meta) = fs::metadata(path) else {
         return false;
     };
@@ -170,7 +173,28 @@ fn cache_fresh(path: &Path) -> bool {
     };
     SystemTime::now()
         .duration_since(modified)
-        .is_ok_and(|age| age <= CACHE_TTL)
+        .is_ok_and(|age| age <= ttl)
+}
+
+fn cache_fresh(path: &Path) -> bool {
+    cache_fresh_for(path, CACHE_TTL)
+}
+
+fn poeninja_character_key(
+    league: &str,
+    account: &str,
+    name: &str,
+    time_machine: Option<&str>,
+) -> String {
+    format!(
+        "poeninja:{}|{}|{}|{}",
+        import::percent_encode_query(league),
+        import::percent_encode_query(account),
+        import::percent_encode_query(name),
+        time_machine
+            .map(import::percent_encode_query)
+            .unwrap_or_else(|| "*".to_owned()),
+    )
 }
 
 fn cache_dir(workspace: &Workspace) -> PathBuf {
@@ -246,6 +270,71 @@ async fn load_pobbin_xml(workspace: &Workspace, id: &str) -> Result<String, Stri
     Ok(xml)
 }
 
+async fn load_poeninja_character_xml(
+    workspace: &Workspace,
+    league: &str,
+    account: &str,
+    name: &str,
+    time_machine: Option<&str>,
+) -> Result<String, String> {
+    let dir = cache_dir(workspace);
+    let cache_key = poeninja_character_key(league, account, name, time_machine);
+    let cache_path = dir.join(format!(
+        "poeninja-char-{}.xml",
+        builds::short_hash(&cache_key)
+    ));
+    let ttl = if time_machine.is_some() {
+        CACHE_TTL
+    } else {
+        LIVE_SNAPSHOT_CACHE_TTL
+    };
+    if cache_fresh_for(&cache_path, ttl)
+        && let Ok(cached) = fs::read_to_string(&cache_path)
+        && !cached.trim().is_empty()
+    {
+        return Ok(cached);
+    }
+    let base = base_from(POENINJA_ENV, POENINJA_DEFAULT);
+    let snap_path = format!(
+        "/poe2/api/data/snapshot-versions?league={}",
+        import::percent_encode_query(league)
+    );
+    let snap_json = fetch_text(&base, &snap_path, MAX_JSON_BYTES).await?;
+    let overview = import::parse_poeninja_snapshot_name(&snap_json, league).map_err(text)?;
+    let mut raw_path = format!(
+        "/poe2/pob/raw/overview/code?account={}&name={}&overview={}",
+        import::percent_encode_query(account),
+        import::percent_encode_query(name),
+        import::percent_encode_query(&overview),
+    );
+    if let Some(tm) = time_machine {
+        raw_path.push_str("&timeMachine=");
+        raw_path.push_str(&import::percent_encode_query(tm));
+    }
+    let raw = fetch_text(&base, &raw_path, MAX_POB_RAW_BYTES).await?;
+    let xml = import::decode_pob_code(&raw).map_err(text)?;
+    let _ = store::write_atomic(&cache_path, xml.as_bytes());
+    prune_cache(&dir);
+    Ok(xml)
+}
+
+async fn load_poeninja_pob_xml(workspace: &Workspace, id: &str) -> Result<String, String> {
+    let dir = cache_dir(workspace);
+    let cache_path = dir.join(format!("poeninja-pob-{}.xml", builds::short_hash(id)));
+    if cache_fresh(&cache_path)
+        && let Ok(cached) = fs::read_to_string(&cache_path)
+        && !cached.trim().is_empty()
+    {
+        return Ok(cached);
+    }
+    let base = base_from(POENINJA_ENV, POENINJA_DEFAULT);
+    let raw = fetch_text(&base, &format!("/poe2/pob/raw/{id}"), MAX_POB_RAW_BYTES).await?;
+    let xml = import::decode_pob_code(&raw).map_err(text)?;
+    let _ = store::write_atomic(&cache_path, xml.as_bytes());
+    prune_cache(&dir);
+    Ok(xml)
+}
+
 fn finish_maxroll(
     app: &AppHandle,
     guide: &MaxrollGuide,
@@ -309,6 +398,45 @@ pub async fn run(
                 .map_err(text)?;
             finish_imported(app, build)
         }
+        ImportSource::PoeNinjaCharacterUrl {
+            league,
+            account,
+            name: char_name,
+            time_machine,
+            ..
+        } => {
+            let xml = load_poeninja_character_xml(
+                &workspace,
+                &league,
+                &account,
+                &char_name,
+                time_machine.as_deref(),
+            )
+            .await?;
+            let key =
+                poeninja_character_key(&league, &account, &char_name, time_machine.as_deref());
+            let default_title = format!(
+                "{char_name} - {}",
+                import::derive_pob_name(&xml, "poe.ninja")
+            );
+            let display_name = name
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .unwrap_or(&default_title);
+            let build = workspace
+                .import_pob_xml(&xml, Some(display_name), Some(&key))
+                .map_err(text)?;
+            finish_imported(app, build)
+        }
+        ImportSource::PoeNinjaPobUrl { id, .. } => {
+            let xml = load_poeninja_pob_xml(&workspace, &id).await?;
+            let key = format!("poeninja-pob:{id}");
+            let build = workspace
+                .import_pob_xml(&xml, name.as_deref(), Some(&key))
+                .map_err(text)?;
+            finish_imported(app, build)
+        }
         ImportSource::InlinePobXml(xml) => {
             let build = workspace
                 .import_pob_xml(&xml, name.as_deref(), None)
@@ -333,7 +461,7 @@ pub async fn run(
         }
         ImportSource::MobalyticsBlocked => Err(MOBALYTICS_BLOCKED_MSG.to_owned()),
         ImportSource::UnsupportedUrl { host } => Err(format!(
-            "Direct URL import is not supported for {host}. Use a Maxroll PoE2 URL, a pobb.in link, a PoB2 share code, or .build JSON."
+            "Direct URL import is not supported for {host}. Use a Maxroll, poe.ninja, or pobb.in PoE2 URL, a PoB2 share code, or .build JSON."
         )),
     }
 }

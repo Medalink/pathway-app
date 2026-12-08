@@ -15,7 +15,7 @@ Each actor owns its own file (no mixed writes):
 - `progress.json`: `ProgressState` (`selectedBuildId`, `pinnedCharacter`, `tickedStepIds`, `atlasCounts`, `manualLevelOverride`, `recentKeys`).
 - `overlay.json`: `OverlayConfig` (`visible`, `editMode`, `opacity`, `snapGrid`, `widgets` map of `id -> { enabled, x, y, width }`).
 - `art/`: Cached official PoE2 icons (`ggg/` skilltree sprites and signed URL index, `items/` cached `web.poecdn.com` PNGs) plus optional local overrides. Dark-masked zone banners live in `app/ui/art/zones/`.
-- `builds/`: Imported builds (`.xml` PoB2 exports, `.build` Build Planner files, `.maxroll.json` Maxroll profiles) plus `cache/` (24h local cache for fetched Maxroll guides/planners and `pobb.in` pastes).
+- `builds/`: Imported builds (`.xml` PoB2 exports, `.build` Build Planner files, `.maxroll.json` Maxroll profiles) plus `cache/` (24h local cache for fetched Maxroll guides/planners, `poe.ninja` characters/PoBs, and `pobb.in` pastes).
 
 ## Game data (`GameData` embedded in `wayofexile-core`)
 
@@ -208,7 +208,7 @@ Each actor owns its own file (no mixed writes):
 - `set_settings(patch: SettingsPatch) -> AppSnapshot`
 - `ingest_now() -> AppSnapshot`
 - `select_build(build_id: String) -> AppSnapshot`
-- `import_build(source: String, name: Option<String>, profile_index: Option<usize>) -> ImportBuildResult` (`{ status: "imported", build, snapshot }` or `{ status: "chooseProfile", title, author, sourceUrl, profiles }`; supports Maxroll PoE2 guide/planner URLs, `pobb.in` links, PoB2 share codes, PoB2 XML, `.build` JSON, and Maxroll planner JSON; refuses Cloudflare-gated Mobalytics URLs with an actionable paste/export hint)
+- `import_build(source: String, name: Option<String>, profile_index: Option<usize>) -> ImportBuildResult` (`{ status: "imported", build, snapshot }` or `{ status: "chooseProfile", title, author, sourceUrl, profiles }`; supports Maxroll PoE2 guide/planner URLs, `poe.ninja` PoE2 character and PoB URLs, `pobb.in` links, PoB2 share codes, PoB2 XML, `.build` JSON, and Maxroll planner JSON; refuses Cloudflare-gated Mobalytics URLs with an actionable paste/export hint)
 - `import_build_file(file_name: String, bytes: Vec<u8>) -> ImportFileResult` (imports uploaded `.zip` multi-variant Build Planner archives such as Mobalytics exports, `.build`, or `.xml` files; auto-selects the variant matching the player's current level when known)
 - `delete_imported_build(build_id: String) -> AppSnapshot` (deletes only files under `<data>/builds/`)
 - `set_build_vendor_regex(build_id: String, pattern: Option<String>) -> AppSnapshot` (sets or resets custom vendor search regex, max 250 chars)

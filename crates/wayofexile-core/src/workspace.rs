@@ -583,7 +583,8 @@ impl Workspace {
             .unwrap_or_else(|| import::derive_pob_name(trimmed, "Imported PoB2 Build"));
         let stem = safe_display_stem(&title, "Imported PoB2 Build");
         let tag = builds::short_hash(source_key.unwrap_or(trimmed));
-        let path = self.paths.builds_dir().join(format!("{stem}--{tag}.xml"));
+        let suffix = format!("--{tag}.xml");
+        let path = self.paths.builds_dir().join(format!("{stem}{suffix}"));
         builds::load_pob_text(
             self.game,
             trimmed,
@@ -591,6 +592,22 @@ impl Workspace {
             path.to_string_lossy().into_owned(),
             stem,
         )?;
+        if source_key.is_some()
+            && let Ok(entries) = fs::read_dir(self.paths.builds_dir())
+        {
+            for entry in entries.filter_map(std::result::Result::ok) {
+                let candidate = entry.path();
+                if candidate != path
+                    && candidate.is_file()
+                    && candidate
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.ends_with(&suffix))
+                {
+                    let _ = fs::remove_file(candidate);
+                }
+            }
+        }
         store::write_atomic(&path, trimmed.as_bytes())?;
         Ok(path)
     }
@@ -817,11 +834,13 @@ impl Workspace {
             }
             ImportSource::MobalyticsBlocked => Err(Error::message(import::MOBALYTICS_BLOCKED_MSG)),
             ImportSource::UnsupportedUrl { host } => Err(Error::message(format!(
-                "Direct URL import is not supported for {host}. Use a Maxroll PoE2 URL, a pobb.in link, a PoB2 share code, or .build JSON."
+                "Direct URL import is not supported for {host}. Use a Maxroll, poe.ninja, or pobb.in PoE2 URL, a PoB2 share code, or .build JSON."
             ))),
             ImportSource::MaxrollGuideUrl { .. }
             | ImportSource::MaxrollPlannerUrl { .. }
-            | ImportSource::PobbinUrl { .. } => Err(Error::message(
+            | ImportSource::PobbinUrl { .. }
+            | ImportSource::PoeNinjaCharacterUrl { .. }
+            | ImportSource::PoeNinjaPobUrl { .. } => Err(Error::message(
                 "Remote URL imports run in the desktop app; pipe PoB2 code, XML, .build JSON, or Maxroll planner JSON to stdin for the CLI.",
             )),
         }

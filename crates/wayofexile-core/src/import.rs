@@ -17,11 +17,33 @@ pub const MOBALYTICS_BLOCKED_MSG: &str = "Mobalytics blocks direct URL downloads
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImportSource {
-    MaxrollGuideUrl { slug: String, url: String },
-    MaxrollPlannerUrl { id: String, url: String },
-    PobbinUrl { id: String, url: String },
+    MaxrollGuideUrl {
+        slug: String,
+        url: String,
+    },
+    MaxrollPlannerUrl {
+        id: String,
+        url: String,
+    },
+    PobbinUrl {
+        id: String,
+        url: String,
+    },
+    PoeNinjaCharacterUrl {
+        league: String,
+        account: String,
+        name: String,
+        time_machine: Option<String>,
+        url: String,
+    },
+    PoeNinjaPobUrl {
+        id: String,
+        url: String,
+    },
     MobalyticsBlocked,
-    UnsupportedUrl { host: String },
+    UnsupportedUrl {
+        host: String,
+    },
     InlinePobXml(String),
     InlineJson(String),
     InlinePobCode(String),
@@ -78,7 +100,7 @@ fn valid_token(value: &str, min_len: usize, max_len: usize) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
-fn split_http_url(text: &str) -> Option<(String, String)> {
+fn split_http_url(text: &str) -> Option<(String, String, Option<String>)> {
     let rest = text
         .strip_prefix("https://")
         .or_else(|| text.strip_prefix("http://"))
@@ -92,7 +114,12 @@ fn split_http_url(text: &str) -> Option<(String, String)> {
                 None
             }
         })?;
-    let before_query = rest.split(['?', '#']).next().unwrap_or(rest);
+    let before_fragment = rest.split('#').next().unwrap_or(rest);
+    let (before_query, query) = match before_fragment.split_once('?') {
+        Some((head, q)) if !q.is_empty() => (head, Some(q.to_owned())),
+        Some((head, _)) => (head, None),
+        None => (before_fragment, None),
+    };
     let (authority, path) = match before_query.split_once('/') {
         Some((authority, path)) => (authority, path),
         None => (before_query, ""),
@@ -108,20 +135,115 @@ fn split_http_url(text: &str) -> Option<(String, String)> {
     if host.is_empty() {
         return None;
     }
-    Some((host, path.trim_matches('/').to_owned()))
+    Some((host, path.trim_matches('/').to_owned(), query))
+}
+
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn percent_decode_segment(raw: &str) -> Option<String> {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut idx = 0;
+    while idx < bytes.len() {
+        if bytes[idx] == b'%' {
+            if idx + 2 >= bytes.len() {
+                return None;
+            }
+            let hi = hex_nibble(bytes[idx + 1])?;
+            let lo = hex_nibble(bytes[idx + 2])?;
+            out.push((hi << 4) | lo);
+            idx += 3;
+        } else {
+            out.push(bytes[idx]);
+            idx += 1;
+        }
+    }
+    let decoded = String::from_utf8(out).ok()?;
+    if decoded.is_empty() || decoded.len() > 120 || decoded == "." || decoded == ".." {
+        return None;
+    }
+    if decoded
+        .chars()
+        .any(|ch| ch.is_control() || ch.is_whitespace() || matches!(ch, '/' | '\\' | '?' | '#'))
+    {
+        return None;
+    }
+    Some(decoded)
+}
+
+pub fn percent_encode_query(raw: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(raw.len());
+    for byte in raw.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push('%');
+            out.push(char::from(HEX[usize::from(byte >> 4)]));
+            out.push(char::from(HEX[usize::from(byte & 0x0f)]));
+        }
+    }
+    out
+}
+
+fn extract_query_param(query: &str, wanted_lower: &str) -> Option<String> {
+    for pair in query.split('&') {
+        let Some((key, value)) = pair.split_once('=') else {
+            continue;
+        };
+        if key.eq_ignore_ascii_case(wanted_lower) {
+            let trimmed = value.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_owned());
+            }
+        }
+    }
+    None
+}
+
+pub fn parse_poeninja_snapshot_name(raw_json: &str, league: &str) -> Result<String> {
+    let entries: Vec<Value> = serde_json::from_str(raw_json)
+        .map_err(|err| Error::json("parsing poe.ninja snapshot versions", err))?;
+    let chosen = entries
+        .iter()
+        .find(|entry| {
+            entry
+                .get("url")
+                .and_then(Value::as_str)
+                .is_some_and(|url| url.eq_ignore_ascii_case(league))
+        })
+        .ok_or_else(|| Error::message(format!("League '{league}' was not found on poe.ninja.")))?;
+    let snapshot = chosen
+        .get("snapshotName")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| valid_token(value, 1, 120))
+        .ok_or_else(|| {
+            Error::message(format!(
+                "poe.ninja returned no valid snapshot for league '{league}'."
+            ))
+        })?;
+    Ok(snapshot.to_owned())
 }
 
 pub fn classify_source(input: &str) -> Result<ImportSource> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
         return Err(Error::message(
-            "Paste a Maxroll URL, pobb.in link, PoB2 share code, or .build JSON.",
+            "Paste a Maxroll, poe.ninja, or pobb.in URL, PoB2 share code, or .build JSON.",
         ));
     }
     if !trimmed.contains('\n')
         && !trimmed.contains('\r')
         && !trimmed.contains(' ')
-        && let Some((host, path)) = split_http_url(trimmed)
+        && let Some((host, path, query)) = split_http_url(trimmed)
     {
         let segments: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
         if host == "maxroll.gg" || host == "www.maxroll.gg" {
@@ -165,6 +287,90 @@ pub fn classify_source(input: &str) -> Result<ImportSource> {
                 _ => {
                     return Err(Error::message(
                         "Unsupported pobb.in link. Use https://pobb.in/<id>.",
+                    ));
+                }
+            }
+        }
+        if matches!(
+            host.as_str(),
+            "poe.ninja" | "www.poe.ninja" | "poe2.ninja" | "www.poe2.ninja"
+        ) {
+            if segments
+                .first()
+                .is_some_and(|seg| seg.eq_ignore_ascii_case("poe1"))
+            {
+                return Err(Error::message(
+                    "Path of Exile 1 poe.ninja builds are not supported. Use a poe.ninja/poe2/... URL.",
+                ));
+            }
+            let normalized: &[&str] = match segments.as_slice() {
+                [first, rest @ ..] if first.eq_ignore_ascii_case("poe2") => rest,
+                slice if host == "poe2.ninja" || host == "www.poe2.ninja" => slice,
+                _ => &[],
+            };
+            match normalized {
+                [builds_seg, league, char_seg, raw_account, raw_name, ..]
+                    if builds_seg.eq_ignore_ascii_case("builds")
+                        && char_seg.eq_ignore_ascii_case("character")
+                        && valid_token(league, 1, 80) =>
+                {
+                    let Some(account) = percent_decode_segment(raw_account) else {
+                        return Err(Error::message("Invalid account name in poe.ninja URL."));
+                    };
+                    let Some(name) = percent_decode_segment(raw_name) else {
+                        return Err(Error::message("Invalid character name in poe.ninja URL."));
+                    };
+                    let time_machine = match query.as_deref().and_then(|q| {
+                        extract_query_param(q, "timemachine")
+                            .or_else(|| extract_query_param(q, "time-machine"))
+                    }) {
+                        Some(raw_tm) => {
+                            let Some(tm) = percent_decode_segment(&raw_tm)
+                                .filter(|value| valid_token(value, 1, 40))
+                            else {
+                                return Err(Error::message(
+                                    "Invalid timemachine parameter in poe.ninja URL.",
+                                ));
+                            };
+                            Some(tm)
+                        }
+                        None => None,
+                    };
+                    let league_lower = league.to_ascii_lowercase();
+                    let mut url = format!(
+                        "https://poe.ninja/poe2/builds/{league_lower}/character/{}/{}",
+                        percent_encode_query(&account),
+                        percent_encode_query(&name)
+                    );
+                    if let Some(ref tm) = time_machine {
+                        url.push_str("?timemachine=");
+                        url.push_str(tm);
+                    }
+                    return Ok(ImportSource::PoeNinjaCharacterUrl {
+                        league: league_lower,
+                        account,
+                        name,
+                        time_machine,
+                        url,
+                    });
+                }
+                [pob_seg, id] if pob_seg.eq_ignore_ascii_case("pob") && valid_token(id, 3, 64) => {
+                    let id = (*id).to_owned();
+                    let url = format!("https://poe.ninja/poe2/pob/{id}");
+                    return Ok(ImportSource::PoeNinjaPobUrl { id, url });
+                }
+                [pob_seg, raw_seg, id]
+                    if pob_seg.eq_ignore_ascii_case("pob")
+                        && raw_seg.eq_ignore_ascii_case("raw")
+                        && valid_token(id, 3, 64) =>
+                {
+                    let id = (*id).to_owned();
+                    let url = format!("https://poe.ninja/poe2/pob/{id}");
+                    return Ok(ImportSource::PoeNinjaPobUrl { id, url });
+                }
+                _ => {
+                    return Err(Error::message(
+                        "Use a poe.ninja PoE2 character URL (poe.ninja/poe2/builds/<league>/character/<account>/<name>) or PoB link (poe.ninja/poe2/pob/<id>).",
                     ));
                 }
             }
@@ -274,6 +480,26 @@ pub fn decode_pob_code(code: &str) -> Result<String> {
     Ok(trimmed.to_owned())
 }
 
+fn first_active_gem<'a>(group: roxmltree::Node<'a, '_>) -> Option<&'a str> {
+    if group.attribute("enabled") == Some("false") {
+        return None;
+    }
+    group.children().find_map(|gem| {
+        if !gem.has_tag_name("Gem") || gem.attribute("enabled") == Some("false") {
+            return None;
+        }
+        if gem
+            .attribute("gemId")
+            .is_some_and(|id| id.contains("SupportGem"))
+        {
+            return None;
+        }
+        gem.attribute("nameSpec")
+            .filter(|name| !name.trim().is_empty())
+            .map(str::trim)
+    })
+}
+
 pub fn derive_pob_name(xml: &str, fallback: &str) -> String {
     let Ok(doc) = Document::parse(xml) else {
         return fallback.to_owned();
@@ -286,6 +512,10 @@ pub fn derive_pob_name(xml: &str, fallback: &str) -> String {
     let class = build
         .and_then(|node| node.attribute("className"))
         .filter(|value| !value.is_empty() && *value != "None");
+    let main_group_index = build
+        .and_then(|node| node.attribute("mainSocketGroup"))
+        .and_then(|value| value.parse::<usize>().ok())
+        .and_then(|value| value.checked_sub(1));
     let main_skill = root
         .children()
         .find(|node| node.has_tag_name("Skills"))
@@ -298,26 +528,14 @@ pub fn derive_pob_name(xml: &str, fallback: &str) -> String {
                         && wanted.is_none_or(|id| node.attribute("id") == Some(id))
                 })
                 .unwrap_or(skills);
-            set.children()
-                .filter(|node| {
-                    node.has_tag_name("Skill") && node.attribute("enabled") != Some("false")
-                })
-                .find_map(|group| {
-                    group.children().find_map(|gem| {
-                        if !gem.has_tag_name("Gem") || gem.attribute("enabled") == Some("false") {
-                            return None;
-                        }
-                        if gem
-                            .attribute("gemId")
-                            .is_some_and(|id| id.contains("SupportGem"))
-                        {
-                            return None;
-                        }
-                        gem.attribute("nameSpec")
-                            .filter(|name| !name.trim().is_empty())
-                            .map(str::trim)
-                    })
-                })
+            let groups: Vec<_> = set
+                .children()
+                .filter(|node| node.has_tag_name("Skill"))
+                .collect();
+            main_group_index
+                .and_then(|idx| groups.get(idx).copied())
+                .and_then(first_active_gem)
+                .or_else(|| groups.into_iter().find_map(first_active_gem))
         });
     match (ascendancy.or(class), main_skill) {
         (Some(who), Some(skill)) => format!("{who} - {skill}"),
@@ -964,7 +1182,7 @@ fn is_heading_label(line: &str) -> bool {
 }
 
 fn is_loot_filter_url(url: &str) -> bool {
-    let Some((host, path)) = split_http_url(url) else {
+    let Some((host, path, _)) = split_http_url(url) else {
         return false;
     };
     if !url.to_ascii_lowercase().starts_with("https://") {
