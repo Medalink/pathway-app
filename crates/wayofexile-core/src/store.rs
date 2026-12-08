@@ -19,6 +19,7 @@ const PROGRESS_FILE: &str = "progress.json";
 const OVERLAY_FILE: &str = "overlay.json";
 const LAST_ITEM_FILE: &str = "last-item.json";
 const VETTING_REPORT_FILE: &str = "vetting-report.json";
+const UPLOAD_STATE_FILE: &str = "upload-state.json";
 const ART_DIR: &str = "art";
 const BUILDS_DIR: &str = "builds";
 
@@ -74,6 +75,10 @@ impl Paths {
 
     pub fn vetting_report(&self) -> PathBuf {
         self.data_dir.join(VETTING_REPORT_FILE)
+    }
+
+    pub fn upload_state(&self) -> PathBuf {
+        self.data_dir.join(UPLOAD_STATE_FILE)
     }
 
     pub fn art_dir(&self) -> PathBuf {

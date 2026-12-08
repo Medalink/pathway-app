@@ -6,7 +6,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use wayofexile_core::Workspace;
 use wayofexile_core::model::AppSnapshot;
 
-use crate::{clipboard, hotkey, overlay, updater, watch};
+use crate::{clipboard, hotkey, overlay, updater, upload, watch};
 
 static TOWN_STATE: AtomicU8 = AtomicU8::new(0);
 static OVERLAY_SHOWN: AtomicU8 = AtomicU8::new(0);
@@ -105,5 +105,6 @@ pub fn publish(app: &AppHandle) -> Result<AppSnapshot, String> {
     note_town_transition(app, &snapshot, true);
     sync_overlay_focus(app);
     let _ = app.emit("wayofexile:state", &snapshot);
+    upload::trigger_if_on(app);
     Ok(snapshot)
 }

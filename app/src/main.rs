@@ -11,6 +11,7 @@ mod platform;
 mod runtime;
 mod state;
 mod updater;
+mod upload;
 mod watch;
 
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
@@ -128,6 +129,11 @@ fn main() {
             commands::update_check,
             commands::update_set_track,
             commands::update_install,
+            commands::upload_status,
+            commands::upload_check,
+            commands::upload_sync_now,
+            commands::upload_link_code,
+            commands::upload_unlink,
             runtime::runtime_stats,
         ])
         .on_window_event(on_window_event)

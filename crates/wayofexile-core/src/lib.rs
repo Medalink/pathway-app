@@ -9,6 +9,7 @@ pub mod parser;
 pub mod reducer;
 pub mod store;
 pub mod tail;
+pub mod upload;
 mod workspace;
 
 pub use error::{Error, Result};

@@ -888,6 +888,56 @@ function mockArtServer() {
   }));
 }
 
+function mockUploadServer() {
+  const requests = [];
+  const payloads = [];
+  const state = { linked: false, accountName: "Medalink", refused: [] };
+  const server = http.createServer((request, response) => {
+    const url = new URL(request.url ?? "/", "http://mock");
+    requests.push(`${request.method} ${url.pathname}`);
+    let body = "";
+    request.on("data", (chunk) => { body += chunk; });
+    request.on("end", () => {
+      const json = (status, value) => {
+        response.writeHead(status, { "content-type": "application/json" });
+        response.end(JSON.stringify(value));
+      };
+      if (request.method === "POST" && url.pathname === "/api/v1/installs") {
+        return json(201, { installId: "inst-demo-1", token: "tok-secret-demo-99" });
+      }
+      if (request.headers.authorization !== "Bearer tok-secret-demo-99" || request.headers["x-install-id"] !== "inst-demo-1") {
+        return json(401, { error: "unauthorized" });
+      }
+      if (request.method === "GET" && url.pathname === "/api/v1/installs/me") {
+        return json(200, { linked: state.linked, accountName: state.linked ? state.accountName : null });
+      }
+      if (request.method === "POST" && url.pathname === "/api/v1/upload/sync") {
+        payloads.push({ raw: body, parsed: JSON.parse(body) });
+        const refused = state.refused;
+        state.refused = [];
+        return json(200, { ok: true, linked: state.linked, accountName: state.linked ? state.accountName : null, refused });
+      }
+      if (request.method === "POST" && url.pathname === "/api/v1/installs/link-code") {
+        return json(200, { code: "WOX-DEMO-1234" });
+      }
+      if (request.method === "DELETE" && url.pathname === "/api/v1/installs/me/link") {
+        state.linked = false;
+        response.writeHead(204);
+        response.end();
+        return undefined;
+      }
+      return json(404, { error: "not found" });
+    });
+  });
+  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve({
+    server,
+    requests,
+    payloads,
+    state,
+    base: `http://127.0.0.1:${server.address().port}`,
+  })));
+}
+
 const text = (selector) => `document.querySelector(${js(selector)})?.textContent.trim()`;
 const count = (selector) => `document.querySelectorAll(${js(selector)}).length`;
 const click = (selector) => `(() => { document.querySelector(${js(selector)}).click(); return true; })()`;
@@ -901,6 +951,7 @@ async function appLane(ctx) {
   const feed = await mockFeed();
   const art = await mockArtServer();
   const buildSrv = await mockBuildServer();
+  const uploadSrv = await mockUploadServer();
   let app = null;
   const shot = async (name) => {
     if (ctx.shots) await app.screenshot(path.join(ctx.shots, `${name}.png`));
@@ -1162,6 +1213,53 @@ async function appLane(ctx) {
       await app.evaluate(click('[data-subnav="settings"] [data-sub="sync"]'));
       await app.until(`document.getElementById("settings").dataset.sub === "sync"`, "Wayofexile.com sync tab opens");
       expectEqual("website sync is off", await app.evaluate(`document.getElementById("sy-enabled").checked`), false);
+      expectEqual("sync off makes zero upload requests", uploadSrv.requests.length, 0);
+      expectEqual("sync action buttons disabled while off", await app.evaluate(`document.getElementById("sy-sync").disabled && document.getElementById("sy-check").disabled`), true);
+
+      await app.evaluate(`(() => { const el = document.getElementById("sy-server"); el.value = ${js(uploadSrv.base)}; el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); return true; })()`);
+      await app.evaluate(click("#sy-enabled"));
+      await app.until(`document.getElementById("sy-enabled").checked && !document.getElementById("sy-check").disabled`, "enabling sync unlocks controls");
+      const meBefore = uploadSrv.requests.filter((r) => r === "GET /api/v1/installs/me").length;
+      await app.evaluate(click("#sy-check"));
+      await waitFile(() => uploadSrv.requests.filter((r) => r === "GET /api/v1/installs/me").length > meBefore, "Test connection called GET /api/v1/installs/me");
+      await app.until(`${text("#sy-badge")} === "Connected" && !document.getElementById("sy-sync").disabled`, "Test connection registers install and reports Connected", 8000);
+      const beforeSyncCount = uploadSrv.payloads.length;
+      await app.evaluate(click("#sy-sync"));
+      await waitFile(() => uploadSrv.payloads.length > beforeSyncCount, "Sync now sent a fresh payload to sync server");
+      await app.until(`!document.getElementById("sy-sync").disabled && ${text("#sy-log-count")}.match(/^[1-9]\\d* upload/)`, "Sync now finishes and records log entry", 8000);
+      const lastUpload = uploadSrv.payloads[uploadSrv.payloads.length - 1];
+      expectTrue("payload includes enabled groups", Boolean(lastUpload.parsed.sessions && lastUpload.parsed.areas && lastUpload.parsed.levels && lastUpload.parsed.deaths && lastUpload.parsed.rewards));
+      expectEqual("payload omits disabled builds group", lastUpload.parsed.build, undefined);
+      expectAbsent("upload payload", lastUpload.raw, [...CHAT_MARKERS, SERVER_IP, fx.game, fx.docs, fx.pob, "tok-secret-demo-99"]);
+      const ipcUpload = await app.evaluate(`window.__TAURI__.core.invoke("upload_status")`);
+      expectEqual("upload_status IPC does not expose bearer token", "token" in ipcUpload, false);
+
+      await app.until(`!document.getElementById("sy-link").disabled`, "Link account button enabled");
+      await app.evaluate(click("#sy-link"));
+      await app.until(`!document.getElementById("sy-code-box").hidden && ${text("#sy-code")} === "WOX-DEMO-1234" && !document.getElementById("sy-sync").disabled`, "Link account displays one-time code", 8000);
+      await shot("settings-sync");
+
+      uploadSrv.state.refused = ["deaths"];
+      const beforeRefuseCount = uploadSrv.payloads.length;
+      await app.evaluate(click("#sy-sync"));
+      await waitFile(() => uploadSrv.payloads.length > beforeRefuseCount, "Refusal sync sent payload");
+      await app.until(`!document.getElementById("sy-sync").disabled && document.querySelector('#sy-groups input[data-group="deaths"]').checked === false && !document.getElementById("sy-note").hidden`, "refused group turns off locally and shows server note", 8000);
+
+      uploadSrv.state.linked = true;
+      const meBeforeLinked = uploadSrv.requests.filter((r) => r === "GET /api/v1/installs/me").length;
+      await app.evaluate(click("#sy-check"));
+      await waitFile(() => uploadSrv.requests.filter((r) => r === "GET /api/v1/installs/me").length > meBeforeLinked, "Linked check called GET /api/v1/installs/me");
+      await app.until(`${text("#sy-badge")} === "Linked · Medalink" && !document.getElementById("sy-unlink").hidden && !document.getElementById("sy-unlink").disabled`, "linked status surfaces account name and Unlink button", 8000);
+      await app.evaluate(click("#sy-unlink"));
+      await app.until(`document.getElementById("sy-unlink").hidden && ${text("#sy-badge")} === "Connected" && !document.getElementById("sy-sync").disabled`, "Unlink clears linked state", 8000);
+      expectTrue("DELETE /api/v1/installs/me/link was called", uploadSrv.requests.includes("DELETE /api/v1/installs/me/link"));
+      await app.evaluate(click("#sy-enabled"));
+      await app.until(`!document.getElementById("sy-enabled").checked && ${text("#sy-badge")} === "Off"`, "turning sync off returns badge to Off", 8000);
+      const reqsWhenOff = uploadSrv.requests.length;
+      await app.evaluate(`window.__TAURI__.core.invoke("ingest_now")`);
+      await sleep(300);
+      expectEqual("disabling sync stops background upload requests", uploadSrv.requests.length, reqsWhenOff);
+
       await app.evaluate(click('[data-subnav="settings"] [data-sub="updates"]'));
       await app.until(`document.getElementById("settings").dataset.sub === "updates"`, "Updates tab opens");
       await app.evaluate(click("#up-check"));
@@ -1332,6 +1430,7 @@ async function appLane(ctx) {
     await new Promise((resolve) => feed.server.close(resolve));
     await new Promise((resolve) => art.server.close(resolve));
     await new Promise((resolve) => buildSrv.server.close(resolve));
+    await new Promise((resolve) => uploadSrv.server.close(resolve));
   }
 }
 

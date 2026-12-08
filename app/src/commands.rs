@@ -6,11 +6,12 @@ use wayofexile_core::model::{
     AppSnapshot, BuildSummary, DiscoveredPaths, ItemGrade, OverlayConfig, SettingsPatch,
     UpdaterStatus,
 };
+use wayofexile_core::upload::{UploadStatusView, validate_server};
 use wayofexile_core::{GameData, Workspace};
 
 use crate::build_import::{self, ImportBuildResult};
 use crate::state::{apply_overlay_now, publish, snapshot, text};
-use crate::{art, clipboard, hotkey, updater, watch};
+use crate::{art, clipboard, hotkey, updater, upload, watch};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -73,12 +74,26 @@ pub fn discover_paths(app: AppHandle) -> DiscoveredPaths {
 pub fn set_settings(
     app: AppHandle,
     state: State<'_, Workspace>,
-    patch: SettingsPatch,
+    mut patch: SettingsPatch,
 ) -> Result<AppSnapshot, String> {
+    let upload_touched = patch.upload.is_some();
+    if let Some(cfg) = patch.upload.as_mut() {
+        if cfg.enabled {
+            cfg.server = validate_server(&cfg.server).map_err(text)?;
+        } else if !cfg.server.trim().is_empty()
+            && let Ok(canonical) = validate_server(&cfg.server)
+        {
+            cfg.server = canonical;
+        }
+    }
     let outcome = state.update_settings(patch);
     watch::wake();
     art::trigger();
-    publish_after(&app, outcome)
+    let snap = publish_after(&app, outcome)?;
+    if upload_touched {
+        upload::on_settings_changed(&app);
+    }
+    Ok(snap)
 }
 
 #[tauri::command(async)]
@@ -348,4 +363,29 @@ pub async fn update_set_track(app: AppHandle, track: String) -> Result<UpdaterSt
 #[tauri::command]
 pub async fn update_install(app: AppHandle) -> Result<(), String> {
     updater::install(&app).await
+}
+
+#[tauri::command(async)]
+pub fn upload_status(app: AppHandle) -> UploadStatusView {
+    upload::status_view(&app)
+}
+
+#[tauri::command]
+pub async fn upload_check(app: AppHandle) -> Result<UploadStatusView, String> {
+    upload::check_connection(&app).await
+}
+
+#[tauri::command]
+pub async fn upload_sync_now(app: AppHandle) -> Result<UploadStatusView, String> {
+    upload::sync_now(&app).await
+}
+
+#[tauri::command]
+pub async fn upload_link_code(app: AppHandle) -> Result<UploadStatusView, String> {
+    upload::request_link_code(&app).await
+}
+
+#[tauri::command]
+pub async fn upload_unlink(app: AppHandle) -> Result<UploadStatusView, String> {
+    upload::unlink(&app).await
 }

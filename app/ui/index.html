@@ -324,13 +324,33 @@
         </div>
         <div class="pw-subpanel" data-subpanel="sync" hidden>
           <section class="pw-panel" aria-labelledby="st-sync">
-            <header class="pw-panel-head"><h3 id="st-sync">Website sync</h3><span class="pw-panel-meta">Preview of the wayofexile.com sync contract</span></header>
+            <header class="pw-panel-head">
+              <div class="pw-panel-title"><h3 id="st-sync">Wayofexile.com sync</h3><span class="sd-badge" id="sy-badge" data-tone="neutral">Off</span></div>
+              <span class="pw-panel-meta" id="sy-meta">No uploads yet</span>
+            </header>
             <div class="pw-form">
-              <label class="sd-check"><input type="checkbox" role="switch" id="sy-enabled"> Upload session data</label>
-              <p class="sd-field-hint">Off by default. This previews the future wayofexile.com sync contract and shows what each group would contain.</p>
-              <div class="sd-field"><label class="sd-field-label" for="sy-server">Server URL</label><input class="sd-input" id="sy-server" type="url" autocomplete="off" spellcheck="false" placeholder="https://"></div>
+              <label class="sd-check"><input type="checkbox" role="switch" id="sy-enabled"> Upload run and progression data</label>
+              <p class="sd-field-hint">Off by default. Chat messages, server IPs, and local file paths are never uploaded.</p>
+              <div class="sd-field"><label class="sd-field-label" for="sy-server">Server URL</label><input class="sd-input" id="sy-server" type="url" autocomplete="off" spellcheck="false" placeholder="https://wayofexile.com"></div>
+              <p class="pw-sync-msg" id="sy-error" data-tone="danger" hidden></p>
+              <p class="pw-sync-msg" id="sy-note" data-tone="pending" hidden></p>
               <div class="pw-toggles" id="sy-groups"></div>
+              <div class="sd-actions">
+                <button class="sd-btn" type="button" id="sy-check" disabled>Test connection</button>
+                <button class="sd-btn sd-btn-primary" type="button" id="sy-sync" disabled>Sync now</button>
+                <button class="sd-btn" type="button" id="sy-link" disabled>Link account</button>
+                <button class="sd-btn sd-btn-ghost" type="button" id="sy-unlink" hidden>Unlink</button>
+              </div>
+              <div class="pw-sync-code" id="sy-code-box" hidden>
+                <span class="sd-field-label">Account link code</span>
+                <code class="jx-regex-code" id="sy-code"></code>
+                <button class="sd-btn sd-btn-sm" type="button" id="sy-code-copy">Copy code</button>
+              </div>
             </div>
+          </section>
+          <section class="pw-panel" aria-labelledby="sy-log-h">
+            <header class="pw-panel-head"><h3 id="sy-log-h">Recent sync activity</h3><span class="pw-panel-meta" id="sy-log-count">0 uploads</span></header>
+            <ol class="pw-log-list" id="sy-log" tabindex="0" aria-labelledby="sy-log-h"></ol>
           </section>
         </div>
         <div class="pw-subpanel" data-subpanel="updates" hidden>

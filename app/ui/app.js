@@ -19,10 +19,10 @@ const laneOf = (step) => STEP_LANE[step.kind] ?? "passives";
 const LANE_GLYPH = Object.fromEntries(LANES.map((lane) => [lane.id, lane.glyph]));
 const GROUPS = [
   ["sessions", "Sessions"],
-  ["areas", "Areas"],
+  ["areas", "Areas & maps"],
   ["levels", "Levels"],
   ["deaths", "Deaths"],
-  ["rewards", "Rewards"],
+  ["rewards", "Rewards & bonuses"],
   ["builds", "Builds"],
 ];
 const VIEWS = ["journey", "overlay", "vetting", "settings"];
@@ -43,6 +43,7 @@ let game = null;
 let snap = null;
 let overlayCfg = null;
 let updater = null;
+let uploadView = null;
 let gamePending = false;
 let builtKey = "";
 let portraitSig = "";
@@ -1336,6 +1337,72 @@ function renderSettings() {
     const box = document.querySelector(`#sy-groups input[data-group="${key}"]`);
     if (box) box.checked = Boolean(upload.groups?.[key]);
   }
+  renderUpload();
+}
+
+function renderUpload() {
+  const view = uploadView;
+  const enabled = Boolean(snap?.settings?.upload?.enabled);
+  const badge = $("sy-badge");
+  const meta = $("sy-meta");
+  const errEl = $("sy-error");
+  const noteEl = $("sy-note");
+  const codeBox = $("sy-code-box");
+  const unlinkBtn = $("sy-unlink");
+
+  if (!enabled) {
+    setText(badge, "Off");
+    setData(badge, "tone", "neutral");
+  } else if (view?.busy) {
+    setText(badge, "Syncing");
+    setData(badge, "tone", "accent");
+  } else if (view?.serverError || view?.lastError) {
+    setText(badge, "Error");
+    setData(badge, "tone", "danger");
+  } else if (view?.linked) {
+    setText(badge, view.accountName ? `Linked · ${view.accountName}` : "Linked");
+    setData(badge, "tone", "success");
+  } else if (view?.connected) {
+    setText(badge, "Connected");
+    setData(badge, "tone", "success");
+  } else {
+    setText(badge, "Ready");
+    setData(badge, "tone", "neutral");
+  }
+
+  const total = view?.totalUploads ?? 0;
+  setText(meta, view?.lastSyncMs ? `Last synced ${new Date(view.lastSyncMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}` : "No uploads yet");
+  setText($("sy-log-count"), `${total} ${total === 1 ? "upload" : "uploads"}`);
+
+  const errMsg = view?.serverError || view?.lastError || "";
+  setText(errEl, errMsg);
+  errEl.hidden = !errMsg;
+
+  const noteMsg = view?.note || "";
+  setText(noteEl, noteMsg);
+  noteEl.hidden = !noteMsg;
+
+  const canTalk = enabled && !view?.serverError && !view?.busy;
+  $("sy-check").disabled = !canTalk;
+  $("sy-sync").disabled = !canTalk;
+  $("sy-link").disabled = !canTalk;
+  unlinkBtn.hidden = !(enabled && view?.linked);
+  unlinkBtn.disabled = !canTalk;
+
+  const code = enabled ? (view?.linkCode ?? "") : "";
+  setText($("sy-code"), code);
+  codeBox.hidden = !code;
+
+  const entries = view?.log ?? [];
+  renderIf("upload-log", JSON.stringify(entries), () => {
+    $("sy-log").replaceChildren(...(entries.length
+      ? entries.map((entry) => {
+          const ts = new Date(entry.atMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+          const detail = entry.ok ? `${entry.message} (${num(entry.bytes)} B)` : `Error: ${entry.message}`;
+          return h("li", { dataset: entry.ok ? {} : { demo: "" } }, h("time", null, ts), h("code", null, detail));
+        })
+      : [h("li", { class: "pw-empty" }, "No sync activity yet")]));
+  });
 }
 
 function renderUpdater() {
@@ -1879,7 +1946,14 @@ function bindVetting() {
 function bindSettings() {
   for (const id of ["st-game", "st-docs", "st-pob", "sy-server"]) $(id).addEventListener("input", () => dirtyInputs.add(id));
   const patchSettings = async (patch) => applySnapshot(await call("set_settings", { patch }));
-  const upload = () => ({ ...snap.settings.upload, groups: { ...snap.settings.upload.groups } });
+  const uploadSaved = () => ({
+    ...snap.settings.upload,
+    groups: { ...snap.settings.upload.groups },
+  });
+  const uploadWithInputServer = () => ({
+    ...uploadSaved(),
+    server: $("sy-server").value.trim(),
+  });
 
   $("st-discover").addEventListener("click", async () => {
     const found = await call("discover_paths");
@@ -1929,21 +2003,66 @@ function bindSettings() {
     toast("Local progress reset", { tone: "success" });
   });
 
-  $("sy-enabled").addEventListener("change", (event) => patchSettings({ upload: { ...upload(), enabled: event.target.checked } }));
+  $("sy-enabled").addEventListener("change", async (event) => {
+    const wanted = event.target.checked;
+    dirtyInputs.delete("sy-server");
+    const next = await call("set_settings", { patch: { upload: { ...uploadWithInputServer(), enabled: wanted } } });
+    if (next) applySnapshot(next);
+    else event.target.checked = !wanted;
+  });
   $("sy-server").addEventListener("change", async (event) => {
     dirtyInputs.delete("sy-server");
-    await patchSettings({ upload: { ...upload(), server: event.target.value.trim() } });
+    const next = await call("set_settings", { patch: { upload: { ...uploadSaved(), server: event.target.value.trim() } } });
+    if (next) applySnapshot(next);
+    else renderSettings();
   });
   $("sy-groups").append(...GROUPS.map(([key, label]) => h("label", { class: "sd-check" }, h("input", {
     type: "checkbox",
     role: "switch",
     dataset: { group: key },
-    onchange: (event) => {
-      const next = upload();
-      next.groups[key] = event.target.checked;
-      patchSettings({ upload: next });
+    onchange: async (event) => {
+      const wanted = event.target.checked;
+      const next = uploadSaved();
+      next.groups[key] = wanted;
+      const saved = await call("set_settings", { patch: { upload: next } });
+      if (saved) applySnapshot(saved);
+      else event.target.checked = !wanted;
     },
   }), label)));
+
+  const setUpload = (next) => {
+    if (next) {
+      uploadView = next;
+      renderUpload();
+    }
+  };
+  const runUpload = async (command, onSuccess) => {
+    try {
+      const next = await tauriInvoke(command, {});
+      setUpload(next);
+      if (onSuccess) onSuccess(next);
+    } catch (err) {
+      const latest = await call("upload_status");
+      setUpload(latest);
+      if (!latest?.lastError) toast(errorText(err), { tone: "danger" });
+    }
+  };
+  $("sy-check").addEventListener("click", () => runUpload("upload_check", (next) => {
+    toast(next?.linked ? "Connected and linked" : "Connected to sync server", { tone: "success" });
+  }));
+  $("sy-sync").addEventListener("click", () => runUpload("upload_sync_now", () => {
+    toast("Synced to wayofexile.com", { tone: "success" });
+  }));
+  $("sy-link").addEventListener("click", () => runUpload("upload_link_code"));
+  $("sy-unlink").addEventListener("click", () => runUpload("upload_unlink", () => {
+    toast("Install unlinked", { tone: "success" });
+  }));
+  $("sy-code-copy").addEventListener("click", async () => {
+    const code = uploadView?.linkCode;
+    if (!code) return;
+    const ok = await call("copy_text", { text: code });
+    if (ok !== undefined) toast("Link code copied", { tone: "success" });
+  });
 
   const setStatus = (next) => {
     if (next) {
@@ -1987,8 +2106,13 @@ async function boot() {
     updater = status;
     renderUpdater();
   });
-  const [data, state] = await Promise.all([call("get_game_data"), call("app_state")]);
+  await tauriListen("wayofexile:upload", (view) => {
+    uploadView = view;
+    renderUpload();
+  });
+  const [data, state, syncStatus] = await Promise.all([call("get_game_data"), call("app_state"), call("upload_status")]);
   if (data) game = indexGame(data);
+  if (syncStatus) uploadView = syncStatus;
   if (state) onState(state);
 }
 

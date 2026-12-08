@@ -12,7 +12,8 @@ Each actor owns its own file (no mixed writes):
 - `tail-state.json`: `TailState` (`logPath`, `byteOffset`, `fileLen`, `lastLineTs`, `lastLineText`).
 - `journal.jsonl`: Append-only newline-delimited `LogEvent` records (privacy-clean: never stores global/trade/whisper/guild/party chat or server IPs).
 - `vetting.jsonl`: Append-only `VettingEntry` records (matched gameplay signal categories + unmatched `: ` system lines for beta testing on new patches; chat channels and instance server lines are excluded).
-- `progress.json`: `ProgressState` (`selectedBuildId`, `pinnedCharacter`, `tickedStepIds`, `atlasCounts`, `manualLevelOverride`, `recentKeys`).
+- `upload-state.json`: `UploadState` (`server`, `installId`, `token`, `linked`, `accountName`, `lastPayloadHash`, `lastSyncMs`, `totalUploads`, `log`; credentials clear automatically when switching servers and `token` is never returned over IPC).
+- `progress.json`: `ProgressState` (`selectedBuildId`, `pinnedCharacter`, `tickedStepIds`, `claimedBonuses`, `atlasCounts`, `manualLevelOverride`, `recentKeys`).
 - `overlay.json`: `OverlayConfig` (`visible`, `editMode`, `opacity`, `snapGrid`, `widgets` map of `id -> { enabled, x, y, width }`).
 - `art/`: Cached official PoE2 icons (`ggg/` skilltree sprites and signed URL index, `items/` cached `web.poecdn.com` PNGs) plus optional local overrides. Dark-masked zone banners live in `app/ui/art/zones/`.
 - `builds/`: Imported builds (`.xml` PoB2 exports, `.build` Build Planner files, `.maxroll.json` Maxroll profiles) plus `cache/` (24h local cache for fetched Maxroll guides/planners, `poe.ninja` characters/PoBs, and `pobb.in` pastes).
@@ -214,7 +215,7 @@ Each actor owns its own file (no mixed writes):
 - `get_game_data() -> GameDataView`
 - `app_state() -> AppSnapshot`
 - `discover_paths() -> DiscoveredPaths`
-- `set_settings(patch: SettingsPatch) -> AppSnapshot`
+- `set_settings(patch: SettingsPatch) -> AppSnapshot` (validates and canonicalizes `patch.upload.server` when `patch.upload.enabled` is true; rejects non-HTTPS remote origins, credentials, paths, or queries)
 - `ingest_now() -> AppSnapshot`
 - `select_build(build_id: String) -> AppSnapshot`
 - `import_build(source: String, name: Option<String>, profile_index: Option<usize>) -> ImportBuildResult` (`{ status: "imported", build, snapshot }` or `{ status: "chooseProfile", title, author, sourceUrl, profiles }`; supports Maxroll PoE2 guide/planner URLs, `poe.ninja` PoE2 character and PoB URLs, `pobb.in` links, PoB2 share codes, PoB2 XML, `.build` JSON, and Maxroll planner JSON; refuses Cloudflare-gated Mobalytics URLs with an actionable paste/export hint)
@@ -243,6 +244,11 @@ Each actor owns its own file (no mixed writes):
 - `update_check() -> UpdaterStatus`
 - `update_set_track(track: String) -> UpdaterStatus`
 - `update_install() -> Result<(), String>`
+- `upload_status() -> UploadStatusView` (`{ enabled, server, serverError, registered, connected, linked, accountName, linkCode, busy, lastSyncMs, totalUploads, lastError, note, log: [{ atMs, ok, groups, bytes, message }] }`; never exposes `token` or `installId`)
+- `upload_check() -> Result<UploadStatusView, String>` (registers via `POST /api/v1/installs` if needed and calls `GET /api/v1/installs/me` with `Authorization: Bearer <token>` and `x-install-id: <installId>`)
+- `upload_sync_now() -> Result<UploadStatusView, String>` (uploads privacy-filtered `UploadPayload` `{ schemaVersion, appVersion, groups, character, sessions?, areas?, levels?, deaths?, rewards?, build? }` via `POST /api/v1/upload/sync`; switches off any groups returned in `refused` locally without modifying `enabled` or `server`; background auto-sync enforces a 30s minimum interval, exponential backoff on failure/429, and pauses on HTTP 401 until a manual check/sync)
+- `upload_link_code() -> Result<UploadStatusView, String>` (requests a one-time link code via `POST /api/v1/installs/link-code`)
+- `upload_unlink() -> Result<UploadStatusView, String>` (unlinks this install via `DELETE /api/v1/installs/me/link`)
 - `runtime_stats() -> RuntimeStats` (`cpuPercent` core-normalized 0..100, `residentBytes`, `virtualBytes`, `threads`, `uptimeSecs`, `readBytes`, `writeBytes` summed across the host and WebView2 descendant process tree)
 
 ## Tauri Events
@@ -251,4 +257,5 @@ Each actor owns its own file (no mixed writes):
 - `wayofexile:overlay`: emits `OverlayConfig` whenever overlay settings or edit mode change.
 - `wayofexile:item-graded`: emits `ItemGrade` whenever clipboard grading parses a valid PoE2 item.
 - `wayofexile:updater`: emits `UpdaterStatus` whenever update check/install status changes.
+- `wayofexile:upload`: emits `UploadStatusView` whenever opt-in website sync status or activity changes.
 - `wayofexile:art-ready`: emits `{ kind: "tree" | "item", key?: String }` whenever cached official GGG sprite sheets or `web.poecdn.com` icons finish downloading.

@@ -722,6 +722,11 @@ html[data-surface="overlay"], html[data-surface="overlay"] body { background: tr
 .pw-hk-key { font-family: var(--sd-font-mono); min-inline-size: 11rem; justify-content: center; }
 .pw-hk-err { grid-column: 1 / -1; margin: 0; font-size: var(--text-2xs); color: var(--sd-danger); }
 .pw-hk-err[hidden] { display: none; }
+.pw-sync-msg { margin: 0; font-size: var(--text-sm); color: var(--sd-fg-muted); }
+.pw-sync-msg[data-tone="danger"] { color: var(--sd-danger); }
+.pw-sync-msg[data-tone="pending"] { color: var(--sd-pending); }
+.pw-sync-msg[hidden], .pw-sync-code[hidden] { display: none; }
+.pw-sync-code { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; background: var(--sd-tone-2); }
 
 .pw-signals { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: var(--sd-space-item); }
 .pw-signal { display: grid; gap: 8px; align-content: start; justify-items: start; padding: 12px 14px; background: var(--sd-tone-2); min-inline-size: 0; }

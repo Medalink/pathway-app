@@ -247,6 +247,45 @@ impl Workspace {
         Ok(settings)
     }
 
+    pub fn disable_upload_groups(&self, refused: &[String]) -> Result<Vec<&'static str>> {
+        let _guard = self.guard();
+        let mut settings = self.load_settings()?;
+        let mut turned_off = Vec::new();
+        for key in refused {
+            match key.as_str() {
+                "sessions" if settings.upload.groups.sessions => {
+                    settings.upload.groups.sessions = false;
+                    turned_off.push("sessions");
+                }
+                "areas" if settings.upload.groups.areas => {
+                    settings.upload.groups.areas = false;
+                    turned_off.push("areas");
+                }
+                "levels" if settings.upload.groups.levels => {
+                    settings.upload.groups.levels = false;
+                    turned_off.push("levels");
+                }
+                "deaths" if settings.upload.groups.deaths => {
+                    settings.upload.groups.deaths = false;
+                    turned_off.push("deaths");
+                }
+                "rewards" if settings.upload.groups.rewards => {
+                    settings.upload.groups.rewards = false;
+                    turned_off.push("rewards");
+                }
+                "builds" if settings.upload.groups.builds => {
+                    settings.upload.groups.builds = false;
+                    turned_off.push("builds");
+                }
+                _ => {}
+            }
+        }
+        if !turned_off.is_empty() {
+            store::write_json(&self.paths.settings(), &settings)?;
+        }
+        Ok(turned_off)
+    }
+
     pub fn load_progress(&self) -> Result<ProgressState> {
         store::read_json_or_default(&self.paths.progress())
     }
