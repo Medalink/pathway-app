@@ -991,6 +991,15 @@ async function appLane(ctx) {
       expectTrue("items lane shows the build's weapon", (await app.evaluate(count('#jx-tape [data-lane="items"] .jx-step'))) >= 1);
       expectTrue("passives lane shows the build's passives", (await app.evaluate(count('#jx-tape [data-lane="passives"] .jx-step'))) >= 1);
       expectEqual("broken images", await app.evaluate(`[...document.images].filter((i) => i.getAttribute("src") && i.complete && i.naturalWidth === 0).map((i) => i.getAttribute("src").slice(0, 60))`), []);
+      expectEqual("campaign bonuses badge shows 1 missed", await app.evaluate(text("#jx-bonuses-badge")), "1 missed");
+      expectTrue("missed Hunting Grounds bonus appears", (await app.evaluate(text("#jx-bonuses-list"))).includes("Hunting Grounds"));
+      await app.evaluate(click("#jx-bonuses-all"));
+      await app.until(`${count("#jx-bonuses-list li")} === 23`, "Show all lists all 23 PoE2 campaign bonuses");
+      expectEqual("Clearfell Cold Resistance auto-detected with Auto badge and overrideable checkbox", await app.evaluate(`(() => { const li = document.querySelector('#jx-bonuses-list li[data-stop-id="G1_2"]'); return Boolean(li && li.querySelector("input").checked && !li.querySelector("input").disabled && li.textContent.includes("Auto")); })()`), true);
+      await app.evaluate(click('#jx-bonuses-list li[data-stop-id="G1_11"] input'));
+      await waitFile(() => progress().claimedBonuses?.[CHARACTER]?.G1_11 === true, "progress.json records per-character campaign bonus claim");
+      await app.until(`${text("#jx-bonuses-badge")} === "2 of 23"`, "claiming missed bonus updates campaign bonuses badge");
+      await app.evaluate(click("#jx-bonuses-all"));
       await noBanner("journey");
       noProblems("journey");
     });
@@ -1280,6 +1289,29 @@ async function appLane(ctx) {
       await app.evaluate(`document.getElementById("builds").close()`);
       await noBanner("import build");
       noProblems("import build");
+    });
+
+    await check("app: Map runs tracks active and completed endgame maps with portals, hideout pause, and deaths", async () => {
+      await view("journey");
+      const baseMs = Date.now() + 10_000;
+      const mapLog = logWriter();
+      mapLog.at(baseMs, `Generating level 75 area "MapRustbowl" with seed 771122`);
+      mapLog.at(baseMs + 30_000, `Generating level 65 area "ExpeditionSubArea_Cavern" with seed 990011`);
+      mapLog.at(baseMs + 45_000, `Generating level 75 area "MapRustbowl" with seed 771122`);
+      mapLog.at(baseMs + 50_000, `: ${CHARACTER} has been slain.`);
+      mapLog.at(baseMs + 60_000, `Generating level 1 area "Hideout" with seed 111111`);
+      mapLog.at(baseMs + 80_000, `Generating level 75 area "MapRustbowl" with seed 771122`);
+      mapLog.at(baseMs + 110_000, `Generating level 78 area "MapBackwash" with seed 882233`);
+      fs.appendFileSync(fx.clientTxt, mapLog.text());
+      await app.until(`!document.getElementById("jx-maps").hidden && ${count("#jx-maps-list li")} === 2`, "Map runs shows active T14 Backwash and completed T11 Rustbowl without sub-area split", 8000);
+      expectTrue("active map row is T14 Backwash", (await app.evaluate(text("#jx-maps-list li:first-child"))).includes("T14") && (await app.evaluate(text("#jx-maps-list li:first-child"))).includes("Backwash"));
+      const rustRow = await app.evaluate(text("#jx-maps-list li:nth-child(2)"));
+      expectTrue(`completed Rustbowl shows T11, 2 portals, 1 death, 1m 30s (saw ${rustRow})`, rustRow.includes("T11") && rustRow.includes("Rustbowl") && rustRow.includes("2 portals") && rustRow.includes("1 death") && rustRow.includes("1m 30s"));
+      expectEqual("Atlas section opens on map entry", await app.evaluate(`document.getElementById("jx-atlas").hidden`), false);
+      await app.evaluate(`document.getElementById("jx-maps").scrollIntoView({ block: "center" })`);
+      await shot("journey-maps");
+      await noBanner("maps");
+      noProblems("maps");
     });
 
     await check("app: the window closes like a user closes it, with exit 0 and no process left", async () => {

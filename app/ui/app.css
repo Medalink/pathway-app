@@ -329,6 +329,23 @@ body { margin: 0; background: var(--sd-canvas); overflow: hidden; }
 .jx-none { margin: 0; padding: 14px 16px; background: color-mix(in oklab, var(--sd-tone-2) 92%, transparent); font-size: var(--text-base); color: var(--sd-fg); }
 .jx-none[hidden] { display: none; }
 
+.jx-bonuses, .jx-maps { flex: none; }
+.jx-bonuses .jx-scrollrows, .jx-maps .jx-scrollrows { max-block-size: 240px; }
+.jx-bonus { display: grid; grid-template-columns: 44px minmax(0, 1fr); align-items: center; min-block-size: 54px; background: color-mix(in oklab, var(--sd-tone-2) 92%, transparent); }
+.jx-bonus[data-status="missed"] { background: color-mix(in oklab, var(--sd-pending) 16%, var(--sd-overlay)); }
+.jx-bonus[data-status="earned"] .jx-txt b { color: var(--sd-fg-muted); }
+.jx-bonus .jx-hit { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 6px 12px 6px 0; min-block-size: 54px; }
+.jx-bonus .jx-txt b, .jx-bonus .jx-txt > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jx-bonus-meta { display: inline-flex; align-items: center; gap: 6px; font-family: var(--sd-font-mono); font-size: var(--text-2xs); color: var(--sd-fg-muted); white-space: nowrap; }
+.jx-maprun { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px 12px; min-block-size: 52px; background: color-mix(in oklab, var(--sd-tone-2) 92%, transparent); }
+.jx-maprun[data-active="true"] { background: color-mix(in oklab, var(--sd-accent) 14%, var(--sd-overlay)); box-shadow: inset 3px 0 0 var(--sd-accent); }
+.jx-maprun-tier { min-inline-size: 3rem; justify-content: center; font-family: var(--sd-font-mono); font-size: var(--text-2xs); font-variant-numeric: tabular-nums; }
+.jx-maprun-main { display: grid; gap: 2px; min-inline-size: 0; }
+.jx-maprun-main b { font-size: var(--text-base); font-weight: var(--font-weight-medium); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jx-maprun-main span { font-size: var(--text-2xs); color: var(--sd-fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jx-maprun-stats { display: inline-flex; align-items: center; gap: 8px; font-family: var(--sd-font-mono); font-size: var(--text-2xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.jx-maprun-dur { color: var(--sd-fg); font-weight: var(--font-weight-medium); }
+
 .jx-atlas { flex: none; }
 .jx-atlas-rows { display: grid; gap: 6px; align-content: start; max-block-size: 252px; }
 .jx-atlas-row { display: grid; grid-template-columns: minmax(0, 1fr) 44px 44px; align-items: center; min-block-size: 56px; padding-inline-start: 12px; background: color-mix(in oklab, var(--sd-tone-2) 92%, transparent); }
@@ -543,6 +560,7 @@ body { margin: 0; background: var(--sd-canvas); overflow: hidden; }
   .jx-donow { grid-column: 2; min-block-size: 0; block-size: 100%; }
   .jx-prep { grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .jx-prep .jx-list-head { grid-column: 1 / -1; }
+  .jx-bonuses, .jx-maps { grid-column: 1 / -1; }
   .jx-nextup { grid-column: 3; }
   .jx-atlas { grid-column: 4; grid-row: 1; min-block-size: 0; grid-template-rows: auto minmax(0, 1fr); }
   .jx-atlas-rows { max-block-size: none; }

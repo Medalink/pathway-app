@@ -215,6 +215,8 @@ pub enum LogEventKind {
         points: String,
     },
     RewardReceived {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
         bonus: String,
     },
     ChatCommandReply {
@@ -287,6 +289,41 @@ pub struct RecentLogLine {
     pub text: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CampaignBonusStatus {
+    Earned,
+    Missed,
+    Upcoming,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CampaignBonus {
+    pub stop_id: String,
+    pub group: String,
+    pub area_name: String,
+    pub level: u8,
+    pub reward: String,
+    pub boss: Option<String>,
+    pub status: CampaignBonusStatus,
+    pub auto_detected: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MapRun {
+    pub area_id: String,
+    pub area_name: String,
+    pub area_level: u8,
+    pub tier: u8,
+    pub started_ts: String,
+    pub secs: u64,
+    pub deaths: u32,
+    pub portals: u32,
+    pub active: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunState {
@@ -320,6 +357,14 @@ pub struct RunState {
     pub filter_loaded_id: Option<String>,
     pub filter_loaded_ok: Option<bool>,
     pub rewards_earned: Vec<String>,
+    #[serde(default)]
+    pub campaign_bonuses: Vec<CampaignBonus>,
+    #[serde(default)]
+    pub map_runs: Vec<MapRun>,
+    #[serde(default)]
+    pub maps_completed: u32,
+    #[serde(default)]
+    pub map_avg_secs: Option<u64>,
     pub allocated_passive_ids: Vec<String>,
     pub recent_log: Vec<RecentLogLine>,
 }
@@ -420,6 +465,7 @@ pub struct ProgressState {
     pub selected_build_id: Option<String>,
     pub pinned_character: Option<String>,
     pub ticked_step_ids: Vec<String>,
+    pub claimed_bonuses: BTreeMap<String, BTreeMap<String, bool>>,
     pub atlas_counts: BTreeMap<String, u32>,
     pub manual_level_override: Option<u8>,
     pub manual_level_set_ms: Option<i64>,

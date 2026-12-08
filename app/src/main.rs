@@ -110,6 +110,7 @@ fn main() {
             commands::copy_text,
             commands::tick_step,
             commands::tick_all_due,
+            commands::toggle_campaign_bonus,
             commands::set_atlas,
             commands::set_manual_level,
             commands::set_pinned_character,

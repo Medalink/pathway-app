@@ -48,6 +48,7 @@ let builtKey = "";
 let portraitSig = "";
 let lastFocus = null;
 let pendingCenter = true;
+let showAllBonuses = false;
 let posterKey = null;
 let detailSpec = null;
 const sigs = new Map();
@@ -616,6 +617,8 @@ function renderStage() {
   });
 
   const atlasOn = (level != null && level >= game.atlasFrom) || (part != null && part.from >= game.atlasFrom);
+  renderBonuses(run);
+  renderMapRuns(run, atlasOn);
   $("jx-atlas").hidden = !atlasOn;
   if (atlasOn) {
     const counts = snap.progress?.atlasCounts ?? {};
@@ -653,6 +656,144 @@ function renderStage() {
     setText($("jx-map-level"), "");
   }
   renderPrep();
+}
+
+function renderBonuses(run) {
+  const bonuses = run.campaignBonuses ?? [];
+  const total = bonuses.length;
+  const earned = bonuses.filter((entry) => entry.status === "earned").length;
+  const missed = bonuses.filter((entry) => entry.status === "missed");
+  const badge = $("jx-bonuses-badge");
+  if (missed.length > 0) {
+    setText(badge, `${missed.length} missed`);
+    setData(badge, "tone", "pending");
+  } else if (total > 0 && earned === total) {
+    setText(badge, `All ${total} earned`);
+    setData(badge, "tone", "success");
+  } else {
+    setText(badge, `${earned} of ${total}`);
+    setData(badge, "tone", "neutral");
+  }
+  const toggleBtn = $("jx-bonuses-all");
+  toggleBtn.setAttribute("aria-pressed", String(showAllBonuses));
+
+  const visible = showAllBonuses
+    ? bonuses
+    : missed.length > 0
+      ? missed
+      : bonuses.filter((entry) => entry.status === "upcoming").slice(0, 2);
+
+  const list = $("jx-bonuses-list");
+  const none = $("jx-bonuses-none");
+  list.hidden = visible.length === 0;
+  none.hidden = visible.length > 0;
+  if (!visible.length) {
+    setText(none, earned === total && total > 0 ? "All campaign bonuses earned" : "No missed campaign bonuses");
+  }
+
+  const sig = JSON.stringify([showAllBonuses, visible.map((b) => [b.stopId, b.status, b.autoDetected])]);
+  renderIf("bonuses", sig, () => {
+    const focusedInput = document.activeElement?.closest?.("#jx-bonuses-list li");
+    const focusedStop = focusedInput?.dataset?.stopId ?? null;
+    list.replaceChildren(...visible.map((bonus) => {
+      const checked = bonus.status === "earned";
+      const state = checked ? "done" : bonus.status === "missed" ? "due" : "next";
+      const input = h("input", {
+        class: "jx-cb-input",
+        type: "checkbox",
+        checked,
+        "aria-label": `${bonus.reward} in ${bonus.areaName}`,
+        onchange: async () => {
+          const wanted = input.checked;
+          const next = await call("toggle_campaign_bonus", { stopId: bonus.stopId, claimed: wanted });
+          if (next) {
+            applySnapshot(next);
+          } else {
+            input.checked = !wanted;
+          }
+        },
+      });
+      const lead = h(
+        "label",
+        { class: "jx-cb" },
+        input,
+        h("span", { class: "jx-mk", dataset: { state }, "aria-hidden": "true" }, icon("check")),
+      );
+      const subParts = [bonus.areaName, bonus.group];
+      if (bonus.boss) subParts.push(bonus.boss);
+      const tag = bonus.autoDetected
+        ? h("span", { class: "sd-badge", dataset: { tone: "success" } }, "Auto")
+        : bonus.status === "missed"
+          ? h("span", { class: "sd-badge", dataset: { tone: "pending" } }, "Missed")
+          : h("span", { class: "jx-bonus-meta" }, `Lv ${bonus.level}`);
+      const main = h(
+        "button",
+        { class: "jx-hit", type: "button", onclick: (event) => showDetail({ type: "area", id: bonus.stopId }, event.currentTarget) },
+        h("span", { class: "jx-txt" }, h("b", null, bonus.reward), h("span", null, subParts.join(" · "))),
+        tag,
+      );
+      return h("li", { class: "jx-bonus", dataset: { stopId: bonus.stopId, status: bonus.status } }, lead, main);
+    }));
+    if (focusedStop) {
+      const nextTarget = list.querySelector(`li[data-stop-id="${CSS.escape(focusedStop)}"] input`)
+        ?? list.querySelector("li input")
+        ?? toggleBtn;
+      nextTarget?.focus?.({ preventScroll: true });
+    }
+  });
+}
+
+function renderMapRuns(run, atlasOn) {
+  const runs = run.mapRuns ?? [];
+  const box = $("jx-maps");
+  const show = atlasOn || runs.length > 0;
+  box.hidden = !show;
+  if (!show) return;
+
+  const meta = $("jx-maps-meta");
+  const active = runs.find((entry) => entry.active);
+  if (active) {
+    setText(meta, `T${active.tier} · ${duration(active.secs)}`);
+    setData(meta, "tone", "accent");
+  } else if (run.mapsCompleted > 0) {
+    const label = run.mapsCompleted === 1 ? "run" : "runs";
+    const avg = finite(run.mapAvgSecs) ? ` · avg ${duration(run.mapAvgSecs)}` : "";
+    setText(meta, `${run.mapsCompleted} ${label}${avg}`);
+    setData(meta, "tone", "success");
+  } else {
+    setText(meta, "Ready");
+    setData(meta, "tone", "neutral");
+  }
+
+  const list = $("jx-maps-list");
+  const none = $("jx-maps-none");
+  list.hidden = runs.length === 0;
+  none.hidden = runs.length > 0;
+
+  const sig = JSON.stringify(runs.map((r) => [r.areaId, r.tier, r.startedTs, r.active ? -1 : r.secs, r.deaths, r.portals, r.active]));
+  renderIf("mapruns", sig, () => {
+    list.replaceChildren(...runs.map((entry) => {
+      const hm = entry.startedTs ? entry.startedTs.slice(0, 5) : "";
+      const subParts = [`Lv ${entry.areaLevel}`];
+      if (entry.portals > 1) subParts.push(`${entry.portals} portals`);
+      if (hm) subParts.push(hm);
+      const badges = [h("span", { class: "jx-maprun-dur" }, duration(entry.secs))];
+      if (entry.deaths > 0) {
+        badges.push(h("span", { class: "sd-badge", dataset: { tone: "danger" } }, `${entry.deaths} ${entry.deaths === 1 ? "death" : "deaths"}`));
+      }
+      return h(
+        "li",
+        { class: "jx-maprun", dataset: { active: String(entry.active), areaId: entry.areaId } },
+        h("span", { class: "sd-badge jx-maprun-tier", dataset: { tone: entry.active ? "accent" : "neutral" } }, `T${entry.tier}`),
+        h("div", { class: "jx-maprun-main" }, h("b", null, entry.areaName), h("span", null, subParts.join(" · "))),
+        h("div", { class: "jx-maprun-stats" }, ...badges),
+      );
+    }));
+  });
+  if (active) {
+    const durEl = list.querySelector('li[data-active="true"] .jx-maprun-dur');
+    if (durEl) setText(durEl, duration(active.secs));
+  }
 }
 
 function renderPrep() {
@@ -1469,6 +1610,10 @@ function bindChrome() {
     button.disabled = true;
     applySnapshot(await call("ingest_now"));
     button.disabled = false;
+  });
+  $("jx-bonuses-all").addEventListener("click", () => {
+    showAllBonuses = !showAllBonuses;
+    if (snap) renderBonuses(snap.run);
   });
   $("sb-dock-log").addEventListener("click", () => {
     location.hash = "#vetting/log";

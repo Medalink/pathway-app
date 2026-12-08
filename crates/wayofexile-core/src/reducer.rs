@@ -1,14 +1,16 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 
-use crate::game_data::{GameData, safe_band, xp_penalty_pct};
+use crate::game_data::{GameData, Stop, safe_band, xp_penalty_pct};
 use crate::model::{
-    ChatCommandKind, LevelSource, LevelTime, LogEvent, LogEventKind, ProgressState, RecentLogLine,
-    RunState, UnmatchedLine, VettingReport, VettingSignal,
+    CampaignBonus, CampaignBonusStatus, ChatCommandKind, LevelSource, LevelTime, LogEvent,
+    LogEventKind, MapRun, ProgressState, RecentLogLine, RunState, UnmatchedLine, VettingReport,
+    VettingSignal,
 };
 
 const STALE_TAIL_MS: i64 = 30 * 60 * 1000;
 const MAX_RECENT_LINES: usize = 60;
+const MAX_MAP_RUNS: usize = 50;
 const RATE_WINDOW_LEVELS: usize = 3;
 const MAX_REPORT_UNMATCHED: usize = 200;
 const MAX_LEVEL: u8 = 100;
@@ -49,7 +51,7 @@ pub fn signal_of(kind: &LogEventKind) -> (&'static str, Option<String>) {
         LogEventKind::PointsReceived { count, points } => {
             ("points_received", Some(format!("{count} {points}")))
         }
-        LogEventKind::RewardReceived { bonus } => ("reward_received", Some(bonus.clone())),
+        LogEventKind::RewardReceived { bonus, .. } => ("reward_received", Some(bonus.clone())),
         LogEventKind::NpcDialogue { speaker, .. } => ("npc_dialogue", Some(speaker.clone())),
         LogEventKind::ChatCommandReply { command, .. } => {
             ("chat_command", Some(command_label(*command).to_owned()))
@@ -119,7 +121,7 @@ pub fn describe(kind: &LogEventKind) -> (&'static str, String) {
         LogEventKind::PointsReceived { count, points } => {
             ("points", format!("Received {count} {points} Skill Points"))
         }
-        LogEventKind::RewardReceived { bonus } => ("reward", format!("Received {bonus}")),
+        LogEventKind::RewardReceived { bonus, .. } => ("reward", format!("Received {bonus}")),
         LogEventKind::ChatCommandReply { command, value } => {
             ("command", format!("{}: {value}", command_label(*command)))
         }
@@ -131,6 +133,92 @@ struct LevelRecord {
     level: u8,
     active_ms: i64,
     deaths: u32,
+}
+
+struct ActiveMap {
+    area_id: String,
+    area_name: String,
+    area_level: u8,
+    seed: u64,
+    started_ts: String,
+    active_ms: i64,
+    deaths: u32,
+    portals: u32,
+    inside: bool,
+    in_sub_area: bool,
+}
+
+fn is_map_sub_area(area_id: &str) -> bool {
+    area_id.starts_with("ExpeditionSubArea_")
+        || area_id.starts_with("Abyss_")
+        || area_id.starts_with("Incursion")
+}
+
+fn normalize_reward_text(raw: &str) -> String {
+    raw.to_ascii_lowercase()
+        .replace(" to ", " ")
+        .replace("increased ", "")
+        .replace("maximum ", "")
+        .replace("total ", "")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn reward_matches_stop(bonus: &str, stop_reward: &str) -> bool {
+    let norm_bonus = normalize_reward_text(bonus);
+    let norm_stop = normalize_reward_text(stop_reward);
+    if norm_bonus.is_empty() || norm_stop.is_empty() {
+        return false;
+    }
+    if norm_bonus == norm_stop || norm_bonus.contains(&norm_stop) || norm_stop.contains(&norm_bonus)
+    {
+        return true;
+    }
+    if norm_stop.contains("venom draught") {
+        return norm_bonus.contains("stun threshold")
+            || norm_bonus.contains("elemental ailment threshold")
+            || norm_bonus.contains("mana regeneration rate");
+    }
+    if norm_stop.contains("flask life or mana recovery") {
+        return norm_bonus.contains("recovery from flasks")
+            || (norm_bonus.contains("flask")
+                && (norm_bonus.contains("life") || norm_bonus.contains("mana")));
+    }
+    if norm_stop.contains("ancient vows") {
+        return norm_bonus.contains("charm");
+    }
+    if norm_stop.contains("ancestral tattoo") {
+        return norm_bonus.contains("+5% fire resistance")
+            || norm_bonus.contains("+5% cold resistance")
+            || norm_bonus.contains("+5% lightning resistance")
+            || norm_bonus.contains("+5 strength")
+            || norm_bonus.contains("+5 dexterity")
+            || norm_bonus.contains("+5 intelligence");
+    }
+    false
+}
+
+fn stop_group_rank(group: &str) -> u8 {
+    if group.eq_ignore_ascii_case("Act 1") {
+        1
+    } else if group.eq_ignore_ascii_case("Act 2") {
+        2
+    } else if group.eq_ignore_ascii_case("Act 3") {
+        3
+    } else if group.eq_ignore_ascii_case("Act 4") {
+        4
+    } else if group.starts_with("Interlude") {
+        5
+    } else if group.eq_ignore_ascii_case("Maps") || group.eq_ignore_ascii_case("To level 100") {
+        6
+    } else {
+        0
+    }
+}
+
+fn map_tier(area_level: u8) -> u8 {
+    area_level.saturating_sub(64).clamp(1, 16)
 }
 
 struct Machine<'a> {
@@ -167,6 +255,11 @@ struct Machine<'a> {
     level_deaths: u32,
     records: Vec<LevelRecord>,
     rewards: Vec<String>,
+    auto_bonuses: HashSet<String>,
+    active_map: Option<ActiveMap>,
+    completed_maps: VecDeque<MapRun>,
+    completed_map_count: u32,
+    completed_map_secs_sum: u64,
     passives: Vec<String>,
     build_loaded: Option<String>,
     filter_id: Option<String>,
@@ -211,6 +304,11 @@ impl<'a> Machine<'a> {
             level_deaths: 0,
             records: Vec::new(),
             rewards: Vec::new(),
+            auto_bonuses: HashSet::new(),
+            active_map: None,
+            completed_maps: VecDeque::new(),
+            completed_map_count: 0,
+            completed_map_secs_sum: 0,
             passives: Vec::new(),
             build_loaded: None,
             filter_id: None,
@@ -227,6 +325,11 @@ impl<'a> Machine<'a> {
                 self.level_active_ms += elapsed;
                 self.session_active_ms += elapsed;
                 self.area_active_ms += elapsed;
+                if let Some(map) = self.active_map.as_mut()
+                    && map.inside
+                {
+                    map.active_ms += elapsed;
+                }
             }
         }
         self.prev_ts = Some(ts_ms);
@@ -263,6 +366,11 @@ impl<'a> Machine<'a> {
             self.level_deaths = 0;
         }
         self.rewards.clear();
+        self.auto_bonuses.clear();
+        self.active_map = None;
+        self.completed_maps.clear();
+        self.completed_map_count = 0;
+        self.completed_map_secs_sum = 0;
         self.passives.clear();
         self.visited.clear();
         self.level_active_ms = self.marker_active_ms;
@@ -291,7 +399,11 @@ impl<'a> Machine<'a> {
         match &event.kind {
             LogEventKind::SessionStart => self.start_session(),
             LogEventKind::PatchVersion { version } => self.patch = Some(version.clone()),
-            LogEventKind::AreaEntered { level, area_id, .. } => self.enter_area(*level, area_id),
+            LogEventKind::AreaEntered {
+                level,
+                area_id,
+                seed,
+            } => self.enter_area(&event.ts, *level, area_id, *seed),
             LogEventKind::SceneChanged { name } => self.scene_name = Some(name.clone()),
             LogEventKind::LoadingScreen { secs, .. } => self.load_secs += secs,
             LogEventKind::BuildLoaded { file_name } => self.build_loaded = Some(file_name.clone()),
@@ -321,7 +433,12 @@ impl<'a> Machine<'a> {
             LogEventKind::PassiveUnallocated { id, .. } => {
                 self.passives.retain(|known| known != id)
             }
-            LogEventKind::RewardReceived { bonus } => self.rewards.push(bonus.clone()),
+            LogEventKind::RewardReceived { name, bonus } => {
+                show_recent = self.reward_received(name.as_deref(), bonus);
+            }
+            LogEventKind::PointsReceived { count, points } => {
+                self.record_points_bonus(*count, points);
+            }
             LogEventKind::ChatCommandReply {
                 command: ChatCommandKind::Deaths,
                 value,
@@ -334,16 +451,155 @@ impl<'a> Machine<'a> {
                     self.marker_deaths = Some(count);
                 }
             }
-            LogEventKind::PointsReceived { .. }
-            | LogEventKind::ChatCommandReply { .. }
-            | LogEventKind::NpcDialogue { .. } => {}
+            LogEventKind::ChatCommandReply { .. } | LogEventKind::NpcDialogue { .. } => {}
         }
         if show_recent {
             self.push_recent(&event.ts, recent_kind, recent_text);
         }
     }
 
+    fn is_endgame_map(&self, area_id: &str, level: u8) -> bool {
+        if area_id == CHARACTER_SELECT_AREA
+            || self.is_safe_or_blank_area(area_id)
+            || area_id.to_ascii_lowercase().ends_with("_town")
+            || area_id.contains("Hideout")
+        {
+            return false;
+        }
+        if let Some(area) = self.game.area(area_id) {
+            return area.is_map && !area.is_hideout;
+        }
+        level >= self.game.atlas_from
+            && !["G1_", "G2_", "G3_", "G4_", "P1_", "P2_", "P3_"]
+                .iter()
+                .any(|prefix| area_id.starts_with(prefix))
+    }
+
+    fn finish_active_map(&mut self) {
+        let Some(map) = self.active_map.take() else {
+            return;
+        };
+        let secs = (map.active_ms / 1000).max(0) as u64;
+        self.completed_map_count = self.completed_map_count.saturating_add(1);
+        self.completed_map_secs_sum = self.completed_map_secs_sum.saturating_add(secs);
+        if self.completed_maps.len() == MAX_MAP_RUNS {
+            self.completed_maps.pop_front();
+        }
+        self.completed_maps.push_back(MapRun {
+            area_id: map.area_id,
+            area_name: map.area_name,
+            area_level: map.area_level,
+            tier: map_tier(map.area_level),
+            started_ts: map.started_ts,
+            secs,
+            deaths: map.deaths,
+            portals: map.portals,
+            active: false,
+        });
+    }
+
+    fn current_area_rank(&self) -> u8 {
+        self.area_id
+            .as_deref()
+            .and_then(|id| self.game.part_name_for_area(id))
+            .map_or(0, stop_group_rank)
+    }
+
+    fn pick_bonus_stop(&self, candidates: Vec<&Stop>, require_visited: bool) -> Option<String> {
+        let rank = self.current_area_rank();
+        let unclaimed: Vec<&Stop> = candidates
+            .into_iter()
+            .filter(|stop| {
+                !self.auto_bonuses.contains(&stop.id)
+                    && (rank == 0 || stop_group_rank(&stop.group) <= rank)
+            })
+            .collect();
+        if unclaimed.is_empty() {
+            return None;
+        }
+        if let Some(current) = self.area_id.as_deref()
+            && let Some(stop) = unclaimed.iter().find(|stop| stop.id == current)
+        {
+            return Some(stop.id.clone());
+        }
+        if rank > 0
+            && let Some(stop) = self.visited.iter().rev().find_map(|area_id| {
+                unclaimed
+                    .iter()
+                    .find(|stop| stop.id == *area_id && stop_group_rank(&stop.group) == rank)
+            })
+        {
+            return Some(stop.id.clone());
+        }
+        if let Some(stop) = self
+            .visited
+            .iter()
+            .rev()
+            .find_map(|area_id| unclaimed.iter().find(|stop| stop.id == *area_id))
+        {
+            return Some(stop.id.clone());
+        }
+        if require_visited {
+            return None;
+        }
+        if rank > 0
+            && let Some(stop) = unclaimed
+                .iter()
+                .find(|stop| stop_group_rank(&stop.group) == rank)
+        {
+            return Some(stop.id.clone());
+        }
+        if unclaimed.len() == 1 {
+            return Some(unclaimed[0].id.clone());
+        }
+        None
+    }
+
+    fn reward_received(&mut self, name: Option<&str>, bonus: &str) -> bool {
+        let expected = self.pinned.as_deref().or(self.character.as_deref());
+        let ours = name.is_none_or(|who| expected.is_none_or(|own| own == who));
+        if !ours {
+            return false;
+        }
+        self.rewards.push(bonus.to_owned());
+        let candidates: Vec<&Stop> = self
+            .game
+            .stops
+            .iter()
+            .filter(|stop| {
+                stop.reward
+                    .as_deref()
+                    .is_some_and(|reward| reward_matches_stop(bonus, reward))
+            })
+            .collect();
+        if let Some(stop_id) = self.pick_bonus_stop(candidates, false) {
+            self.auto_bonuses.insert(stop_id);
+        }
+        true
+    }
+
+    fn record_points_bonus(&mut self, count: u32, points: &str) {
+        let lower = points.to_ascii_lowercase();
+        if count < 2 || lower.contains("atlas") || !lower.contains("weapon set") {
+            return;
+        }
+        let candidates: Vec<&Stop> = self
+            .game
+            .stops
+            .iter()
+            .filter(|stop| {
+                stop.reward
+                    .as_deref()
+                    .is_some_and(|reward| reward.to_ascii_lowercase().contains("weapon set"))
+            })
+            .collect();
+        if let Some(stop_id) = self.pick_bonus_stop(candidates, true) {
+            self.auto_bonuses.insert(stop_id);
+        }
+    }
+
     fn start_session(&mut self) {
+        self.finish_active_map();
         self.session_active_ms = 0;
         self.marker_active_ms = 0;
         self.marker_deaths = None;
@@ -357,7 +613,54 @@ impl<'a> Machine<'a> {
         self.scene_name = None;
     }
 
-    fn enter_area(&mut self, level: u8, area_id: &str) {
+    fn enter_area(&mut self, ts: &str, level: u8, area_id: &str, seed: u64) {
+        if self.is_endgame_map(area_id, level) {
+            if let Some(map) = self.active_map.as_mut()
+                && map.area_id == area_id
+                && map.seed == seed
+            {
+                if !map.in_sub_area {
+                    map.portals = map.portals.saturating_add(1);
+                }
+                map.inside = true;
+                map.in_sub_area = false;
+            } else {
+                self.finish_active_map();
+                let area_name = self
+                    .game
+                    .area(area_id)
+                    .map(|area| area.name.clone())
+                    .unwrap_or_else(|| area_id.to_owned());
+                self.active_map = Some(ActiveMap {
+                    area_id: area_id.to_owned(),
+                    area_name,
+                    area_level: level,
+                    seed,
+                    started_ts: ts.to_owned(),
+                    active_ms: 0,
+                    deaths: 0,
+                    portals: 1,
+                    inside: true,
+                    in_sub_area: false,
+                });
+            }
+        } else if self.active_map.as_ref().is_some_and(|map| map.inside) && is_map_sub_area(area_id)
+        {
+            if let Some(map) = self.active_map.as_mut() {
+                map.inside = true;
+                map.in_sub_area = true;
+            }
+        } else if self.is_safe_or_blank_area(area_id)
+            || area_id.to_ascii_lowercase().ends_with("_town")
+            || area_id.contains("Hideout")
+        {
+            if let Some(map) = self.active_map.as_mut() {
+                map.inside = false;
+                map.in_sub_area = false;
+            }
+        } else {
+            self.finish_active_map();
+        }
         self.area_id = Some(area_id.to_owned());
         self.area_level = Some(level);
         self.scene_name = None;
@@ -518,6 +821,11 @@ impl<'a> Machine<'a> {
             if let Some(count) = self.marker_deaths.as_mut() {
                 *count += 1;
             }
+            if let Some(map) = self.active_map.as_mut()
+                && map.inside
+            {
+                map.deaths = map.deaths.saturating_add(1);
+            }
         }
         ours
     }
@@ -661,6 +969,33 @@ pub fn reduce(
         .clone()
         .or_else(|| (!game.patch.is_empty()).then(|| game.patch.clone()));
 
+    let campaign_bonuses = build_campaign_bonuses(game, &machine, progress, area_part.as_deref());
+
+    let mut map_runs = Vec::with_capacity(machine.completed_maps.len() + 1);
+    if let Some(active) = &machine.active_map {
+        let extra = if active.inside { tail_ms } else { 0 };
+        map_runs.push(MapRun {
+            area_id: active.area_id.clone(),
+            area_name: active.area_name.clone(),
+            area_level: active.area_level,
+            tier: map_tier(active.area_level),
+            started_ts: active.started_ts.clone(),
+            secs: ((active.active_ms + extra) / 1000).max(0) as u64,
+            deaths: active.deaths,
+            portals: active.portals,
+            active: true,
+        });
+    }
+    for run in machine.completed_maps.iter().rev() {
+        if map_runs.len() >= MAX_MAP_RUNS {
+            break;
+        }
+        map_runs.push(run.clone());
+    }
+    let maps_completed = machine.completed_map_count;
+    let map_avg_secs =
+        (maps_completed > 0).then(|| machine.completed_map_secs_sum / u64::from(maps_completed));
+
     RunState {
         has_real_events: machine.any_event,
         patch,
@@ -692,9 +1027,115 @@ pub fn reduce(
         filter_loaded_id: machine.filter_id.clone(),
         filter_loaded_ok: machine.filter_ok,
         rewards_earned: machine.rewards.clone(),
+        campaign_bonuses,
+        map_runs,
+        maps_completed,
+        map_avg_secs,
         allocated_passive_ids: machine.passives.clone(),
         recent_log: machine.recent.iter().cloned().collect(),
     }
+}
+
+pub fn bonus_character_key(pinned: Option<&str>, character: Option<&str>) -> String {
+    pinned
+        .or(character)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("_default")
+        .to_owned()
+}
+
+fn build_campaign_bonuses(
+    game: &GameData,
+    machine: &Machine<'_>,
+    progress: &ProgressState,
+    area_part: Option<&str>,
+) -> Vec<CampaignBonus> {
+    let char_key = bonus_character_key(
+        progress.pinned_character.as_deref(),
+        machine.character.as_deref(),
+    );
+    let overrides = progress.claimed_bonuses.get(&char_key);
+    let visited_set: HashSet<&str> = machine.visited.iter().map(String::as_str).collect();
+    let mut progress_rank = area_part.map_or(0, stop_group_rank);
+    let mut earliest_rank: u8 = 0;
+    let mut max_level_by_group: HashMap<&str, u8> = HashMap::new();
+    for stop in &game.stops {
+        if visited_set.contains(stop.id.as_str()) {
+            let stop_rank = stop_group_rank(&stop.group);
+            progress_rank = progress_rank.max(stop_rank);
+            if stop_rank > 0 {
+                earliest_rank = if earliest_rank == 0 {
+                    stop_rank
+                } else {
+                    earliest_rank.min(stop_rank)
+                };
+            }
+            let entry = max_level_by_group.entry(stop.group.as_str()).or_insert(0);
+            *entry = (*entry).max(stop.level);
+        }
+    }
+    if machine.active_map.is_some() || machine.completed_map_count > 0 {
+        progress_rank = progress_rank.max(6);
+        if earliest_rank == 0 {
+            earliest_rank = 6;
+        }
+    }
+    if let Some(rank) = area_part.map(stop_group_rank).filter(|&r| r > 0)
+        && earliest_rank == 0
+    {
+        earliest_rank = rank;
+    }
+    let current_area_id = machine.area_id.as_deref();
+    let current_stop_group = current_area_id
+        .and_then(|id| game.stops.iter().find(|stop| stop.id == id))
+        .map(|stop| (stop.group.as_str(), stop.level));
+    if let Some((group, lvl)) = current_stop_group {
+        let entry = max_level_by_group.entry(group).or_insert(0);
+        *entry = (*entry).max(lvl);
+    }
+
+    let has_progress = machine.any_event && earliest_rank > 0;
+    game.stops
+        .iter()
+        .filter_map(|stop| {
+            let reward = stop.reward.as_ref()?;
+            let auto_detected = machine.auto_bonuses.contains(&stop.id);
+            let earned = match overrides.and_then(|map| map.get(&stop.id).copied()) {
+                Some(explicit) => explicit,
+                None => auto_detected,
+            };
+            let rank = stop_group_rank(&stop.group);
+            let standing_here = current_area_id == Some(stop.id.as_str());
+            let status = if earned {
+                CampaignBonusStatus::Earned
+            } else if has_progress && !standing_here && rank >= earliest_rank {
+                let passed_act = rank < progress_rank;
+                let max_in_group = max_level_by_group
+                    .get(stop.group.as_str())
+                    .copied()
+                    .unwrap_or(0);
+                let passed_in_linear_act = rank <= 3 && max_in_group > stop.level;
+                if passed_act || passed_in_linear_act {
+                    CampaignBonusStatus::Missed
+                } else {
+                    CampaignBonusStatus::Upcoming
+                }
+            } else {
+                CampaignBonusStatus::Upcoming
+            };
+            Some(CampaignBonus {
+                stop_id: stop.id.clone(),
+                group: stop.group.clone(),
+                area_name: stop.name.clone(),
+                level: stop.level,
+                reward: reward.clone(),
+                boss: stop.boss.clone(),
+                status,
+                auto_detected: auto_detected && earned,
+            })
+        })
+        .collect()
 }
 
 pub fn build_vetting(events: &[LogEvent], unmatched: &[UnmatchedLine]) -> VettingReport {

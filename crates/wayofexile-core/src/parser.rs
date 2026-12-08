@@ -371,6 +371,7 @@ fn parse_reward(text: &str) -> Option<LogEventKind> {
     let (name, bonus) = text.split_once(" has received ")?;
     let bonus = bonus.trim().trim_end_matches('.').trim();
     (is_character_name(name) && !bonus.is_empty()).then(|| LogEventKind::RewardReceived {
+        name: Some(name.to_owned()),
         bonus: bonus.to_owned(),
     })
 }

@@ -994,6 +994,34 @@ impl Workspace {
         Ok(progress)
     }
 
+    pub fn toggle_campaign_bonus(&self, stop_id: &str, claimed: bool) -> Result<ProgressState> {
+        let _guard = self.guard();
+        let valid = self
+            .game
+            .stops
+            .iter()
+            .any(|stop| stop.id == stop_id && stop.reward.is_some());
+        if !valid {
+            return Err(Error::message(format!(
+                "unknown campaign bonus stop {stop_id}"
+            )));
+        }
+        let mut progress = self.load_progress()?;
+        let events = self.load_events()?;
+        let run = reducer::reduce(&events, self.game, &progress, self.log_now_ms());
+        let char_key = reducer::bonus_character_key(
+            progress.pinned_character.as_deref(),
+            run.character_name.as_deref(),
+        );
+        progress
+            .claimed_bonuses
+            .entry(char_key)
+            .or_default()
+            .insert(stop_id.to_owned(), claimed);
+        self.save_progress(&progress)?;
+        Ok(progress)
+    }
+
     pub fn set_atlas(&self, tree_id: &str, delta: i32) -> Result<ProgressState> {
         let _guard = self.guard();
         let Some(tree) = self.game.atlas.iter().find(|tree| tree.id == tree_id) else {

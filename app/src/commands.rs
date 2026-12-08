@@ -193,6 +193,16 @@ pub fn tick_all_due(app: AppHandle, state: State<'_, Workspace>) -> Result<AppSn
 }
 
 #[tauri::command(async)]
+pub fn toggle_campaign_bonus(
+    app: AppHandle,
+    state: State<'_, Workspace>,
+    stop_id: String,
+    claimed: bool,
+) -> Result<AppSnapshot, String> {
+    publish_after(&app, state.toggle_campaign_bonus(&stop_id, claimed))
+}
+
+#[tauri::command(async)]
 pub fn set_atlas(
     app: AppHandle,
     state: State<'_, Workspace>,

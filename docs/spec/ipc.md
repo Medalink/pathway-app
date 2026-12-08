@@ -94,6 +94,14 @@ Each actor owns its own file (no mixed writes):
     "filterLoadedId": "string | null",
     "filterLoadedOk": true,
     "rewardsEarned": ["+10% Cold Resistance"],
+    "campaignBonuses": [
+      { "stopId": "G1_2", "group": "Act 1", "areaName": "Clearfell", "level": 2, "reward": "+10% Cold Resistance", "boss": "Beira of the Rotten Pack", "status": "earned | missed | upcoming", "autoDetected": true }
+    ],
+    "mapRuns": [
+      { "areaId": "MapRustbowl", "areaName": "Rustbowl", "areaLevel": 75, "tier": 11, "startedTs": "19:10:00", "secs": 184, "deaths": 0, "portals": 2, "active": true }
+    ],
+    "mapsCompleted": 3,
+    "mapAvgSecs": "number | null",
     "allocatedPassiveIds": ["energy_shield15"],
     "recentLog": [{ "ts": "19:04:18", "kind": "area", "text": "Generating level 11 area \"G1_12\"" }]
   },
@@ -130,6 +138,7 @@ Each actor owns its own file (no mixed writes):
     "selectedBuildId": "string | null",
     "pinnedCharacter": "string | null",
     "tickedStepIds": ["string"],
+    "claimedBonuses": { "CharacterName": { "G1_11": true } },
     "atlasCounts": { "Generic": 0 },
     "manualLevelOverride": null,
     "recentKeys": ["string"],
@@ -216,6 +225,7 @@ Each actor owns its own file (no mixed writes):
 - `copy_text(text: String) -> Result<(), String>` (copies text to the Windows clipboard; no-op in isolated test mode)
 - `tick_step(step_id: String, on: bool) -> AppSnapshot`
 - `tick_all_due() -> AppSnapshot`
+- `toggle_campaign_bonus(stop_id: String, claimed: bool) -> AppSnapshot` (marks or unmarks a campaign permanent bonus manually in `progress.json`)
 - `set_atlas(tree_id: String, delta: i32) -> AppSnapshot`
 - `set_manual_level(level: Option<u8>) -> AppSnapshot`
 - `set_pinned_character(name: Option<String>) -> AppSnapshot`
