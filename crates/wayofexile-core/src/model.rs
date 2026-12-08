@@ -328,6 +328,10 @@ pub struct MapRun {
 #[serde(rename_all = "camelCase")]
 pub struct RunState {
     pub has_real_events: bool,
+    #[serde(default)]
+    pub detected_in_session: bool,
+    #[serde(default)]
+    pub latest_session_ts_ms: i64,
     pub patch: Option<String>,
     pub character_name: Option<String>,
     pub character_class: Option<String>,
@@ -453,9 +457,159 @@ pub struct ActiveBuild {
     pub ascendancy_art_key: Option<String>,
     pub steps: Vec<BuildStep>,
     #[serde(default)]
+    pub passive_graph_ids: Vec<u32>,
+    #[serde(default)]
+    pub passive_plan_cap: u8,
+    #[serde(default)]
     pub vendor_regexes: Vec<VendorRegex>,
     #[serde(default)]
     pub loot_filters: Vec<LootFilterRef>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkedGearItem {
+    pub slot: String,
+    pub name: String,
+    pub base: String,
+    pub item_class: String,
+    pub rarity: ItemRarity,
+    pub item_level: Option<u8>,
+    pub mods: Vec<String>,
+    pub grade_pct: Option<u8>,
+    pub verdict: Option<ItemVerdict>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkedSkillGroup {
+    pub main_skill: String,
+    pub level: Option<u8>,
+    pub quality: Option<u8>,
+    pub supports: Vec<String>,
+    pub in_guide: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkedCharacter {
+    pub url: String,
+    pub league: String,
+    pub account: String,
+    pub character_name: String,
+    pub class_name: String,
+    pub ascendancy: String,
+    pub level: u8,
+    pub fetched_ts_ms: i64,
+    #[serde(default)]
+    pub passive_graph_ids: Vec<u32>,
+    #[serde(default)]
+    pub equipped_items: Vec<LinkedGearItem>,
+    #[serde(default)]
+    pub equipped_skills: Vec<LinkedSkillGroup>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FilterStrictness {
+    Regular,
+    SemiStrict,
+    Strict,
+    VeryStrict,
+    UberStrict,
+    Custom,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FilterFit {
+    Aligned,
+    TooStrict,
+    TooLoose,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FilterBaseOutcome {
+    Highlighted,
+    Shown,
+    Hidden,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LootFilterFile {
+    pub id: String,
+    pub file_name: String,
+    pub display_name: String,
+    pub is_online: bool,
+    pub is_active: bool,
+    pub author: Option<String>,
+    pub version: Option<String>,
+    pub last_updated: Option<String>,
+    pub strictness: FilterStrictness,
+    pub strictness_label: String,
+    pub rule_count: u32,
+    pub show_count: u32,
+    pub hide_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LootFilterBaseCheck {
+    pub slot: String,
+    pub base: String,
+    pub item_class: String,
+    pub level: u8,
+    pub outcome: FilterBaseOutcome,
+    pub rule_line: Option<u32>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LootFilterReport {
+    pub active_filter: Option<LootFilterFile>,
+    pub installed: Vec<LootFilterFile>,
+    pub current_level: u8,
+    pub area_level: u8,
+    pub recommended_strictness: String,
+    pub strictness_fit: Option<FilterFit>,
+    pub advice: String,
+    pub base_checks: Vec<LootFilterBaseCheck>,
+    pub hidden_count: u32,
+    pub level_sync_block: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CharacterProfile {
+    pub name: String,
+    pub class_name: Option<String>,
+    pub ascendancy: Option<String>,
+    pub level: Option<u8>,
+    pub area_name: Option<String>,
+    pub last_seen_ms: i64,
+    pub selected_build_id: Option<String>,
+    pub ticked_step_ids: Vec<String>,
+    pub atlas_counts: BTreeMap<String, u32>,
+    pub manual_level_override: Option<u8>,
+    pub manual_level_set_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CharacterSummary {
+    pub name: String,
+    pub class_name: Option<String>,
+    pub ascendancy: Option<String>,
+    pub level: Option<u8>,
+    pub area_name: Option<String>,
+    pub last_seen_ms: i64,
+    pub selected_build_id: Option<String>,
+    pub has_poeninja_link: bool,
+    pub active: bool,
+    pub detected_in_game: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -464,6 +618,9 @@ pub struct ProgressState {
     #[serde(alias = "selectedBuildPath")]
     pub selected_build_id: Option<String>,
     pub pinned_character: Option<String>,
+    pub selected_character_session_ms: Option<i64>,
+    pub characters: BTreeMap<String, CharacterProfile>,
+    pub hidden_characters: std::collections::BTreeSet<String>,
     pub ticked_step_ids: Vec<String>,
     pub claimed_bonuses: BTreeMap<String, BTreeMap<String, bool>>,
     pub atlas_counts: BTreeMap<String, u32>,
@@ -472,6 +629,9 @@ pub struct ProgressState {
     pub recent_keys: Vec<String>,
     pub custom_vendor_regexes: BTreeMap<String, String>,
     pub custom_loot_filters: BTreeMap<String, String>,
+    pub poeninja_links: BTreeMap<String, String>,
+    pub linked_characters: BTreeMap<String, LinkedCharacter>,
+    pub manual_passive_nodes: BTreeMap<String, BTreeMap<u32, bool>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -498,6 +658,10 @@ pub struct OverlayConfig {
     pub visible: bool,
     pub edit_mode: bool,
     pub opacity: u8,
+    pub font_scale: u8,
+    pub bg_color: String,
+    pub text_color: String,
+    pub accent_color: String,
     pub snap_grid: bool,
     pub vendor_town_only: bool,
     pub auto_copy_vendor_in_town: bool,
@@ -510,12 +674,12 @@ pub struct OverlayConfig {
 impl Default for OverlayConfig {
     fn default() -> Self {
         let placements = [
-            ("where", 2.0, 3.0),
-            ("xp", 2.0, 29.0),
-            ("donow", 2.0, 56.0),
-            ("next", 70.0, 3.0),
-            ("item", 70.0, 29.0),
-            ("vendor", 70.0, 55.0),
+            ("where", 1.0, 9.0),
+            ("xp", 1.0, 25.0),
+            ("donow", 1.0, 45.0),
+            ("next", 82.0, 40.0),
+            ("item", 82.0, 53.0),
+            ("vendor", 38.0, 2.0),
         ];
         let widgets = placements
             .into_iter()
@@ -534,7 +698,11 @@ impl Default for OverlayConfig {
         Self {
             visible: false,
             edit_mode: false,
-            opacity: 92,
+            opacity: 40,
+            font_scale: 100,
+            bg_color: "#0c0f15".to_owned(),
+            text_color: "#f3f5f8".to_owned(),
+            accent_color: "#00d4ff".to_owned(),
             snap_grid: true,
             vendor_town_only: true,
             auto_copy_vendor_in_town: false,
@@ -654,6 +822,22 @@ pub struct AppSnapshot {
     pub progress: ProgressState,
     pub overlay: OverlayConfig,
     pub last_graded_item: Option<ItemGrade>,
+    #[serde(default)]
+    pub character_loaded: bool,
+    #[serde(default)]
+    pub active_character: Option<String>,
+    #[serde(default)]
+    pub characters: Vec<CharacterSummary>,
+    #[serde(default)]
+    pub linked_poeninja_url: Option<String>,
+    #[serde(default)]
+    pub linked_character: Option<LinkedCharacter>,
+    #[serde(default)]
+    pub allocated_passive_graph_ids: Vec<u32>,
+    #[serde(default)]
+    pub manual_passive_count: u32,
+    #[serde(default)]
+    pub loot_filter: LootFilterReport,
     pub vetting: VettingReport,
     pub updater: UpdaterStatus,
 }

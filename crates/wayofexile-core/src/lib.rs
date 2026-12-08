@@ -1,6 +1,7 @@
 pub mod builds;
 pub mod discover;
 pub mod error;
+pub mod filter;
 pub mod game_data;
 pub mod grader;
 pub mod import;

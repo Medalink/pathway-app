@@ -46,10 +46,18 @@
   <div class="jx-top jx-rail" role="toolbar" aria-label="Navigation and status">
     <nav class="jx-tabs" aria-label="Sections">
       <a href="#journey" data-nav="journey" aria-current="page"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 12 6 8l3 3 5-7"/></svg><span>Journey</span></a>
+      <a href="#tree" data-nav="tree"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="3.5" r="1.8"/><circle cx="3.8" cy="12" r="1.8"/><circle cx="12.2" cy="12" r="1.8"/><path d="M7.2 5.1 4.6 10.4M8.8 5.1l2.6 5.3M5.6 12h4.8"/></svg><span>Tree</span></a>
+      <a href="#gear" data-nav="gear"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2 13 4.2v3.6c0 3-2.1 5.1-5 6-2.9-.9-5-3-5-6V4.2L8 2.2Z"/></svg><span>Gear</span></a>
+      <a href="#filter" data-nav="filter"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11L9.5 8.2v4.3l-3-1.5V8.2L2.5 3.5Z"/></svg><span>Filter</span></a>
       <a href="#overlay" data-nav="overlay"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1"/><rect x="9" y="5.5" width="3" height="2.5" fill="currentColor" stroke="none"/></svg><span>Overlay</span></a>
       <a href="#vetting" data-nav="vetting"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8.5 6 12l7.5-8"/></svg><span>Vetting</span></a>
       <a href="#settings" data-nav="settings"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.5"/><path d="M8 2v2M8 12v2M2 8h2M12 8h2"/></svg><span>Settings</span></a>
     </nav>
+    <button class="jx-rcell jx-rcell-btn jx-charbtn" type="button" id="char-btn" data-sd-open="characters" aria-label="Choose or switch character">
+      <span class="jx-sq-dot" id="char-dot" data-tone="pending" aria-hidden="true"></span>
+      <b id="char-btn-name">Waiting...</b>
+      <span class="jx-build-caret" aria-hidden="true">&#9662;</span>
+    </button>
     <button class="jx-rcell jx-rcell-btn jx-buildbtn" type="button" id="build-btn" data-sd-open="builds">
       <span class="jx-build-mark" id="build-btn-mark" aria-hidden="true">-</span>
       <img class="jx-buildart" id="build-btn-art" alt="" hidden>
@@ -86,7 +94,19 @@
     <section class="jx-page" data-page="journey" id="journey" aria-label="Journey">
       <aside class="jx-stage" id="jx-stage" tabindex="0" aria-label="Where you are now">
         <img class="jx-poster" id="jx-poster" alt="" hidden>
-        <div class="jx-hero">
+        <section class="jx-char-gate" id="jx-char-gate" aria-labelledby="jx-char-gate-h" hidden>
+          <header class="jx-list-head">
+            <h3 id="jx-char-gate-h">Select a character</h3>
+            <span class="sd-badge" data-tone="pending">Waiting</span>
+          </header>
+          <p class="jx-char-gate-note" id="jx-char-gate-note">Pick a known character below, or level up / run /whois &lt;name&gt; in-game to detect automatically.</p>
+          <ul class="jx-char-list" id="jx-char-gate-list"></ul>
+          <form class="jx-char-add" id="jx-char-gate-add">
+            <input class="sd-input" id="jx-char-gate-input" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="Or enter character name...">
+            <button class="sd-btn sd-btn-primary sd-btn-sm" type="submit">Load</button>
+          </form>
+        </section>
+        <div class="jx-hero" id="jx-hero">
           <div class="jx-level">
             <span class="jx-label">Level</span>
             <b class="jx-numeral" id="jx-level">-</b>
@@ -150,7 +170,10 @@
               <div class="jx-prep-row">
                 <span class="jx-prep-label">Loot filter</span>
                 <span class="sd-badge" id="jx-filter-status" data-tone="neutral">None</span>
-                <button class="sd-btn sd-btn-ghost sd-btn-sm" type="button" id="jx-filter-edit" aria-label="Set custom loot filter link" aria-expanded="false" aria-controls="jx-filter-form" hidden>Set link</button>
+                <div class="jx-prep-actions">
+                  <a class="sd-btn sd-btn-ghost sd-btn-sm" href="#filter" id="jx-filter-open">Helper</a>
+                  <button class="sd-btn sd-btn-ghost sd-btn-sm" type="button" id="jx-filter-edit" aria-label="Set custom loot filter link" aria-expanded="false" aria-controls="jx-filter-form" hidden>Set link</button>
+                </div>
               </div>
               <p class="jx-prep-meta" id="jx-filter-stage"></p>
               <div class="jx-filter-links" id="jx-filter-links"></div>
@@ -204,7 +227,137 @@
       </div>
     </section>
 
+    <section class="tr-page" data-page="tree" id="tree" aria-label="Passive tree progression" hidden>
+      <div class="tr-bar" role="toolbar" aria-label="Passive tree controls">
+        <div class="tr-scrub">
+          <span class="tr-lvl-badge jx-mono" id="tr-lvl-val">Lv 1</span>
+          <button class="sd-btn sd-btn-sm" type="button" id="tr-lvl-down" aria-label="Previous level">-1</button>
+          <input type="range" id="tr-lvl" min="1" max="100" step="1" value="1" aria-label="Scrub passive progression level">
+          <button class="sd-btn sd-btn-sm" type="button" id="tr-lvl-up" aria-label="Next level">+1</button>
+          <button class="sd-btn sd-btn-ghost sd-btn-sm" type="button" id="tr-lvl-mine">My level</button>
+        </div>
+        <div class="tr-search-wrap">
+          <input class="sd-input tr-search" id="tr-search" type="search" spellcheck="false" autocomplete="off" placeholder="Search passives or stats..." aria-label="Search passive nodes">
+          <span class="sd-badge" id="tr-search-count" data-tone="accent" hidden></span>
+        </div>
+        <div class="tr-controls">
+          <label class="sd-check tr-check"><input type="checkbox" role="switch" id="tr-build-only"> Build only</label>
+          <button class="sd-btn sd-btn-sm" type="button" id="tr-fit-build">Fit build</button>
+          <button class="sd-btn sd-btn-ghost sd-btn-sm" type="button" id="tr-fit-all">Fit all</button>
+          <button class="sd-btn sd-btn-ghost sd-btn-sm" type="button" id="tr-clear-manual" hidden>Clear manual</button>
+        </div>
+      </div>
+      <div class="tr-stage">
+        <canvas class="tr-canvas" id="tr-canvas" role="img" aria-label="Passive tree map"></canvas>
+        <div class="tr-hover" id="tr-hover" hidden></div>
+        <div class="tr-legend" aria-label="Passive node key">
+          <span class="tr-leg"><i data-k="alloc"></i>Allocated</span>
+          <span class="tr-leg"><i data-k="due"></i>Due now</span>
+          <span class="tr-leg"><i data-k="later"></i>Planned later</span>
+          <span class="tr-leg"><i data-k="extra"></i>Off-plan</span>
+          <span class="tr-leg"><i data-k="idle"></i>Other</span>
+        </div>
+        <div class="tr-empty" id="tr-empty" hidden>
+          <p id="tr-empty-msg">Loading passive tree graph...</p>
+          <button class="sd-btn sd-btn-primary sd-btn-sm" type="button" id="tr-reload">Reload tree</button>
+        </div>
+      </div>
+      <aside class="tr-side" aria-label="Passive progression details">
+        <div class="tr-kpis">
+          <div class="tr-kpi"><span class="sd-stat-label">Allocated</span><b class="jx-mono" id="tr-stat-alloc">0</b></div>
+          <div class="tr-kpi"><span class="sd-stat-label">Due met</span><b class="jx-mono" id="tr-stat-due">0/0</b></div>
+          <div class="tr-kpi"><span class="sd-stat-label">Build nodes</span><b class="jx-mono" id="tr-stat-plan">0</b></div>
+        </div>
+        <section class="tr-card" aria-labelledby="tr-insp-h">
+          <h3 class="tr-h" id="tr-insp-h">Selected node</h3>
+          <div id="tr-inspector"></div>
+        </section>
+        <section class="tr-card tr-list-card" aria-labelledby="tr-due-h">
+          <h3 class="tr-h" id="tr-due-h">Next to allocate</h3>
+          <ol class="tr-list" id="tr-due-list"></ol>
+        </section>
+        <section class="tr-card tr-list-card" id="tr-extra-box" aria-labelledby="tr-extra-h" hidden>
+          <h3 class="tr-h" id="tr-extra-h">Allocated off-plan</h3>
+          <ol class="tr-list" id="tr-extra-list"></ol>
+        </section>
+      </aside>
+    </section>
+
     <div class="jx-scroll" id="content" role="region" aria-label="Page" tabindex="0" hidden>
+      <section class="pw-page" data-page="gear" id="gear" aria-label="Gear and poe.ninja character" hidden>
+        <h2 class="pw-pagetitle">Character gear</h2>
+        <section class="pw-panel" aria-labelledby="gr-link-h">
+          <header class="pw-panel-head">
+            <div class="pw-panel-title"><h3 id="gr-link-h">Linked poe.ninja character</h3><span class="sd-badge" id="gr-badge" data-tone="neutral">Not linked</span></div>
+            <div class="sd-actions">
+              <button class="sd-btn sd-btn-sm" type="button" id="gr-refresh-btn" hidden>Refresh crawl</button>
+              <button class="sd-btn sd-btn-ghost sd-btn-sm" type="button" id="gr-unlink-btn" hidden>Unlink</button>
+            </div>
+          </header>
+          <form class="gr-link-form" id="gr-link-form">
+            <label class="sd-field-label" for="gr-url">poe.ninja PoE2 character link</label>
+            <div class="gr-link-row">
+              <input class="sd-input" id="gr-url" type="url" spellcheck="false" autocomplete="off" placeholder="https://poe.ninja/poe2/builds/<league>/character/<account>/<name>">
+              <button class="sd-btn sd-btn-primary" type="submit" id="gr-link-btn">Link &amp; crawl</button>
+            </div>
+          </form>
+          <p class="pw-import-status" id="gr-status" role="status" aria-live="polite" hidden></p>
+          <div class="gr-summary" id="gr-summary" hidden></div>
+        </section>
+        <section class="pw-panel" aria-labelledby="gr-items-h">
+          <header class="pw-panel-head">
+            <h3 id="gr-items-h">Equipped gear vs active build</h3>
+            <span class="pw-panel-meta" id="gr-items-meta"></span>
+          </header>
+          <div class="gr-grid" id="gr-items"></div>
+        </section>
+        <section class="pw-panel" aria-labelledby="gr-skills-h">
+          <header class="pw-panel-head">
+            <h3 id="gr-skills-h">Equipped skills</h3>
+            <span class="pw-panel-meta" id="gr-skills-meta"></span>
+          </header>
+          <div class="gr-skills" id="gr-skills"></div>
+        </section>
+      </section>
+
+      <section class="pw-page" data-page="filter" id="filter" aria-label="Loot filter helper" hidden>
+        <h2 class="pw-pagetitle">Loot filter helper</h2>
+        <section class="pw-panel" aria-labelledby="fl-active-h">
+          <header class="pw-panel-head">
+            <div class="pw-panel-title"><h3 id="fl-active-h">Active filter</h3><span class="sd-badge" id="fl-fit-badge" data-tone="neutral">None</span></div>
+            <button class="sd-btn sd-btn-sm" type="button" id="fl-rescan">Re-scan filters</button>
+          </header>
+          <div class="fl-summary" id="fl-summary"></div>
+          <p class="fl-advice" id="fl-advice"></p>
+        </section>
+        <section class="pw-panel" aria-labelledby="fl-bases-h">
+          <header class="pw-panel-head">
+            <div class="pw-panel-title"><h3 id="fl-bases-h">Active build base coverage</h3><span class="sd-badge" id="fl-hidden-badge" data-tone="neutral"></span></div>
+            <span class="pw-panel-meta" id="fl-bases-meta"></span>
+          </header>
+          <div class="fl-bases" id="fl-bases"></div>
+        </section>
+        <section class="pw-panel" aria-labelledby="fl-sync-h">
+          <header class="pw-panel-head">
+            <h3 id="fl-sync-h">Level-synced filter override</h3>
+            <div class="sd-actions">
+              <button class="sd-btn sd-btn-sm" type="button" id="fl-copy">Copy rules</button>
+              <button class="sd-btn sd-btn-primary sd-btn-sm" type="button" id="fl-write">Write wayofexile-level-sync.filter</button>
+            </div>
+          </header>
+          <label class="sd-check"><input type="checkbox" role="switch" id="fl-include-base" checked> Include active filter below override rules (creates a new file; existing filters are never edited)</label>
+          <p class="sd-meta" id="fl-written-path"></p>
+          <pre class="fl-code" id="fl-code" tabindex="0"></pre>
+        </section>
+        <section class="pw-panel" aria-labelledby="fl-installed-h">
+          <header class="pw-panel-head">
+            <h3 id="fl-installed-h">Installed local and online filters</h3>
+            <span class="pw-panel-meta" id="fl-installed-meta"></span>
+          </header>
+          <ul class="fl-installed" id="fl-installed"></ul>
+        </section>
+      </section>
+
       <section class="pw-page" data-page="overlay" id="overlay" aria-label="Overlay" hidden>
         <h2 class="pw-pagetitle">Overlay</h2>
         <div class="pw-overlay">
@@ -232,11 +385,21 @@
               <label class="sd-check"><input type="checkbox" role="switch" id="ov-vendor-autocopy"> Auto-copy vendor regex when entering town</label>
               <label class="sd-check"><input type="checkbox" role="switch" id="ov-item-toast"> Show Ctrl+C item grade popup when Item widget is off</label>
               <div class="sd-field">
-                <label class="sd-field-label" for="ov-opacity">Opacity <output id="ov-opacity-out" for="ov-opacity">92%</output></label>
-                <input type="range" id="ov-opacity" min="40" max="100" step="1" value="92">
+                <label class="sd-field-label" for="ov-opacity">Background opacity <output id="ov-opacity-out" for="ov-opacity">40%</output></label>
+                <input type="range" id="ov-opacity" min="0" max="100" step="1" value="40">
               </div>
               <div class="sd-field">
-                <span class="sd-field-label" id="ov-preset-l">Preset</span>
+                <label class="sd-field-label" for="ov-font-scale">Font size <output id="ov-font-scale-out" for="ov-font-scale">100%</output></label>
+                <input type="range" id="ov-font-scale" min="75" max="150" step="5" value="100">
+              </div>
+              <div class="ov-colors">
+                <label class="ov-color-field" for="ov-bg-color"><span>Background</span><input type="color" id="ov-bg-color" value="#0c0f15"></label>
+                <label class="ov-color-field" for="ov-fg-color"><span>Text</span><input type="color" id="ov-fg-color" value="#f3f5f8"></label>
+                <label class="ov-color-field" for="ov-accent-color"><span>Accent</span><input type="color" id="ov-accent-color" value="#00d4ff"></label>
+              </div>
+              <div class="ov-swatches" id="ov-swatches" role="group" aria-label="Overlay color themes"></div>
+              <div class="sd-field">
+                <span class="sd-field-label" id="ov-preset-l">Layout preset</span>
                 <div class="sd-btn-group" role="group" aria-labelledby="ov-preset-l" id="ov-presets"></div>
               </div>
             </div>
@@ -503,6 +666,28 @@
 </div>
 
 <div class="jx-detail" id="jx-detail" popover></div>
+<div class="jx-hovertip" id="jx-hovertip" role="tooltip" hidden></div>
+
+<dialog class="sd-dialog sd-dialog-lg jx-import" id="characters" aria-labelledby="chars-title">
+  <div class="sd-dialog-head"><h2 class="sd-dialog-title" id="chars-title">Characters</h2>
+    <button class="sd-btn sd-btn-ghost sd-btn-sm" type="button" data-sd-close>Close</button></div>
+  <div class="sd-dialog-body">
+    <section class="pw-import" aria-labelledby="char-add-h">
+      <div class="pw-panel-head">
+        <h3 class="jx-h pw-import-h" id="char-add-h">Switch or add character</h3>
+        <button class="sd-btn sd-btn-sm" type="button" id="char-wait-btn">Wait for in-game detection</button>
+      </div>
+      <form class="gr-link-row" id="char-add-form">
+        <input class="sd-input" id="char-add-input" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="Character name">
+        <button class="sd-btn sd-btn-primary" type="submit">Add &amp; load</button>
+      </form>
+    </section>
+    <h3 class="jx-h">Known characters</h3>
+    <ul class="pw-builds" id="chars-list"></ul>
+    <p class="sd-field-hint" id="chars-empty" hidden>No characters detected yet. Level up or run /whois &lt;name&gt; in-game, link a poe.ninja character, or add one above.</p>
+  </div>
+  <div class="sd-dialog-foot"><button class="sd-btn sd-btn-ghost" type="button" data-sd-close>Close</button></div>
+</dialog>
 
 <dialog class="sd-dialog sd-dialog-lg jx-import" id="builds" aria-labelledby="builds-title">
   <div class="sd-dialog-head"><h2 class="sd-dialog-title" id="builds-title">Choose a build</h2>
@@ -511,9 +696,9 @@
     <section class="pw-import" aria-labelledby="import-h">
       <h3 class="jx-h pw-import-h" id="import-h">Import build</h3>
       <form class="pw-import-form" id="import-form">
-        <label class="sd-field-label" for="import-source">Maxroll, poe.ninja, or pobb.in URL, PoB2 code, or .build JSON</label>
+        <label class="sd-field-label" for="import-source">Maxroll, poe.ninja, or pobb.in URL, PoB2/Mobalytics export code, or .build JSON</label>
         <div class="pw-import-row">
-          <textarea class="sd-input pw-import-input" id="import-source" rows="2" spellcheck="false" autocomplete="off" placeholder="https://poe.ninja/poe2/builds/... or maxroll.gg/poe2/... or PoB2 code"></textarea>
+          <textarea class="sd-input pw-import-input" id="import-source" rows="2" spellcheck="false" autocomplete="off" placeholder="https://poe.ninja/poe2/builds/... or maxroll.gg/poe2/... or Mobalytics/PoB2 export code"></textarea>
           <div class="pw-import-btns">
             <button class="sd-btn sd-btn-primary" type="submit" id="import-btn">Import</button>
             <button class="sd-btn" type="button" id="import-file-btn">Import file</button>

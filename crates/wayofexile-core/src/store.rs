@@ -17,6 +17,7 @@ const JOURNAL_FILE: &str = "journal.jsonl";
 const VETTING_FILE: &str = "vetting.jsonl";
 const PROGRESS_FILE: &str = "progress.json";
 const OVERLAY_FILE: &str = "overlay.json";
+const WINDOW_FILE: &str = "window.json";
 const LAST_ITEM_FILE: &str = "last-item.json";
 const VETTING_REPORT_FILE: &str = "vetting-report.json";
 const UPLOAD_STATE_FILE: &str = "upload-state.json";
@@ -67,6 +68,10 @@ impl Paths {
 
     pub fn overlay(&self) -> PathBuf {
         self.data_dir.join(OVERLAY_FILE)
+    }
+
+    pub fn window_state(&self) -> PathBuf {
+        self.settings_dir.join(WINDOW_FILE)
     }
 
     pub fn last_item(&self) -> PathBuf {

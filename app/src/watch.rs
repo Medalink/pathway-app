@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Manager};
 use wayofexile_core::{Workspace, client_log_path};
 
-use crate::state;
+use crate::{build_import, state};
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 
@@ -40,8 +40,12 @@ fn sync(app: &AppHandle, mark: &mut Option<LogMark>, force: bool) {
             }
         }
     }
-    if changed {
-        let _ = state::publish(app);
+    if changed
+        && let Ok(snapshot) = state::publish(app)
+        && let Some(level) = snapshot.run.level
+        && snapshot.linked_poeninja_url.is_some()
+    {
+        build_import::maybe_refresh_linked_on_level_up(app, level);
     }
 }
 

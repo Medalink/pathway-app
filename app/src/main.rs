@@ -13,6 +13,7 @@ mod state;
 mod updater;
 mod upload;
 mod watch;
+mod window_state;
 
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use wayofexile_core::Workspace;
@@ -51,6 +52,7 @@ fn open_main_window(app: &AppHandle) -> tauri::Result<()> {
             .title("Way of Exile")
             .decorations(false)
             .shadow(true)
+            .visible(false)
             .background_color(tauri::window::Color(0x0c, 0x0c, 0x10, 255))
             .inner_size(1420.0, 860.0)
             .min_inner_size(960.0, 620.0)
@@ -58,15 +60,26 @@ fn open_main_window(app: &AppHandle) -> tauri::Result<()> {
     if let Some(data) = home::webview_data() {
         builder = builder.data_directory(data);
     }
-    builder.build()?;
+    let window = builder.build()?;
+    window_state::restore(&window);
+    let _ = window.show();
     Ok(())
 }
 
 fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
-    if window.label() == MAIN_LABEL && matches!(event, WindowEvent::Destroyed) {
-        hotkey::stop();
-        overlay::close(window.app_handle());
-        window.app_handle().exit(0);
+    if window.label() != MAIN_LABEL {
+        return;
+    }
+    match event {
+        WindowEvent::Moved(_) | WindowEvent::Resized(_) => window_state::record(window, false),
+        WindowEvent::CloseRequested { .. } => window_state::record(window, true),
+        WindowEvent::Destroyed => {
+            window_state::flush_now();
+            hotkey::stop();
+            overlay::close(window.app_handle());
+            window.app_handle().exit(0);
+        }
+        _ => {}
     }
 }
 
@@ -115,6 +128,9 @@ fn main() {
             commands::set_atlas,
             commands::set_manual_level,
             commands::set_pinned_character,
+            commands::select_character,
+            commands::clear_active_character,
+            commands::remove_character,
             commands::reset_progress,
             commands::grade_item_text,
             commands::grade_clipboard,
@@ -134,6 +150,14 @@ fn main() {
             commands::upload_sync_now,
             commands::upload_link_code,
             commands::upload_unlink,
+            commands::get_passive_tree,
+            commands::toggle_passive_node,
+            commands::clear_manual_passives,
+            commands::link_poeninja_character,
+            commands::refresh_poeninja_character,
+            commands::unlink_poeninja_character,
+            commands::inspect_loot_filters,
+            commands::write_level_loot_filter,
             runtime::runtime_stats,
         ])
         .on_window_event(on_window_event)

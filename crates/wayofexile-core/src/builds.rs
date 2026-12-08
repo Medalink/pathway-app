@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -604,6 +604,12 @@ pub fn load_planner_text(
         .filter(|passive| !passive.id.is_empty() && seen.insert(passive.id.clone()))
         .map(|passive| passive.id.clone())
         .collect();
+    let mut seen_graphs = HashSet::new();
+    let passive_graph_ids: Vec<u32> = passive_ids
+        .iter()
+        .filter_map(|pid| game.passives.get(pid).map(|p| p.graph_id))
+        .filter(|gid| seen_graphs.insert(*gid))
+        .collect();
     steps.extend(passive_steps(
         game,
         &passive_ids,
@@ -652,6 +658,8 @@ pub fn load_planner_text(
                 .or_else(|| art_slug("asc", &ascendancy, "webp")),
             ascendancy,
             steps,
+            passive_graph_ids,
+            passive_plan_cap: MAX_PASSIVE_PLAN_LEVEL,
             vendor_regexes,
             loot_filters: Vec::new(),
         },
@@ -902,7 +910,7 @@ pub fn load_pob_text(
     };
 
     let mut seen = HashSet::new();
-    let mut graph_ids = 0_u32;
+    let mut passive_graph_ids = Vec::new();
     let mut passive_ids = Vec::new();
     for graph_id in spec
         .and_then(|node| attr(node, "nodes"))
@@ -913,11 +921,12 @@ pub fn load_pob_text(
         if !seen.insert(graph_id) {
             continue;
         }
-        graph_ids += 1;
+        passive_graph_ids.push(graph_id);
         if let Some((passive_id, _)) = game.passive_by_graph(graph_id) {
             passive_ids.push(passive_id.to_owned());
         }
     }
+    let graph_ids = passive_graph_ids.len() as u32;
 
     let mut steps = pob_skill_steps(game, root);
     let skill_count = steps.len() as u32;
@@ -960,6 +969,8 @@ pub fn load_pob_text(
                 .or_else(|| art_slug("asc", &ascendancy, "webp")),
             ascendancy,
             steps,
+            passive_graph_ids,
+            passive_plan_cap: clamp_level(plan_cap),
             vendor_regexes,
             loot_filters,
         },
@@ -1259,7 +1270,7 @@ pub fn load_maxroll_value(
         .unwrap_or_else(|| ascendancy_id.clone());
 
     let mut seen = HashSet::new();
-    let mut graph_ids = 0_u32;
+    let mut passive_graph_ids = Vec::new();
     let mut passive_ids = Vec::new();
     if let Some(nodes) = profile
         .get("passives")
@@ -1280,12 +1291,13 @@ pub fn load_maxroll_value(
             if !seen.insert(graph_id) {
                 continue;
             }
-            graph_ids += 1;
+            passive_graph_ids.push(graph_id);
             if let Some((passive_id, _)) = game.passive_by_graph(graph_id) {
                 passive_ids.push(passive_id.to_owned());
             }
         }
     }
+    let graph_ids = passive_graph_ids.len() as u32;
 
     let mut steps = maxroll_skill_steps(game, profile, campaign);
     let skill_count = steps.len() as u32;
@@ -1341,19 +1353,37 @@ pub fn load_maxroll_value(
                 .or_else(|| art_slug("asc", &ascendancy, "webp")),
             ascendancy,
             steps,
+            passive_graph_ids,
+            passive_plan_cap: clamp_level(plan_cap),
             vendor_regexes,
             loot_filters: imported.loot_filters.clone(),
         },
     })
 }
 
-pub fn apply_auto_ticks(build: &mut ActiveBuild, run: &RunState) {
+pub fn apply_auto_ticks(
+    build: &mut ActiveBuild,
+    run: &RunState,
+    linked_graph_ids: &[u32],
+    manual_overrides: Option<&BTreeMap<u32, bool>>,
+) {
     let allocated: HashSet<&str> = run
         .allocated_passive_ids
         .iter()
         .map(String::as_str)
         .collect();
+    let linked: HashSet<u32> = linked_graph_ids.iter().copied().collect();
     for step in &mut build.steps {
+        if let Some(graph_id) = step.passive_graph_id {
+            if let Some(forced) = manual_overrides.and_then(|map| map.get(&graph_id).copied()) {
+                step.auto_ticked = forced;
+                continue;
+            }
+            if linked.contains(&graph_id) {
+                step.auto_ticked = true;
+                continue;
+            }
+        }
         step.auto_ticked = step
             .passive_id
             .as_deref()

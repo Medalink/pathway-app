@@ -6,14 +6,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::builds::{self, BuildCatalog};
 use crate::discover;
 use crate::error::{Error, Result};
+use crate::filter;
 use crate::game_data::GameData;
 use crate::grader;
 use crate::import::{self, ImportSource, ImportedMaxrollBuild};
 use crate::model::{
-    ActiveBuild, AppSnapshot, BuildFormat, BuildSummary, DiscoveredPaths, HealthInfo, ItemGrade,
-    LogEvent, LogEventKind, LootFilterRef, OverlayConfig, ProgressState, RunState, Settings,
-    SettingsPatch, UnmatchedLine, UpdaterStatus, VendorRegex, VettingEntry, VettingReport,
-    WidgetPlacement,
+    ActiveBuild, AppSnapshot, BuildFormat, BuildSummary, CharacterProfile, CharacterSummary,
+    DiscoveredPaths, HealthInfo, ItemGrade, LinkedCharacter, LogEvent, LogEventKind, LootFilterRef,
+    LootFilterReport, OverlayConfig, ProgressState, RunState, Settings, SettingsPatch,
+    UnmatchedLine, UpdaterStatus, VendorRegex, VettingEntry, VettingReport, WidgetPlacement,
 };
 use crate::reducer;
 use crate::store::{self, Paths};
@@ -36,6 +37,7 @@ pub struct Workspace {
     game: &'static GameData,
     catalog: Mutex<BuildCatalog>,
     journal: Mutex<JournalCache>,
+    filters: Mutex<filter::FilterCache>,
     write_lock: Mutex<()>,
 }
 
@@ -211,6 +213,7 @@ impl Workspace {
             game: GameData::get(),
             catalog: Mutex::new(BuildCatalog::default()),
             journal: Mutex::new(JournalCache::default()),
+            filters: Mutex::new(filter::FilterCache::default()),
             write_lock: Mutex::new(()),
         })
     }
@@ -341,9 +344,26 @@ impl Workspace {
             let mut progress = self.load_progress()?;
             let mut dirty = false;
             let all_events = self.load_events()?;
+            let discovered = reducer::discovered_characters(&all_events, self.game);
+            if merge_discovered_characters(&mut progress, &discovered) {
+                dirty = true;
+            }
+            let entered_char_select = batch_ended_at_character_select(
+                &added_events,
+                progress.pinned_character.as_deref(),
+            );
+            if entered_char_select && progress.pinned_character.is_some() {
+                if let Some(prev) = progress.pinned_character.clone() {
+                    sync_active_profile(&mut progress, &prev);
+                }
+                progress.pinned_character = None;
+                progress.selected_character_session_ms = None;
+                dirty = true;
+            }
             let reduced_for_pin =
                 reducer::reduce(&all_events, self.game, &ProgressState::default(), 0);
             if progress.pinned_character.is_none()
+                && reduced_for_pin.detected_in_session
                 && let Some(name) = reduced_for_pin.character_name
             {
                 let identified_in_batch = added_events.iter().any(|event| {
@@ -355,7 +375,8 @@ impl Workspace {
                     )
                 });
                 if identified_in_batch {
-                    progress.pinned_character = Some(name);
+                    progress.hidden_characters.remove(&name);
+                    activate_character_profile(&mut progress, &name, None, true);
                     dirty = true;
                 }
             }
@@ -382,11 +403,17 @@ impl Workspace {
                 {
                     progress.selected_build_id = Some(matched.id.clone());
                     progress.ticked_step_ids.clear();
+                    if let Some(active) = progress.pinned_character.clone() {
+                        sync_active_profile(&mut progress, &active);
+                    }
                     dirty = true;
                 }
                 if let Some(level) = reduced.level
                     && advance_variant_for_level(&mut progress, &builds, level)
                 {
+                    if let Some(active) = progress.pinned_character.clone() {
+                        sync_active_profile(&mut progress, &active);
+                    }
                     dirty = true;
                 }
             }
@@ -531,14 +558,66 @@ impl Workspace {
         let mut progress = self.load_progress()?;
         let events = self.load_events()?;
         let unmatched = Self::unmatched_lines(self.load_vetting_entries()?);
+        let discovered = reducer::discovered_characters(&events, self.game);
+        merge_discovered_characters(&mut progress, &discovered);
         let run = reducer::reduce(&events, self.game, &progress, self.log_now_ms());
         let builds = self.refresh_builds_for(&settings);
+        let health = self.health(&settings, &builds);
+        let user_picked = progress.pinned_character.is_some()
+            && progress
+                .selected_character_session_ms
+                .is_some_and(|ts| ts >= run.latest_session_ts_ms);
+        let in_game_detected = run.detected_in_session && run.character_name.is_some();
+        let character_loaded = in_game_detected || user_picked;
+        let active_character = if character_loaded {
+            progress
+                .pinned_character
+                .clone()
+                .or_else(|| run.character_name.clone())
+        } else {
+            None
+        };
+        let char_key = reducer::bonus_character_key(
+            progress.pinned_character.as_deref(),
+            run.character_name.as_deref(),
+        );
+        let characters = build_character_summaries(
+            &progress,
+            active_character.as_deref(),
+            in_game_detected
+                .then_some(run.character_name.as_deref())
+                .flatten(),
+        );
+        let linked_poeninja_url = progress.poeninja_links.get(&char_key).cloned();
+        let mut linked_character = progress.linked_characters.get(&char_key).cloned();
+        let linked_graph_ids: Vec<u32> = linked_character
+            .as_ref()
+            .map(|character| character.passive_graph_ids.clone())
+            .unwrap_or_default();
+        let manual_passives = progress.manual_passive_nodes.get(&char_key);
+        let manual_passive_count = manual_passives.map_or(0, |map| map.len() as u32);
+        let mut allocated_set: std::collections::BTreeSet<u32> = run
+            .allocated_passive_ids
+            .iter()
+            .filter_map(|pid| self.game.passives.get(pid).map(|p| p.graph_id))
+            .collect();
+        allocated_set.extend(linked_graph_ids.iter().copied());
+        if let Some(overrides) = manual_passives {
+            for (&graph_id, &on) in overrides {
+                if on {
+                    allocated_set.insert(graph_id);
+                } else {
+                    allocated_set.remove(&graph_id);
+                }
+            }
+        }
+        let allocated_passive_graph_ids: Vec<u32> = allocated_set.into_iter().collect();
         let active_build = progress
             .selected_build_id
             .as_deref()
             .and_then(|id| self.catalog_active(id))
             .map(|mut build| {
-                builds::apply_auto_ticks(&mut build, &run);
+                builds::apply_auto_ticks(&mut build, &run, &linked_graph_ids, manual_passives);
                 if let Some(custom) = progress.custom_vendor_regexes.get(&build.id) {
                     build.vendor_regexes.retain(|item| item.pattern != *custom);
                     build.vendor_regexes.insert(
@@ -562,11 +641,33 @@ impl Workspace {
                 }
                 build
             });
+        if let Some(ref mut linked) = linked_character {
+            import::regrade_linked_character(self.game, linked, active_build.as_ref());
+        }
+        let active_filter_hints: Vec<&str> = [
+            run.filter_loaded_id.as_deref(),
+            health.config_filter_id.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let loot_filter = {
+            let mut cache = self.filters.lock().unwrap_or_else(PoisonError::into_inner);
+            filter::analyze_cached(
+                &mut cache,
+                self.game,
+                settings.docs_dir.as_deref().map(Path::new),
+                &active_filter_hints,
+                run.level.unwrap_or(1),
+                run.area_level.unwrap_or(0),
+                active_build.as_ref(),
+            )
+        };
         for tree in &self.game.atlas {
             progress.atlas_counts.entry(tree.id.clone()).or_insert(0);
         }
         Ok(AppSnapshot {
-            health: self.health(&settings, &builds),
+            health,
             updater: UpdaterStatus::baseline(settings.track.as_deref()),
             settings,
             run,
@@ -575,6 +676,14 @@ impl Workspace {
             progress,
             overlay: self.load_overlay()?,
             last_graded_item: store::read_json_opt(&self.paths.last_item())?,
+            character_loaded,
+            active_character,
+            characters,
+            linked_poeninja_url,
+            linked_character,
+            allocated_passive_graph_ids,
+            manual_passive_count,
+            loot_filter,
             vetting: reducer::build_vetting(&events, &unmatched),
         })
     }
@@ -589,6 +698,9 @@ impl Workspace {
         let mut progress = self.load_progress()?;
         progress.selected_build_id = Some(build_id.to_owned());
         progress.ticked_step_ids.clear();
+        if let Some(active) = progress.pinned_character.clone() {
+            sync_active_profile(&mut progress, &active);
+        }
         self.save_progress(&progress)?;
         Ok(progress)
     }
@@ -604,6 +716,9 @@ impl Workspace {
         let mut progress = self.load_progress()?;
         progress.selected_build_id = Some(summary.id.clone());
         progress.ticked_step_ids.clear();
+        if let Some(active) = progress.pinned_character.clone() {
+            sync_active_profile(&mut progress, &active);
+        }
         self.save_progress(&progress)?;
         Ok(summary)
     }
@@ -871,7 +986,9 @@ impl Workspace {
                     self.import_planner_json(&json, name)
                 }
             }
-            ImportSource::MobalyticsBlocked => Err(Error::message(import::MOBALYTICS_BLOCKED_MSG)),
+            ImportSource::MobalyticsExportCode => {
+                Err(Error::message(import::MOBALYTICS_EXPORT_MSG))
+            }
             ImportSource::UnsupportedUrl { host } => Err(Error::message(format!(
                 "Direct URL import is not supported for {host}. Use a Maxroll, poe.ninja, or pobb.in PoE2 URL, a PoB2 share code, or .build JSON."
             ))),
@@ -998,6 +1115,9 @@ impl Workspace {
         if on {
             progress.ticked_step_ids.push(step_id.to_owned());
         }
+        if let Some(active) = progress.pinned_character.clone() {
+            sync_active_profile(&mut progress, &active);
+        }
         self.save_progress(&progress)?;
         Ok(progress)
     }
@@ -1028,6 +1148,9 @@ impl Workspace {
             if !progress.ticked_step_ids.contains(&id) {
                 progress.ticked_step_ids.push(id);
             }
+        }
+        if let Some(active) = progress.pinned_character.clone() {
+            sync_active_profile(&mut progress, &active);
         }
         self.save_progress(&progress)?;
         Ok(progress)
@@ -1072,6 +1195,9 @@ impl Workspace {
         progress
             .atlas_counts
             .insert(tree_id.to_owned(), u32::try_from(next).unwrap_or(0));
+        if let Some(active) = progress.pinned_character.clone() {
+            sync_active_profile(&mut progress, &active);
+        }
         self.save_progress(&progress)?;
         Ok(progress)
     }
@@ -1099,17 +1225,79 @@ impl Workspace {
             let builds = self.refresh_builds_for(&settings);
             advance_variant_for_level(&mut progress, &builds, value);
         }
+        if let Some(active) = progress.pinned_character.clone() {
+            sync_active_profile(&mut progress, &active);
+        }
         self.save_progress(&progress)?;
         Ok(progress)
     }
 
     pub fn set_pinned_character(&self, name: Option<String>) -> Result<ProgressState> {
-        let _guard = self.guard();
-        let mut progress = self.load_progress()?;
-        progress.pinned_character = name.and_then(|value| {
+        match name.and_then(|value| {
             let trimmed = value.trim();
             (!trimmed.is_empty()).then(|| trimmed.to_owned())
-        });
+        }) {
+            Some(trimmed) => self.select_character(&trimmed),
+            None => self.clear_active_character(),
+        }
+    }
+
+    pub fn select_character(&self, raw_name: &str) -> Result<ProgressState> {
+        let name = raw_name.trim();
+        if name.is_empty() || name.chars().count() > 64 || name.chars().any(char::is_control) {
+            return Err(Error::message(
+                "Character name must be 1 to 64 characters without control characters.",
+            ));
+        }
+        let _guard = self.guard();
+        let mut progress = self.load_progress()?;
+        let events = self.load_events()?;
+        let discovered = reducer::discovered_characters(&events, self.game);
+        merge_discovered_characters(&mut progress, &discovered);
+        let run = reducer::reduce(&events, self.game, &progress, self.log_now_ms());
+        if let Some(prev) = progress.pinned_character.clone() {
+            sync_active_profile(&mut progress, &prev);
+        }
+        progress.hidden_characters.remove(name);
+        let session_mark = run.latest_session_ts_ms.max(1);
+        activate_character_profile(&mut progress, name, Some(session_mark), false);
+        self.save_progress(&progress)?;
+        Ok(progress)
+    }
+
+    pub fn clear_active_character(&self) -> Result<ProgressState> {
+        let _guard = self.guard();
+        let mut progress = self.load_progress()?;
+        if let Some(prev) = progress.pinned_character.clone() {
+            sync_active_profile(&mut progress, &prev);
+        }
+        progress.pinned_character = None;
+        progress.selected_character_session_ms = None;
+        self.save_progress(&progress)?;
+        Ok(progress)
+    }
+
+    pub fn remove_character(&self, raw_name: &str) -> Result<ProgressState> {
+        let name = raw_name.trim();
+        let _guard = self.guard();
+        let mut progress = self.load_progress()?;
+        progress.characters.remove(name);
+        progress.claimed_bonuses.remove(name);
+        progress.poeninja_links.remove(name);
+        progress.linked_characters.remove(name);
+        progress.manual_passive_nodes.remove(name);
+        if !name.is_empty() {
+            progress.hidden_characters.insert(name.to_owned());
+        }
+        if progress.pinned_character.as_deref() == Some(name) {
+            progress.pinned_character = None;
+            progress.selected_character_session_ms = None;
+            progress.selected_build_id = None;
+            progress.ticked_step_ids.clear();
+            progress.atlas_counts.clear();
+            progress.manual_level_override = None;
+            progress.manual_level_set_ms = None;
+        }
         self.save_progress(&progress)?;
         Ok(progress)
     }
@@ -1123,6 +1311,205 @@ impl Workspace {
         };
         self.save_progress(&progress)?;
         Ok(progress)
+    }
+
+    pub fn active_character_key(&self) -> Result<String> {
+        let progress = self.load_progress()?;
+        let events = self.load_events()?;
+        let run = reducer::reduce(&events, self.game, &progress, self.log_now_ms());
+        Ok(reducer::bonus_character_key(
+            progress.pinned_character.as_deref(),
+            run.character_name.as_deref(),
+        ))
+    }
+
+    pub fn save_linked_character(
+        &self,
+        char_key: &str,
+        linked: LinkedCharacter,
+        only_if_url_matches: Option<&str>,
+    ) -> Result<bool> {
+        let _guard = self.guard();
+        let mut progress = self.load_progress()?;
+        let target_key = if char_key == "_default" && !linked.character_name.trim().is_empty() {
+            let name = linked.character_name.trim().to_owned();
+            let events = self.load_events()?;
+            let run = reducer::reduce(&events, self.game, &progress, self.log_now_ms());
+            progress.hidden_characters.remove(&name);
+            let session_mark = run.latest_session_ts_ms.max(1);
+            activate_character_profile(&mut progress, &name, Some(session_mark), false);
+            name
+        } else {
+            char_key.to_owned()
+        };
+        if let Some(expected_url) = only_if_url_matches
+            && progress.poeninja_links.get(&target_key).map(String::as_str) != Some(expected_url)
+        {
+            return Ok(false);
+        }
+        let profile = progress
+            .characters
+            .entry(linked.character_name.clone())
+            .or_insert_with(|| CharacterProfile {
+                name: linked.character_name.clone(),
+                ..CharacterProfile::default()
+            });
+        if !linked.class_name.is_empty() {
+            profile.class_name = Some(linked.class_name.clone());
+        }
+        if !linked.ascendancy.is_empty() {
+            profile.ascendancy = Some(linked.ascendancy.clone());
+        }
+        if linked.level > 0 {
+            profile.level = Some(linked.level);
+        }
+        profile.last_seen_ms = profile.last_seen_ms.max(linked.fetched_ts_ms);
+        progress.hidden_characters.remove(&linked.character_name);
+        progress
+            .poeninja_links
+            .insert(target_key.clone(), linked.url.clone());
+        progress.linked_characters.insert(target_key, linked);
+        self.save_progress(&progress)?;
+        Ok(true)
+    }
+
+    pub fn unlink_poeninja_character(&self) -> Result<ProgressState> {
+        let _guard = self.guard();
+        let mut progress = self.load_progress()?;
+        let events = self.load_events()?;
+        let run = reducer::reduce(&events, self.game, &progress, self.log_now_ms());
+        let char_key = reducer::bonus_character_key(
+            progress.pinned_character.as_deref(),
+            run.character_name.as_deref(),
+        );
+        progress.poeninja_links.remove(&char_key);
+        progress.linked_characters.remove(&char_key);
+        self.save_progress(&progress)?;
+        Ok(progress)
+    }
+
+    pub fn toggle_passive_node(&self, graph_id: u32, allocated: bool) -> Result<ProgressState> {
+        let _guard = self.guard();
+        let mut progress = self.load_progress()?;
+        let events = self.load_events()?;
+        let run = reducer::reduce(&events, self.game, &progress, self.log_now_ms());
+        let char_key = reducer::bonus_character_key(
+            progress.pinned_character.as_deref(),
+            run.character_name.as_deref(),
+        );
+        let base_from_log = run
+            .allocated_passive_ids
+            .iter()
+            .filter_map(|pid| self.game.passives.get(pid).map(|p| p.graph_id))
+            .any(|id| id == graph_id);
+        let base_from_linked = progress
+            .linked_characters
+            .get(&char_key)
+            .is_some_and(|c| c.passive_graph_ids.contains(&graph_id));
+        let base_allocated = base_from_log || base_from_linked;
+        if allocated == base_allocated {
+            if let Some(map) = progress.manual_passive_nodes.get_mut(&char_key) {
+                map.remove(&graph_id);
+                if map.is_empty() {
+                    progress.manual_passive_nodes.remove(&char_key);
+                }
+            }
+        } else {
+            progress
+                .manual_passive_nodes
+                .entry(char_key)
+                .or_default()
+                .insert(graph_id, allocated);
+        }
+        self.save_progress(&progress)?;
+        Ok(progress)
+    }
+
+    pub fn clear_manual_passives(&self) -> Result<ProgressState> {
+        let _guard = self.guard();
+        let mut progress = self.load_progress()?;
+        let events = self.load_events()?;
+        let run = reducer::reduce(&events, self.game, &progress, self.log_now_ms());
+        let char_key = reducer::bonus_character_key(
+            progress.pinned_character.as_deref(),
+            run.character_name.as_deref(),
+        );
+        progress.manual_passive_nodes.remove(&char_key);
+        self.save_progress(&progress)?;
+        Ok(progress)
+    }
+
+    pub fn inspect_loot_filters(&self, force_rescan: bool) -> Result<LootFilterReport> {
+        let settings = self.load_settings()?;
+        let progress = self.load_progress()?;
+        let events = self.load_events()?;
+        let run = reducer::reduce(&events, self.game, &progress, self.log_now_ms());
+        let builds = self.refresh_builds_for(&settings);
+        let health = self.health(&settings, &builds);
+        let active_build = progress
+            .selected_build_id
+            .as_deref()
+            .and_then(|id| self.catalog_active(id));
+        let active_filter_hints: Vec<&str> = [
+            run.filter_loaded_id.as_deref(),
+            health.config_filter_id.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let mut cache = self.filters.lock().unwrap_or_else(PoisonError::into_inner);
+        if force_rescan {
+            cache.invalidate();
+        }
+        Ok(filter::analyze_cached(
+            &mut cache,
+            self.game,
+            settings.docs_dir.as_deref().map(Path::new),
+            &active_filter_hints,
+            run.level.unwrap_or(1),
+            run.area_level.unwrap_or(0),
+            active_build.as_ref(),
+        ))
+    }
+
+    pub fn write_level_loot_filter(
+        &self,
+        include_active_base: bool,
+    ) -> Result<(PathBuf, LootFilterReport)> {
+        let _guard = self.guard();
+        let settings = self.load_settings()?;
+        let docs = settings.docs_dir.as_deref().map(Path::new).ok_or_else(|| {
+            Error::message(
+                "Set your Path of Exile 2 Documents folder in Settings before writing a filter.",
+            )
+        })?;
+        let progress = self.load_progress()?;
+        let events = self.load_events()?;
+        let run = reducer::reduce(&events, self.game, &progress, self.log_now_ms());
+        let builds = self.refresh_builds_for(&settings);
+        let health = self.health(&settings, &builds);
+        let active_build = progress
+            .selected_build_id
+            .as_deref()
+            .and_then(|id| self.catalog_active(id));
+        let active_filter_hints: Vec<&str> = [
+            run.filter_loaded_id.as_deref(),
+            health.config_filter_id.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let mut cache = self.filters.lock().unwrap_or_else(PoisonError::into_inner);
+        filter::write_level_filter_cached(
+            &mut cache,
+            self.game,
+            docs,
+            &active_filter_hints,
+            run.level.unwrap_or(1),
+            run.area_level.unwrap_or(0),
+            active_build.as_ref(),
+            include_active_base,
+        )
     }
 
     pub fn grade_item_text(&self, raw: &str) -> Result<Option<ItemGrade>> {
@@ -1280,4 +1667,173 @@ fn advance_variant_for_level(
     progress.selected_build_id = Some(next.id.clone());
     progress.ticked_step_ids.clear();
     true
+}
+
+fn sync_active_profile(progress: &mut ProgressState, name: &str) {
+    let entry = progress
+        .characters
+        .entry(name.to_owned())
+        .or_insert_with(|| CharacterProfile {
+            name: name.to_owned(),
+            ..CharacterProfile::default()
+        });
+    entry
+        .selected_build_id
+        .clone_from(&progress.selected_build_id);
+    entry.ticked_step_ids.clone_from(&progress.ticked_step_ids);
+    entry.atlas_counts.clone_from(&progress.atlas_counts);
+    entry.manual_level_override = progress.manual_level_override;
+    entry.manual_level_set_ms = progress.manual_level_set_ms;
+}
+
+fn profile_has_saved_state(profile: &CharacterProfile) -> bool {
+    profile.selected_build_id.is_some()
+        || !profile.ticked_step_ids.is_empty()
+        || profile.atlas_counts.values().any(|&v| v > 0)
+        || profile.manual_level_override.is_some()
+}
+
+fn activate_character_profile(
+    progress: &mut ProgressState,
+    name: &str,
+    session_mark: Option<i64>,
+    from_ingame_detection: bool,
+) {
+    let profile_has_state = progress
+        .characters
+        .get(name)
+        .is_some_and(profile_has_saved_state);
+    let any_profile_has_state = progress.characters.values().any(profile_has_saved_state);
+    let switching_from_other = progress
+        .pinned_character
+        .as_deref()
+        .is_some_and(|prev| prev != name);
+    progress.pinned_character = Some(name.to_owned());
+    progress.selected_character_session_ms = session_mark;
+    if profile_has_state
+        || any_profile_has_state
+        || (!from_ingame_detection && switching_from_other)
+    {
+        let profile = progress
+            .characters
+            .entry(name.to_owned())
+            .or_insert_with(|| CharacterProfile {
+                name: name.to_owned(),
+                ..CharacterProfile::default()
+            })
+            .clone();
+        progress.selected_build_id = profile.selected_build_id;
+        progress.ticked_step_ids = profile.ticked_step_ids;
+        progress.atlas_counts = profile.atlas_counts;
+        progress.manual_level_override = profile.manual_level_override;
+        progress.manual_level_set_ms = profile.manual_level_set_ms;
+    } else {
+        sync_active_profile(progress, name);
+    }
+}
+
+fn merge_discovered_characters(
+    progress: &mut ProgressState,
+    discovered: &[CharacterProfile],
+) -> bool {
+    let mut changed = false;
+    for found in discovered {
+        if progress.hidden_characters.contains(&found.name) {
+            continue;
+        }
+        let entry = progress
+            .characters
+            .entry(found.name.clone())
+            .or_insert_with(|| {
+                changed = true;
+                CharacterProfile {
+                    name: found.name.clone(),
+                    ..CharacterProfile::default()
+                }
+            });
+        if found.class_name.is_some() && entry.class_name != found.class_name {
+            entry.class_name.clone_from(&found.class_name);
+            changed = true;
+        }
+        if found.level.is_some() && entry.level != found.level {
+            entry.level = found.level;
+            changed = true;
+        }
+        if found.area_name.is_some() && entry.area_name != found.area_name {
+            entry.area_name.clone_from(&found.area_name);
+            changed = true;
+        }
+        if found.last_seen_ms > entry.last_seen_ms {
+            entry.last_seen_ms = found.last_seen_ms;
+            changed = true;
+        }
+    }
+    changed
+}
+
+fn batch_ended_at_character_select(events: &[LogEvent], pinned: Option<&str>) -> bool {
+    let mut at_select = false;
+    for event in events {
+        match &event.kind {
+            LogEventKind::AreaEntered { area_id, .. } if area_id == "CharacterSelect" => {
+                at_select = true;
+            }
+            LogEventKind::LevelUp { name, .. } | LogEventKind::CharacterWhois { name, .. }
+                if pinned.is_none_or(|p| p == name) =>
+            {
+                at_select = false;
+            }
+            _ => {}
+        }
+    }
+    at_select
+}
+
+fn build_character_summaries(
+    progress: &ProgressState,
+    active_name: Option<&str>,
+    detected_name: Option<&str>,
+) -> Vec<CharacterSummary> {
+    let mut list: Vec<CharacterSummary> = progress
+        .characters
+        .values()
+        .map(|profile| {
+            let linked = progress.linked_characters.get(&profile.name);
+            CharacterSummary {
+                name: profile.name.clone(),
+                class_name: profile.class_name.clone().or_else(|| {
+                    linked
+                        .map(|c| c.class_name.clone())
+                        .filter(|s| !s.is_empty())
+                }),
+                ascendancy: profile.ascendancy.clone().or_else(|| {
+                    linked
+                        .map(|c| c.ascendancy.clone())
+                        .filter(|s| !s.is_empty())
+                }),
+                level: profile
+                    .manual_level_override
+                    .or(profile.level)
+                    .or_else(|| linked.map(|c| c.level).filter(|&l| l > 0)),
+                area_name: profile.area_name.clone(),
+                last_seen_ms: profile.last_seen_ms,
+                selected_build_id: profile.selected_build_id.clone(),
+                has_poeninja_link: progress.poeninja_links.contains_key(&profile.name),
+                active: active_name == Some(profile.name.as_str()),
+                detected_in_game: detected_name == Some(profile.name.as_str()),
+            }
+        })
+        .collect();
+    list.sort_by(|left, right| {
+        right
+            .active
+            .cmp(&left.active)
+            .then_with(|| right.last_seen_ms.cmp(&left.last_seen_ms))
+            .then_with(|| {
+                left.name
+                    .to_ascii_lowercase()
+                    .cmp(&right.name.to_ascii_lowercase())
+            })
+    });
+    list
 }

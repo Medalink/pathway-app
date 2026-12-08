@@ -542,10 +542,49 @@ async function cliLane(ctx) {
 
     const mobalytics = runCli(cli, ["import-build", "--out", importOut], "https://mobalytics.gg/poe-2/builds/fubgun-flameblast-oil-grenade");
     expectEqual("mobalytics URL exits 1", mobalytics.code, 1);
-    expectTrue("mobalytics error explains Cloudflare", mobalytics.err.includes("Cloudflare"));
+    expectTrue("mobalytics error explains export codes", mobalytics.err.includes("export codes"));
 
     const invalid = runCli(cli, ["import-build", "--out", importOut], "not-a-valid-code");
     expectEqual("invalid code exits 1", invalid.code, 1);
+  });
+
+  await check("cli: filter inspects local + OnlineFilters and writes level-synced override without editing user filters", () => {
+    const filterDocs = path.join(ctx.root, "filter-docs");
+    const onlineDir = path.join(filterDocs, "OnlineFilters");
+    fs.mkdirSync(onlineDir, { recursive: true });
+    const onlineText = [
+      "#Online Item Filter",
+      "#name:Demo_Strict_0.5",
+      "#filterVersion:0.10.4",
+      "# TYPE: 3-STRICT",
+      "# AUTHOR: NeverSink",
+      "Hide",
+      '    BaseType "Rattling Sceptre"',
+      "Show",
+      '    Class "Currency"',
+      "    PlayAlertSound 1 200",
+    ].join("\n");
+    fs.writeFileSync(path.join(onlineDir, "rkyDEMO1"), onlineText);
+    fs.writeFileSync(path.join(filterDocs, "poe2_production_Config.ini"), "[UI]\nitem_filter=rkyDEMO1\n");
+    const filterOut = path.join(ctx.root, "cli-filter");
+    const scanF = runCli(cli, ["scan", "--game", fx.game, "--docs", filterDocs, "--pob", fx.pob, "--out", filterOut]);
+    expectEqual("filter scan exit code", scanF.code, 0);
+    const inspect = runCli(cli, ["filter", "--out", filterOut]);
+    expectEqual(`filter inspect exit code (${inspect.err.trim()})`, inspect.code, 0);
+    const report = JSON.parse(inspect.out);
+    expectEqual("active online filter detected", report.activeFilter?.displayName, "Demo_Strict_0.5");
+    expectEqual("active filter marked online", report.activeFilter?.isOnline, true);
+    expectEqual("strictness parsed as strict", report.activeFilter?.strictness, "strict");
+    expectEqual("too-strict detected at Lv 12", report.strictnessFit, "too-strict");
+    expectTrue("Rattling Sceptre flagged hidden", report.baseChecks.some((b) => b.base === "Rattling Sceptre" && b.outcome === "hidden"));
+    const wrote = runCli(cli, ["filter", "--out", filterOut, "--write", "--include-base"]);
+    expectEqual(`filter write exit code (${wrote.err.trim()})`, wrote.code, 0);
+    const writeRes = JSON.parse(wrote.out);
+    expectTrue("written file exists", fs.existsSync(writeRes.writtenPath));
+    const writtenText = fs.readFileSync(writeRes.writtenPath, "utf8");
+    expectTrue("written filter highlights hidden build base", writtenText.includes("Rattling Sceptre"));
+    expectTrue("written filter includes base filter below override", writtenText.includes("Base filter: Demo_Strict_0.5"));
+    expectEqual("original OnlineFilters file untouched", fs.readFileSync(path.join(onlineDir, "rkyDEMO1"), "utf8"), onlineText);
   });
 }
 
@@ -694,12 +733,37 @@ function mockBuildServer() {
   const ninjaCharXml = `<?xml version="1.0" encoding="UTF-8"?>
 <PathOfBuilding2>
   <Build level="95" className="Mercenary" ascendClassName="Gemling Legionnaire" mainSocketGroup="2"/>
-  <Tree activeSpec="1"><Spec title="Main" nodes="44871" ascendancyInternalId="Mercenary3"/></Tree>
+  <Tree activeSpec="1"><Spec title="Main" nodes="32151,25482,44871" ascendancyInternalId="Mercenary3"/></Tree>
   <Skills activeSkillSet="1"><SkillSet id="1">
-    <Skill enabled="true"><Gem gemId="Metadata/Items/Gem/SkillGemPlayerDefaultSpearThrow" nameSpec="Spear Throw" enabled="true"/></Skill>
-    <Skill enabled="true"><Gem gemId="Metadata/Items/Gems/SkillGemIceNova" nameSpec="Ice Nova" enabled="true"/></Skill>
+    <Skill enabled="true"><Gem gemId="Metadata/Items/Gem/SkillGemPlayerDefaultSpearThrow" nameSpec="Spear Throw" level="20" quality="20" enabled="true"/></Skill>
+    <Skill enabled="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemIceNova" nameSpec="Ice Nova" level="20" quality="20" enabled="true"/>
+      <Gem gemId="Metadata/Items/Gems/SupportGemChanceToFreeze" nameSpec="Chance to Freeze" level="20" enabled="true"/>
+    </Skill>
   </SkillSet></Skills>
-  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Items activeItemSet="1">
+    <Item id="1">Rarity: RARE
+Grim Choir
+Rattling Sceptre
+Item Level: 82
+Implicits: 0
++2 to Level of all Minion Skills
+30% increased Spirit
++65 to maximum Life
+    </Item>
+    <Item id="2">Rarity: UNIQUE
+Ghostwrithe
+Tattered Robe
+Item Level: 78
+Implicits: 0
++100 to maximum Energy Shield
++25% to Chaos Resistance
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Body Armour" itemId="2"/>
+    </ItemSet>
+  </Items>
 </PathOfBuilding2>
 `;
   const ninjaCharCode = pobShareCode(ninjaCharXml);
@@ -847,9 +911,19 @@ function mockArtServer() {
     const iconPath = (node) => `Art/2DArt/SkillIcons/passives/mock/${node}.png`;
     const route = url.pathname;
     if (route === "/tree/data.json") {
-      const nodes = Object.fromEntries(ART_PASSIVES.map(([skill, name]) => [String(skill), { id: `n${skill}`, skill, name, icon: iconPath(skill), isNotable: true }]));
+      const coords = [
+        [32151, -240, -140, ["25482"], ["+12% to all Elemental Resistances"]],
+        [25482, 0, -140, ["58397"], ["+30 to Strength"]],
+        [58397, 240, -140, ["5332"], ["+25 to Dexterity"]],
+        [5332, 240, 120, [], ["+15% to Fire Resistance", "+10% increased Attack Speed"]],
+      ];
+      const bySkill = Object.fromEntries(coords.map(([skill, x, y, out, stats]) => [skill, { x, y, out, stats }]));
+      const nodes = Object.fromEntries(ART_PASSIVES.map(([skill, name]) => [
+        String(skill),
+        { id: `n${skill}`, skill, name, icon: iconPath(skill), isNotable: true, ...bySkill[skill] },
+      ]));
       const ascendancies = [{ id: "Titan", name: "Titan" }, null, { id: "Smith of Kitava", name: "Smith of Kitava" }];
-      return json({ nodes, classes: [{ name: "Warrior", ascendancies }] });
+      return json({ min_x: -600, min_y: -400, max_x: 600, max_y: 400, nodes, classes: [{ name: "Warrior", ascendancies }] });
     }
     if (route === "/tree/assets/skills.json") return json(artFrame(ART_PASSIVES.map(([skill]) => `notableActive:${iconPath(skill)}`)));
     if (route === "/tree/assets/skills.webp" || route === "/tree/assets/background-warrior.webp") return bytes("image/webp", TINY_WEBP);
@@ -1027,7 +1101,7 @@ async function appLane(ctx) {
       expectEqual("watcher status", await app.evaluate(text("#watch-status")), "Reading Client.txt");
       expectEqual("top bar stays 44px single row", Math.round(await app.evaluate(`document.querySelector(".jx-top").getBoundingClientRect().height`)), 44);
       expectEqual("bottom bar stays 44px single row", Math.round(await app.evaluate(`document.querySelector(".jx-statusbar").getBoundingClientRect().height`)), 44);
-      expectEqual("boxed nav tabs with icons", await app.evaluate(count(".jx-tabs a svg")), 4);
+      expectEqual("boxed nav tabs with icons", await app.evaluate(count(".jx-tabs a svg")), 7);
       expectEqual("bottom skyline has 7 parts", await app.evaluate(count("#sb-skyline i")), 7);
       expectEqual("bottom skyline shows Act 1", await app.evaluate(text("#sb-part")), "Act 1");
       expectTrue("bottom sparkline XP/h populated", /\/h$/.test(await app.evaluate(text("#sb-xph"))));
@@ -1063,7 +1137,7 @@ async function appLane(ctx) {
       await app.until(loaded("img.jx-areaart"), "the area art loads");
       const ggg = path.join(home, "art", "ggg");
       const items = path.join(home, "art", "items");
-      for (const name of ["skills.webp", "skills.json", "tree-index.json", "background-warrior.webp", "background-warrior.json", "trade-static.json", "trade-items.json", "url-index.json", "patch.txt"]) {
+      for (const name of ["skills.webp", "skills.json", "tree-index.json", "tree-graph.json", "background-warrior.webp", "background-warrior.json", "trade-static.json", "trade-items.json", "url-index.json", "patch.txt"]) {
         await waitFile(() => fs.existsSync(path.join(ggg, name)), `${name} is cached under art/ggg`, 20_000);
       }
       for (const name of ["gem-ice-nova.png", "item-rattling-sceptre.png"]) {
@@ -1283,7 +1357,7 @@ async function appLane(ctx) {
 
       await app.evaluate(fillImport("https://mobalytics.gg/poe-2/builds/fubgun-flameblast-oil-grenade"));
       await app.evaluate(click("#import-btn"));
-      await app.until(`!document.getElementById("import-status").hidden && document.getElementById("import-status").textContent.includes("Cloudflare")`, "Mobalytics shows Cloudflare guidance");
+      await app.until(`!document.getElementById("import-status").hidden && document.getElementById("import-status").textContent.includes("export codes")`, "Mobalytics shows export-code guidance");
       expectEqual("Mobalytics made zero remote requests", buildSrv.requests.length, 0);
 
       await app.evaluate(fillImport("https://maxroll.gg/poe2/build-guides/demo-varashta"));
@@ -1412,6 +1486,81 @@ async function appLane(ctx) {
       noProblems("maps");
     });
 
+    await check("app: Gear links & crawls poe.ninja character, Tree scrubs & toggles passives, Filter inspects & writes override", async () => {
+      await view("gear");
+      await app.evaluate(`(() => { const el = document.getElementById("gr-url"); el.value = "https://poe.ninja/poe2/builds/forbiddenrites/character/heygyus-0416/ResurrectForbidden?timemachine=week-2"; el.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
+      await app.evaluate(click("#gr-link-btn"));
+      await app.until(`!document.getElementById("gr-summary").hidden && document.querySelectorAll("#gr-items .gr-card").length >= 1`, "poe.ninja character links and renders equipped gear", 10_000);
+      expectTrue("Gear badge shows character name", (await app.evaluate(text("#gr-badge"))).includes("ResurrectForbidden"));
+      expectTrue("Gear renders equipped skills", (await app.evaluate(count("#gr-skills .gr-skill"))) >= 1);
+      await shot("gear");
+
+      await view("tree");
+      await app.until(`document.getElementById("tr-empty").hidden === true`, "Passive tree graph loads into canvas", 10_000);
+      expectTrue("Tree shows allocated passives from poe.ninja/Client.txt", Number(await app.evaluate(text("#tr-stat-alloc"))) >= 1);
+      await app.evaluate(`(() => { const el = document.getElementById("tr-lvl"); el.value = "80"; el.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
+      expectEqual("Tree scrubber updates readout", await app.evaluate(text("#tr-lvl-val")), "Lv 80");
+      await app.evaluate(`(() => { const el = document.getElementById("tr-search"); el.value = "Beef"; el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); return true; })()`);
+      await app.until(`Boolean(document.getElementById("tr-toggle-alloc"))`, "Searching and pressing Enter selects matching node in inspector");
+      const beforeToggle = await app.evaluate(text("#tr-toggle-alloc"));
+      await app.evaluate(click("#tr-toggle-alloc"));
+      await app.until(`document.getElementById("tr-toggle-alloc").textContent.trim() !== ${js(beforeToggle)}`, "Toggling passive allocation updates inspector");
+      expectEqual("Clear manual button visible after manual toggle", await app.evaluate(`document.getElementById("tr-clear-manual").hidden`), false);
+      await shot("tree");
+      await app.evaluate(click("#tr-clear-manual"));
+      await app.until(`document.getElementById("tr-clear-manual").hidden === true`, "Clear manual resets manual passive overrides");
+
+      await view("filter");
+      await app.until(`document.getElementById("fl-code").textContent.includes("Way of Exile level-sync override")`, "Filter tab shows generated level-sync rules");
+      expectTrue("Filter tab lists DemoLocal.filter", (await app.evaluate(text("#fl-installed"))).includes("DemoLocal.filter"));
+      await app.evaluate(click("#fl-write"));
+      await app.until(`document.getElementById("fl-written-path").textContent.includes("wayofexile-level-sync.filter")`, "Write filter button creates wayofexile-level-sync.filter");
+      expectTrue("wayofexile-level-sync.filter exists on disk", fs.existsSync(path.join(fx.docs, "wayofexile-level-sync.filter")));
+      await shot("filter");
+
+      await view("gear");
+      await app.evaluate(click("#gr-unlink-btn"));
+      await app.until(`document.getElementById("gr-summary").hidden === true`, "Unlink clears linked poe.ninja character");
+
+      await view("journey");
+      await app.evaluate(`(() => { const btn = document.querySelector('#jx-tape [data-lane="passives"] .jx-stepbtn'); if (!btn) return false; btn.dispatchEvent(new MouseEvent("mouseenter", { bubbles: true })); return true; })()`);
+      await app.until(`document.getElementById("jx-hovertip").hidden === false && document.getElementById("jx-hovertip").textContent.includes("+")`, "Hovering passive tile shows rich tooltip with stats", 5000);
+      await shot("journey-tooltip");
+      await app.evaluate(`(() => { const btn = document.querySelector('#jx-tape [data-lane="passives"] .jx-stepbtn'); btn?.dispatchEvent(new MouseEvent("mouseleave", { bubbles: true })); return true; })()`);
+
+      await view("overlay");
+      expectEqual("default overlay opacity is 40", await app.evaluate(`Number(document.getElementById("ov-opacity").value)`), 40);
+      expectEqual("overlay opacity min allows 0%", await app.evaluate(`document.getElementById("ov-opacity").min`), "0");
+      await app.evaluate(`(() => { const el = document.getElementById("ov-opacity"); el.value = "0"; el.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
+      await app.until(`document.getElementById("pw-stage").dataset.transparent === "true"`, "Setting opacity to 0% enables transparent overlay background");
+      await app.evaluate(`(() => { const el = document.getElementById("ov-font-scale"); el.value = "120"; el.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
+      await app.until(`document.getElementById("ov-font-scale-out").textContent.trim() === "120%"`, "Font size slider updates readout to 120%");
+      await app.evaluate(`(() => { const el = document.getElementById("ov-accent-color"); el.value = "#f59e0b"; el.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
+      await waitFile(() => overlayFile().opacity === 0 && overlayFile().fontScale === 120 && overlayFile().accentColor === "#f59e0b", "overlay.json saves 0% opacity, 120% font scale, and custom accent color");
+      await shot("overlay-style");
+
+      await view("journey");
+      const toSelect = logWriter();
+      areaLines(toSelect, Date.now() + 200_000, "CharacterSelect", 1);
+      fs.appendFileSync(fx.clientTxt, toSelect.text());
+      await app.until(`document.getElementById("jx-char-gate").hidden === false && document.getElementById("jx-hero").hidden === true`, "CharacterSelect puts overview into waiting-for-character gate", 8000);
+      expectEqual("top bar character button shows Waiting...", await app.evaluate(text("#char-btn-name")), "Waiting...");
+      expectTrue("known character appears in overview picker", (await app.evaluate(text("#jx-char-gate-list"))).includes(CHARACTER));
+      await shot("journey-char-wait");
+
+      await app.evaluate(`(() => { const input = document.getElementById("jx-char-gate-input"); input.value = "SecondExile"; document.querySelector("#jx-char-gate-add button").click(); return true; })()`);
+      await app.until(`document.getElementById("jx-char-gate").hidden === true && ${text("#char-btn-name")} === "SecondExile"`, "Adding/picking SecondExile loads character into overview");
+      expectEqual("SecondExile has isolated empty ticks", progress().tickedStepIds, []);
+
+      await app.evaluate(click("#char-btn"));
+      await app.until(`document.getElementById("characters").open && ${count("#chars-list li")} >= 2`, "Characters dialog lists multiple known characters");
+      await app.evaluate(`(() => { const row = [...document.querySelectorAll("#chars-list li")].find((li) => li.textContent.includes(${js(CHARACTER)})); row?.querySelector("button")?.click(); return true; })()`);
+      await app.until(`!document.getElementById("characters").open && ${text("#char-btn-name")} === ${js(CHARACTER)}`, "Switching back to original character restores its profile");
+
+      await noBanner("tree-gear-filter");
+      noProblems("tree-gear-filter");
+    });
+
     await check("app: the window closes like a user closes it, with exit 0 and no process left", async () => {
       noProblems("whole run");
       noWindowOnDesktopInUse("whole run");
@@ -1421,6 +1570,10 @@ async function appLane(ctx) {
       await sleep(500);
       expectEqual("the app process is gone", processAlive(pid), false);
       expectEqual("any copy of the app under test left", exeRunning(path.resolve(ctx.appExe)), false);
+      const winPath = path.join(home, "window.json");
+      expectTrue("window.json saved on close", fs.existsSync(winPath));
+      const winGeo = readJson(winPath);
+      expectTrue("window.json records valid dimensions and monitor", winGeo.width >= 960 && winGeo.height >= 620 && winGeo.monitorWidth >= 640);
       app = null;
     });
   } finally {

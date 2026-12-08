@@ -8,12 +8,16 @@ use serde_json::{Map, Value};
 
 use crate::error::{Error, Result};
 use crate::game_data::GameData;
-use crate::model::{BuildStep, LootFilterRef, StepKind, VendorRegex};
+use crate::grader::{self, ParsedItem};
+use crate::model::{
+    ActiveBuild, BuildStep, ItemRarity, LinkedCharacter, LinkedGearItem, LinkedSkillGroup,
+    LootFilterRef, StepKind, VendorRegex,
+};
 
 pub const MAX_POB_CODE_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_IMPORT_XML_BYTES: usize = 8 * 1024 * 1024;
 
-pub const MOBALYTICS_BLOCKED_MSG: &str = "Mobalytics blocks direct URL downloads with Cloudflare. Click Copy Code under Path of Building Code and paste it above, or click Download Build File and use Import file (.zip / .build).";
+pub const MOBALYTICS_EXPORT_MSG: &str = "Mobalytics guides import through export codes instead of direct URL crawling. In Mobalytics, click Copy Code under Path of Building Code and paste it here, or click Download Build File and use Import file (.zip / .build).";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImportSource {
@@ -40,7 +44,7 @@ pub enum ImportSource {
         id: String,
         url: String,
     },
-    MobalyticsBlocked,
+    MobalyticsExportCode,
     UnsupportedUrl {
         host: String,
     },
@@ -376,7 +380,7 @@ pub fn classify_source(input: &str) -> Result<ImportSource> {
             }
         }
         if host == "mobalytics.gg" || host.ends_with(".mobalytics.gg") {
-            return Ok(ImportSource::MobalyticsBlocked);
+            return Ok(ImportSource::MobalyticsExportCode);
         }
         return Ok(ImportSource::UnsupportedUrl { host });
     }
@@ -1702,4 +1706,369 @@ pub fn variant_family_key(name: &str, source_url: Option<&str>) -> Option<String
         .trim_start_matches(|ch: char| ch.is_whitespace() || matches!(ch, '-' | ':' | '|'));
     let combined = format!("{prefix} {suffix}").trim().to_owned();
     (!combined.is_empty()).then_some(combined)
+}
+
+fn slot_fallback_item_class(slot: &str) -> &'static str {
+    let lower: String = slot
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    if lower.starts_with("bodyarmour") {
+        "Body Armours"
+    } else if lower.starts_with("helm") {
+        "Helmets"
+    } else if lower.starts_with("glove") {
+        "Gloves"
+    } else if lower.starts_with("boot") {
+        "Boots"
+    } else if lower.starts_with("belt") {
+        "Belts"
+    } else if lower.starts_with("amulet") {
+        "Amulets"
+    } else if lower.starts_with("ring") {
+        "Rings"
+    } else if lower.starts_with("flask") {
+        "Flasks"
+    } else if lower.starts_with("charm") {
+        "Charms"
+    } else {
+        ""
+    }
+}
+
+fn find_magic_base(game: &GameData, name: &str) -> Option<String> {
+    let name_lower = name.to_ascii_lowercase();
+    game.base_items
+        .keys()
+        .filter(|base| {
+            let base_lower = base.to_ascii_lowercase();
+            name_lower.contains(&base_lower)
+        })
+        .max_by_key(|base| base.len())
+        .cloned()
+}
+
+fn strip_pob_mod_prefixes(line: &str) -> &str {
+    let mut rest = line.trim();
+    while rest.starts_with('{') {
+        match rest.split_once('}') {
+            Some((_, tail)) => rest = tail.trim_start(),
+            None => break,
+        }
+    }
+    rest
+}
+
+fn parse_pob_gear_item(
+    game: &GameData,
+    slot: &str,
+    raw_text: &str,
+    active_build: Option<&ActiveBuild>,
+) -> Option<LinkedGearItem> {
+    let lines: Vec<&str> = raw_text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let rarity_index = lines.iter().position(|line| line.starts_with("Rarity:"))?;
+    let rarity_raw = lines[rarity_index]
+        .strip_prefix("Rarity:")?
+        .trim()
+        .to_ascii_uppercase();
+    let rarity = match rarity_raw.as_str() {
+        "MAGIC" => ItemRarity::Magic,
+        "RARE" => ItemRarity::Rare,
+        "UNIQUE" => ItemRarity::Unique,
+        _ => ItemRarity::Normal,
+    };
+    let name = (*lines.get(rarity_index + 1)?).to_owned();
+    let second = lines.get(rarity_index + 2).copied();
+    let base = match (rarity, second) {
+        (ItemRarity::Rare | ItemRarity::Unique, Some(line))
+            if !line.contains(": ") && line != "--------" =>
+        {
+            line.to_owned()
+        }
+        (ItemRarity::Magic, _) => find_magic_base(game, &name).unwrap_or_else(|| name.clone()),
+        _ => name.clone(),
+    };
+    let item_level = lines
+        .iter()
+        .find_map(|line| {
+            line.strip_prefix("Item Level:")
+                .or_else(|| line.strip_prefix("LevelReq:"))
+        })
+        .and_then(|value| value.trim().parse::<u8>().ok());
+    let implicit_index = lines
+        .iter()
+        .position(|line| line.starts_with("Implicits:"))
+        .map_or(lines.len(), |index| index + 1);
+    let mods: Vec<String> = lines
+        .iter()
+        .skip(implicit_index)
+        .map(|line| strip_pob_mod_prefixes(line))
+        .filter(|line| !line.is_empty() && *line != "Corrupted" && !line.starts_with('<'))
+        .map(str::to_owned)
+        .collect();
+    let item_class = game
+        .base_items
+        .get(&base)
+        .map(|entry| entry.item_class.clone())
+        .unwrap_or_else(|| slot_fallback_item_class(slot).to_owned());
+
+    let parsed = ParsedItem {
+        item_class: item_class.clone(),
+        rarity,
+        name: name.clone(),
+        base: base.clone(),
+        item_level,
+        mods: mods.clone(),
+    };
+    let grade = active_build.map(|build| grader::grade(&parsed, Some(build)));
+    Some(LinkedGearItem {
+        slot: slot.to_owned(),
+        name,
+        base,
+        item_class,
+        rarity,
+        item_level,
+        mods,
+        grade_pct: grade.as_ref().map(|g| g.score_pct),
+        verdict: grade.as_ref().map(|g| g.verdict),
+    })
+}
+
+pub fn regrade_linked_character(
+    game: &GameData,
+    linked: &mut LinkedCharacter,
+    active_build: Option<&ActiveBuild>,
+) {
+    let guide_skills: HashSet<String> = active_build
+        .map(|build| {
+            build
+                .steps
+                .iter()
+                .filter(|step| step.kind == StepKind::Skill)
+                .map(|step| step.title.to_ascii_lowercase())
+                .collect()
+        })
+        .unwrap_or_default();
+
+    for skill in &mut linked.equipped_skills {
+        skill.in_guide = guide_skills.contains(&skill.main_skill.to_ascii_lowercase());
+    }
+
+    for item in &mut linked.equipped_items {
+        if item.item_class.is_empty() {
+            item.item_class = game
+                .base_items
+                .get(&item.base)
+                .map(|entry| entry.item_class.clone())
+                .unwrap_or_else(|| slot_fallback_item_class(&item.slot).to_owned());
+        }
+        let parsed = ParsedItem {
+            item_class: item.item_class.clone(),
+            rarity: item.rarity,
+            name: item.name.clone(),
+            base: item.base.clone(),
+            item_level: item.item_level,
+            mods: item.mods.clone(),
+        };
+        if let Some(build) = active_build {
+            let grade = grader::grade(&parsed, Some(build));
+            item.grade_pct = Some(grade.score_pct);
+            item.verdict = Some(grade.verdict);
+        } else {
+            item.grade_pct = None;
+            item.verdict = None;
+        }
+    }
+}
+
+pub struct PoeNinjaCharacterMeta<'a> {
+    pub url: &'a str,
+    pub league: &'a str,
+    pub account: &'a str,
+    pub character_name: &'a str,
+    pub fetched_ts_ms: i64,
+}
+
+pub fn parse_poeninja_character_snapshot(
+    game: &GameData,
+    xml: &str,
+    meta: &PoeNinjaCharacterMeta<'_>,
+    active_build: Option<&ActiveBuild>,
+) -> Result<LinkedCharacter> {
+    let doc = Document::parse(xml)
+        .map_err(|err| Error::message(format!("parsing poe.ninja XML: {err}")))?;
+    let root = doc.root_element();
+    if !root.has_tag_name("PathOfBuilding2") {
+        return Err(Error::message(
+            "poe.ninja response did not contain PathOfBuilding2 XML.",
+        ));
+    }
+
+    let build_node = root.children().find(|n| n.has_tag_name("Build"));
+    let level = build_node
+        .and_then(|n| n.attribute("level"))
+        .and_then(|v| v.parse::<u8>().ok())
+        .map_or(1, |v| v.clamp(1, 100));
+    let class_name = build_node
+        .and_then(|n| n.attribute("className"))
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .unwrap_or_default()
+        .to_owned();
+
+    let active_spec = root
+        .children()
+        .find(|n| n.has_tag_name("Tree"))
+        .and_then(|tree| {
+            let wanted: usize = tree
+                .attribute("activeSpec")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(1);
+            let specs: Vec<_> = tree.children().filter(|n| n.has_tag_name("Spec")).collect();
+            specs
+                .get(wanted.saturating_sub(1))
+                .or_else(|| specs.first())
+                .copied()
+        });
+
+    let ascendancy = build_node
+        .and_then(|n| n.attribute("ascendClassName"))
+        .map(str::trim)
+        .filter(|v| !v.is_empty() && *v != "None")
+        .map(str::to_owned)
+        .or_else(|| {
+            active_spec
+                .and_then(|spec| spec.attribute("ascendancyInternalId"))
+                .and_then(|id| game.ascendancies.get(id).cloned())
+        })
+        .unwrap_or_default();
+
+    let mut seen_nodes = HashSet::new();
+    let passive_graph_ids: Vec<u32> = active_spec
+        .and_then(|spec| spec.attribute("nodes"))
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|part| part.trim().parse::<u32>().ok())
+        .filter(|id| seen_nodes.insert(*id))
+        .collect();
+
+    let mut equipped_items = Vec::new();
+    if let Some(items_node) = root.children().find(|n| n.has_tag_name("Items")) {
+        let mut by_id = std::collections::HashMap::new();
+        for item in items_node.children().filter(|n| n.has_tag_name("Item")) {
+            if let Some(id) = item.attribute("id") {
+                let text = item
+                    .children()
+                    .filter(roxmltree::Node::is_text)
+                    .filter_map(|n| n.text())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                by_id.insert(id, text);
+            }
+        }
+        let wanted_set = items_node.attribute("activeItemSet");
+        let item_set = items_node
+            .children()
+            .filter(|n| n.has_tag_name("ItemSet"))
+            .find(|n| wanted_set.is_none_or(|id| n.attribute("id") == Some(id)))
+            .or_else(|| items_node.children().find(|n| n.has_tag_name("ItemSet")));
+        if let Some(set) = item_set {
+            for slot in set.children().filter(|n| n.has_tag_name("Slot")) {
+                let (Some(slot_name), Some(item_id)) =
+                    (slot.attribute("name"), slot.attribute("itemId"))
+                else {
+                    continue;
+                };
+                if item_id == "0" || slot_name.contains("Swap") {
+                    continue;
+                }
+                let Some(raw) = by_id.get(item_id) else {
+                    continue;
+                };
+                if let Some(gear) = parse_pob_gear_item(game, slot_name, raw, active_build) {
+                    equipped_items.push(gear);
+                }
+            }
+        }
+    }
+
+    let mut equipped_skills = Vec::new();
+    if let Some(skills_node) = root.children().find(|n| n.has_tag_name("Skills")) {
+        let wanted_set = skills_node.attribute("activeSkillSet");
+        let skill_set = skills_node
+            .children()
+            .filter(|n| n.has_tag_name("SkillSet"))
+            .find(|n| wanted_set.is_none_or(|id| n.attribute("id") == Some(id)))
+            .unwrap_or(skills_node);
+        for group in skill_set.children().filter(|n| n.has_tag_name("Skill")) {
+            if group.attribute("enabled") == Some("false") {
+                continue;
+            }
+            let gems: Vec<_> = group
+                .children()
+                .filter(|n| n.has_tag_name("Gem") && n.attribute("enabled") != Some("false"))
+                .collect();
+            let is_support = |gem: &roxmltree::Node<'_, '_>| -> bool {
+                let id = gem.attribute("gemId");
+                let name = gem.attribute("nameSpec");
+                let known = id
+                    .and_then(|v| game.gem_by_id(v))
+                    .or_else(|| name.and_then(|v| game.gem_by_name(v)));
+                match known {
+                    Some(found) => found.kind == "support",
+                    None => id.is_some_and(|v| v.contains("SupportGem")),
+                }
+            };
+            let gem_display = |gem: &roxmltree::Node<'_, '_>| -> String {
+                let id = gem.attribute("gemId");
+                let name = gem.attribute("nameSpec");
+                id.and_then(|v| game.gem_by_id(v))
+                    .or_else(|| name.and_then(|v| game.gem_by_name(v)))
+                    .map(|g| g.name.clone())
+                    .or_else(|| name.map(str::to_owned))
+                    .or_else(|| id.map(|v| v.rsplit('/').next().unwrap_or(v).to_owned()))
+                    .unwrap_or_default()
+            };
+            let supports: Vec<String> = gems
+                .iter()
+                .filter(|gem| is_support(gem))
+                .map(gem_display)
+                .filter(|name| !name.is_empty())
+                .collect();
+            for gem in gems.iter().filter(|gem| !is_support(gem)) {
+                let main_skill = gem_display(gem);
+                if main_skill.is_empty() {
+                    continue;
+                }
+                equipped_skills.push(LinkedSkillGroup {
+                    main_skill,
+                    level: gem.attribute("level").and_then(|v| v.parse::<u8>().ok()),
+                    quality: gem.attribute("quality").and_then(|v| v.parse::<u8>().ok()),
+                    supports: supports.clone(),
+                    in_guide: false,
+                });
+            }
+        }
+    }
+
+    let mut linked = LinkedCharacter {
+        url: meta.url.to_owned(),
+        league: meta.league.to_owned(),
+        account: meta.account.to_owned(),
+        character_name: meta.character_name.to_owned(),
+        class_name,
+        ascendancy,
+        level,
+        fetched_ts_ms: meta.fetched_ts_ms,
+        passive_graph_ids,
+        equipped_items,
+        equipped_skills,
+    };
+    regrade_linked_character(game, &mut linked, active_build);
+    Ok(linked)
 }

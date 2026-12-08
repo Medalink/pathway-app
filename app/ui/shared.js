@@ -128,27 +128,56 @@ export const WIDGETS = [
 ];
 
 const DEFAULT_POSITIONS = {
-  where: { x: 2, y: 3 },
-  xp: { x: 2, y: 29 },
-  donow: { x: 2, y: 56 },
-  next: { x: 70, y: 3 },
-  item: { x: 70, y: 29 },
-  vendor: { x: 70, y: 55 },
+  where: { x: 1, y: 9 },
+  xp: { x: 1, y: 25 },
+  donow: { x: 1, y: 45 },
+  next: { x: 82, y: 40 },
+  item: { x: 82, y: 53 },
+  vendor: { x: 38, y: 2 },
+};
+
+const TOP_STRIP_POSITIONS = {
+  where: { x: 30, y: 1 },
+  xp: { x: 48, y: 1 },
+  donow: { x: 1, y: 12 },
+  next: { x: 82, y: 40 },
+  item: { x: 82, y: 53 },
+  vendor: { x: 38, y: 2 },
 };
 
 export const PRESETS = {
-  rush: { label: "Campaign Rush", opacity: 92, widgets: { where: true, xp: true, donow: true, next: true, item: true, vendor: true } },
-  minimal: { label: "Minimal", opacity: 80, widgets: { where: true, xp: true, donow: false, next: false, item: false, vendor: false } },
-  full: { label: "Full", opacity: 100, widgets: { where: true, xp: true, donow: true, next: true, item: true, vendor: true } },
+  edges: { label: "Edges (Default)", opacity: 40, positions: DEFAULT_POSITIONS, widgets: { where: true, xp: true, donow: true, next: true, item: true, vendor: true } },
+  top: { label: "Top Strip", opacity: 35, positions: TOP_STRIP_POSITIONS, widgets: { where: true, xp: true, donow: false, next: false, item: false, vendor: true } },
+  minimal: { label: "Minimal", opacity: 25, positions: DEFAULT_POSITIONS, widgets: { where: true, xp: true, donow: false, next: false, item: false, vendor: false } },
+  ghost: { label: "Transparent Text", opacity: 0, positions: DEFAULT_POSITIONS, widgets: { where: true, xp: true, donow: true, next: false, item: false, vendor: true } },
 };
 
 export function applyPreset(config, key) {
   const preset = PRESETS[key];
+  const positions = preset.positions ?? DEFAULT_POSITIONS;
   const widgets = {};
   for (const { id } of WIDGETS) {
-    widgets[id] = { ...config.widgets?.[id], ...DEFAULT_POSITIONS[id], enabled: preset.widgets[id] };
+    widgets[id] = { ...config.widgets?.[id], ...positions[id], enabled: preset.widgets[id] };
   }
   return { ...config, opacity: preset.opacity, widgets };
+}
+
+export function applyOverlayStyle(container, cfg) {
+  if (!container || !cfg) return;
+  const opacity = Math.max(0, Math.min(100, Number(cfg.opacity ?? 40)));
+  const scale = Math.max(75, Math.min(150, Number(cfg.fontScale ?? 100))) / 100;
+  container.style.setProperty("--alpha", opacity / 100);
+  container.style.setProperty("--ov-scale", String(scale));
+  container.dataset.transparent = String(opacity === 0);
+  if (typeof cfg.bgColor === "string" && /^#[0-9a-fA-F]{6}$/.test(cfg.bgColor)) {
+    container.style.setProperty("--ov-bg", cfg.bgColor);
+  }
+  if (typeof cfg.textColor === "string" && /^#[0-9a-fA-F]{6}$/.test(cfg.textColor)) {
+    container.style.setProperty("--ov-fg", cfg.textColor);
+  }
+  if (typeof cfg.accentColor === "string" && /^#[0-9a-fA-F]{6}$/.test(cfg.accentColor)) {
+    container.style.setProperty("--ov-accent", cfg.accentColor);
+  }
 }
 
 export function withWidget(config, id, patch) {

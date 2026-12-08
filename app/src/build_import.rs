@@ -1,14 +1,15 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
-use std::time::{Duration, SystemTime};
+use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use reqwest::Client;
 use reqwest::redirect::Policy;
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 use wayofexile_core::import::{
-    self, ImportSource, MOBALYTICS_BLOCKED_MSG, MaxrollGuide, MaxrollProfileInfo,
+    self, ImportSource, MOBALYTICS_EXPORT_MSG, MaxrollGuide, MaxrollProfileInfo,
 };
 use wayofexile_core::model::{AppSnapshot, BuildSummary};
 use wayofexile_core::{Workspace, builds, store};
@@ -28,6 +29,7 @@ const POENINJA_DEFAULT: &str = "https://poe.ninja";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const CACHE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const LIVE_SNAPSHOT_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
+const AUTO_CRAWL_COOLDOWN: Duration = Duration::from_secs(15 * 60);
 const MAX_REDIRECTS: usize = 3;
 const MAX_HTML_BYTES: usize = 6 * 1024 * 1024;
 const MAX_JSON_BYTES: usize = 4 * 1024 * 1024;
@@ -276,6 +278,7 @@ async fn load_poeninja_character_xml(
     account: &str,
     name: &str,
     time_machine: Option<&str>,
+    force: bool,
 ) -> Result<String, String> {
     let dir = cache_dir(workspace);
     let cache_key = poeninja_character_key(league, account, name, time_machine);
@@ -288,7 +291,8 @@ async fn load_poeninja_character_xml(
     } else {
         LIVE_SNAPSHOT_CACHE_TTL
     };
-    if cache_fresh_for(&cache_path, ttl)
+    if !force
+        && cache_fresh_for(&cache_path, ttl)
         && let Ok(cached) = fs::read_to_string(&cache_path)
         && !cached.trim().is_empty()
     {
@@ -411,6 +415,7 @@ pub async fn run(
                 &account,
                 &char_name,
                 time_machine.as_deref(),
+                false,
             )
             .await?;
             let key =
@@ -459,9 +464,185 @@ pub async fn run(
                 finish_imported(app, build)
             }
         }
-        ImportSource::MobalyticsBlocked => Err(MOBALYTICS_BLOCKED_MSG.to_owned()),
+        ImportSource::MobalyticsExportCode => Err(MOBALYTICS_EXPORT_MSG.to_owned()),
         ImportSource::UnsupportedUrl { host } => Err(format!(
             "Direct URL import is not supported for {host}. Use a Maxroll, poe.ninja, or pobb.in PoE2 URL, a PoB2 share code, or .build JSON."
         )),
     }
+}
+
+fn now_epoch_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
+        .unwrap_or(0)
+}
+
+pub async fn crawl_poeninja_character(
+    app: &AppHandle,
+    raw_url: String,
+    force: bool,
+    only_if_url_matches: Option<String>,
+) -> Result<AppSnapshot, String> {
+    let source = import::classify_source(&raw_url).map_err(text)?;
+    let ImportSource::PoeNinjaCharacterUrl {
+        league,
+        account,
+        name,
+        time_machine,
+        url,
+    } = source
+    else {
+        return Err(
+            "Paste a poe.ninja PoE2 character URL (https://poe.ninja/poe2/builds/<league>/character/<account>/<name>)."
+                .to_owned(),
+        );
+    };
+    let workspace = app.state::<Workspace>();
+    let char_key = workspace.active_character_key().map_err(text)?;
+    crawl_poeninja_for_key(
+        app,
+        char_key,
+        league,
+        account,
+        name,
+        time_machine,
+        url,
+        force,
+        only_if_url_matches,
+    )
+    .await
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "internal helper carries parsed poe.ninja coordinates and target character key"
+)]
+async fn crawl_poeninja_for_key(
+    app: &AppHandle,
+    char_key: String,
+    league: String,
+    account: String,
+    name: String,
+    time_machine: Option<String>,
+    url: String,
+    force: bool,
+    only_if_url_matches: Option<String>,
+) -> Result<AppSnapshot, String> {
+    let workspace = app.state::<Workspace>();
+    let xml = load_poeninja_character_xml(
+        &workspace,
+        &league,
+        &account,
+        &name,
+        time_machine.as_deref(),
+        force,
+    )
+    .await?;
+    let active_build = workspace.active_build().ok().flatten();
+    let meta = import::PoeNinjaCharacterMeta {
+        url: &url,
+        league: &league,
+        account: &account,
+        character_name: &name,
+        fetched_ts_ms: now_epoch_ms(),
+    };
+    let linked = import::parse_poeninja_character_snapshot(
+        workspace.game(),
+        &xml,
+        &meta,
+        active_build.as_ref(),
+    )
+    .map_err(text)?;
+    let saved = workspace
+        .save_linked_character(&char_key, linked, only_if_url_matches.as_deref())
+        .map_err(text)?;
+    if saved {
+        publish(app)
+    } else {
+        crate::state::snapshot(app)
+    }
+}
+
+#[derive(Default)]
+struct AutoCrawlTracker {
+    last_level: HashMap<String, u8>,
+    last_crawl: HashMap<String, Instant>,
+}
+
+static AUTO_CRAWL_STATE: OnceLock<Mutex<AutoCrawlTracker>> = OnceLock::new();
+
+fn auto_crawl_tracker() -> std::sync::MutexGuard<'static, AutoCrawlTracker> {
+    AUTO_CRAWL_STATE
+        .get_or_init(|| Mutex::new(AutoCrawlTracker::default()))
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+pub fn maybe_refresh_linked_on_level_up(app: &AppHandle, current_level: u8) {
+    let workspace = app.state::<Workspace>();
+    let Ok(char_key) = workspace.active_character_key() else {
+        return;
+    };
+    let Ok(progress) = workspace.load_progress() else {
+        return;
+    };
+    let Some(url) = progress.poeninja_links.get(&char_key).cloned() else {
+        return;
+    };
+    let Ok(ImportSource::PoeNinjaCharacterUrl {
+        league,
+        account,
+        name,
+        time_machine,
+        url: canonical,
+    }) = import::classify_source(&url)
+    else {
+        return;
+    };
+    if time_machine.is_some() {
+        return;
+    }
+    let level_rose = {
+        let mut tracker = auto_crawl_tracker();
+        let prev = tracker.last_level.insert(char_key.clone(), current_level);
+        let now_ms = now_epoch_ms();
+        let cooldown_ms = AUTO_CRAWL_COOLDOWN.as_millis() as i64;
+        let rose = prev.is_some_and(|old| current_level > old);
+        let cooled_down = !tracker
+            .last_crawl
+            .get(&char_key)
+            .is_some_and(|last| last.elapsed() < AUTO_CRAWL_COOLDOWN)
+            && !progress
+                .linked_characters
+                .get(&char_key)
+                .is_some_and(|existing| {
+                    now_ms.saturating_sub(existing.fetched_ts_ms) < cooldown_ms
+                });
+        if rose && cooled_down {
+            tracker.last_crawl.insert(char_key.clone(), Instant::now());
+            true
+        } else {
+            false
+        }
+    };
+    if !level_rose {
+        return;
+    }
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = crawl_poeninja_for_key(
+            &handle,
+            char_key,
+            league,
+            account,
+            name,
+            None,
+            canonical,
+            false,
+            Some(url),
+        )
+        .await;
+    });
 }

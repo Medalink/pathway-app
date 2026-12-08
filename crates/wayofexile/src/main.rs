@@ -12,6 +12,7 @@ const USAGE: &str = "usage:
   wayofexile status --out <dir>
   wayofexile import-build --out <dir> [--file <path>] [--name <name>] [--profile <name|index>]   (stdin or --file)
   wayofexile parse-item --out <dir>   (item text on stdin)
+  wayofexile filter --out <dir> [--write] [--include-base]
   wayofexile export-vetting --out <dir>";
 
 enum CliError {
@@ -82,6 +83,7 @@ fn run(args: &[String]) -> CliResult {
         "status" => status(rest),
         "import-build" => import_build(rest),
         "parse-item" => parse_item(rest),
+        "filter" => filter_cmd(rest),
         "export-vetting" => export_vetting(rest),
         other => Err(CliError::Usage(format!("unknown command {other}"))),
     }
@@ -209,4 +211,30 @@ fn export_vetting(args: &[String]) -> CliResult {
     let workspace = open_workspace(&flags)?;
     let path = workspace.export_vetting_report()?;
     emit(&path.to_string_lossy())
+}
+
+fn filter_cmd(args: &[String]) -> CliResult {
+    let mut write = false;
+    let mut include_base = false;
+    let mut value_args = Vec::new();
+    for arg in args {
+        match arg.as_str() {
+            "--write" => write = true,
+            "--include-base" => include_base = true,
+            _ => value_args.push(arg.clone()),
+        }
+    }
+    let flags = parse_flags(&value_args, &["--out"])?;
+    let workspace = open_workspace(&flags)?;
+    workspace.ingest_now()?;
+    if write {
+        let (path, report) = workspace.write_level_loot_filter(include_base)?;
+        return emit_json(&serde_json::json!({
+            "writtenPath": path.to_string_lossy(),
+            "report": report,
+        }));
+    }
+    emit_json(&serde_json::to_value(
+        workspace.inspect_loot_filters(true)?,
+    )?)
 }

@@ -19,10 +19,11 @@ use crate::state;
 
 const MAX_RESUME_WAIT: Duration = Duration::from_secs(600);
 const RESUME_PAD: Duration = Duration::from_millis(50);
-const CORE_CACHE_FILES: [&str; 5] = [
+const CORE_CACHE_FILES: [&str; 6] = [
     "skills.webp",
     "skills.json",
     "tree-index.json",
+    "tree-graph.json",
     "trade-static.json",
     "trade-items.json",
 ];
@@ -142,9 +143,42 @@ fn keep_json(bytes: &[u8]) -> Option<Vec<u8>> {
         .map(|_| bytes.to_vec())
 }
 
-fn index_json(bytes: &[u8]) -> Option<Vec<u8>> {
-    let index = tree::build_index(bytes)?;
-    serde_json::to_vec_pretty(&index).ok()
+fn ensure_tree_data(ctx: &Ctx<'_>, force: bool, sync: &mut SyncState) -> Step<()> {
+    let index_path = ctx.ggg().join("tree-index.json");
+    let graph_path = ctx.ggg().join("tree-graph.json");
+    if !force && index_path.is_file() && graph_path.is_file() {
+        return Ok(());
+    }
+    let url = format!("{}/data.json", ctx.net.tree);
+    let reply = match ctx.download_with_timeout(&url, TREE_DATA_CAP, TREE_DATA_TIMEOUT) {
+        Ok(reply) => reply,
+        Err(Halt::Failed) => {
+            sync.all_ok = false;
+            return Ok(());
+        }
+        Err(halt) => return Err(halt),
+    };
+    let Some((index, graph)) = tree::build_index_and_graph(&reply.body) else {
+        sync.all_ok = false;
+        return Ok(());
+    };
+    let Ok(index_bytes) = serde_json::to_vec_pretty(&index) else {
+        sync.all_ok = false;
+        return Ok(());
+    };
+    let Ok(graph_bytes) = serde_json::to_vec(&graph) else {
+        sync.all_ok = false;
+        return Ok(());
+    };
+    if store::write_atomic(&index_path, &index_bytes).is_err()
+        || store::write_atomic(&graph_path, &graph_bytes).is_err()
+    {
+        sync.all_ok = false;
+        return Ok(());
+    }
+    sync.changed = true;
+    ctx.announce(&json!({ "kind": "tree-graph" }));
+    Ok(())
 }
 
 struct CacheFile<'a> {
@@ -260,17 +294,7 @@ fn ensure_tree(
         },
         force,
     )?;
-    sync.ensure(
-        ctx,
-        &CacheFile {
-            name: "tree-index.json",
-            url: format!("{base}/data.json"),
-            cap: TREE_DATA_CAP,
-            timeout: TREE_DATA_TIMEOUT,
-            convert: index_json,
-        },
-        force,
-    )?;
+    ensure_tree_data(ctx, force, sync)?;
     if sync.changed != before {
         tree::invalidate_tree();
     }

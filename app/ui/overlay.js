@@ -1,4 +1,4 @@
-import { WIDGETS, h, errorText, tauriInvoke, tauriListen, indexGame, withWidget, createWidgetNode, fillWidget, placeWidgetNode, attachDrag } from "./shared.js";
+import { WIDGETS, h, errorText, tauriInvoke, tauriListen, indexGame, withWidget, createWidgetNode, fillWidget, placeWidgetNode, attachDrag, applyOverlayStyle } from "./shared.js";
 
 const hud = document.getElementById("hud");
 const editBar = document.getElementById("edit-bar");
@@ -85,7 +85,7 @@ function render() {
   if (!shownWindow || cfg.widgets?.item?.enabled) hideToast();
   document.body.dataset.edit = String(Boolean(cfg.editMode));
   editBar.hidden = !cfg.editMode;
-  hud.style.setProperty("--alpha", cfg.opacity / 100);
+  applyOverlayStyle(hud, cfg);
   for (const widget of WIDGETS) {
     const node = nodes.get(widget.id);
     const state = cfg.widgets?.[widget.id];

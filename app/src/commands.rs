@@ -3,8 +3,8 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 use wayofexile_core::game_data::GameDataView;
 use wayofexile_core::model::{
-    AppSnapshot, BuildSummary, DiscoveredPaths, ItemGrade, OverlayConfig, SettingsPatch,
-    UpdaterStatus,
+    AppSnapshot, BuildSummary, DiscoveredPaths, ItemGrade, LootFilterReport, OverlayConfig,
+    SettingsPatch, UpdaterStatus,
 };
 use wayofexile_core::upload::{UploadStatusView, validate_server};
 use wayofexile_core::{GameData, Workspace};
@@ -182,7 +182,7 @@ pub fn set_build_loot_filter(
 
 #[tauri::command(async)]
 pub fn copy_text(app: AppHandle, text: String) -> Result<(), String> {
-    if text.is_empty() || text.len() > 4096 {
+    if text.is_empty() || text.len() > 65_536 {
         return Err("Clipboard text is empty or exceeds limit.".to_owned());
     }
     if clipboard::write_text(Some(&app), &text) {
@@ -243,6 +243,34 @@ pub fn set_pinned_character(
     name: Option<String>,
 ) -> Result<AppSnapshot, String> {
     publish_after(&app, state.set_pinned_character(name))
+}
+
+#[tauri::command(async)]
+pub fn select_character(
+    app: AppHandle,
+    state: State<'_, Workspace>,
+    name: String,
+) -> Result<AppSnapshot, String> {
+    let outcome = state.select_character(&name);
+    art::trigger();
+    publish_after(&app, outcome)
+}
+
+#[tauri::command(async)]
+pub fn clear_active_character(
+    app: AppHandle,
+    state: State<'_, Workspace>,
+) -> Result<AppSnapshot, String> {
+    publish_after(&app, state.clear_active_character())
+}
+
+#[tauri::command(async)]
+pub fn remove_character(
+    app: AppHandle,
+    state: State<'_, Workspace>,
+    name: String,
+) -> Result<AppSnapshot, String> {
+    publish_after(&app, state.remove_character(&name))
 }
 
 #[tauri::command(async)]
@@ -388,4 +416,88 @@ pub async fn upload_link_code(app: AppHandle) -> Result<UploadStatusView, String
 #[tauri::command]
 pub async fn upload_unlink(app: AppHandle) -> Result<UploadStatusView, String> {
     upload::unlink(&app).await
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WriteFilterResult {
+    pub written_path: String,
+    pub snapshot: Box<AppSnapshot>,
+}
+
+#[tauri::command(async)]
+pub fn get_passive_tree(app: AppHandle) -> Option<art::TreeGraph> {
+    let art_dir = app.state::<Workspace>().paths().art_dir();
+    let loaded = art::load_graph(&art_dir).map(|graph| (*graph).clone());
+    if loaded.is_none() {
+        art::trigger();
+    }
+    loaded
+}
+
+#[tauri::command(async)]
+pub fn toggle_passive_node(
+    app: AppHandle,
+    state: State<'_, Workspace>,
+    graph_id: u32,
+    allocated: bool,
+) -> Result<AppSnapshot, String> {
+    publish_after(&app, state.toggle_passive_node(graph_id, allocated))
+}
+
+#[tauri::command(async)]
+pub fn clear_manual_passives(
+    app: AppHandle,
+    state: State<'_, Workspace>,
+) -> Result<AppSnapshot, String> {
+    publish_after(&app, state.clear_manual_passives())
+}
+
+#[tauri::command]
+pub async fn link_poeninja_character(app: AppHandle, url: String) -> Result<AppSnapshot, String> {
+    build_import::crawl_poeninja_character(&app, url, true, None).await
+}
+
+#[tauri::command]
+pub async fn refresh_poeninja_character(app: AppHandle) -> Result<AppSnapshot, String> {
+    let url = {
+        let workspace = app.state::<Workspace>();
+        let char_key = workspace.active_character_key().map_err(text)?;
+        let progress = workspace.load_progress().map_err(text)?;
+        progress
+            .poeninja_links
+            .get(&char_key)
+            .cloned()
+            .ok_or_else(|| "No poe.ninja character URL is linked yet.".to_owned())?
+    };
+    build_import::crawl_poeninja_character(&app, url, true, None).await
+}
+
+#[tauri::command(async)]
+pub fn unlink_poeninja_character(
+    app: AppHandle,
+    state: State<'_, Workspace>,
+) -> Result<AppSnapshot, String> {
+    publish_after(&app, state.unlink_poeninja_character())
+}
+
+#[tauri::command(async)]
+pub fn inspect_loot_filters(state: State<'_, Workspace>) -> Result<LootFilterReport, String> {
+    state.inspect_loot_filters(true).map_err(text)
+}
+
+#[tauri::command(async)]
+pub fn write_level_loot_filter(
+    app: AppHandle,
+    state: State<'_, Workspace>,
+    include_active_base: bool,
+) -> Result<WriteFilterResult, String> {
+    let (path, _) = state
+        .write_level_loot_filter(include_active_base)
+        .map_err(text)?;
+    let snapshot = publish(&app)?;
+    Ok(WriteFilterResult {
+        written_path: path.to_string_lossy().into_owned(),
+        snapshot: Box::new(snapshot),
+    })
 }

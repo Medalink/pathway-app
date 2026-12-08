@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -24,6 +24,32 @@ pub struct TreeIndex {
     pub ascendancies: BTreeMap<String, AscendancySpriteRef>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TreeGraphNode {
+    pub id: u32,
+    pub name: String,
+    pub kind: String,
+    pub x: f32,
+    pub y: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ascendancy: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stats: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub out: Vec<u32>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TreeGraph {
+    pub min_x: f32,
+    pub min_y: f32,
+    pub max_x: f32,
+    pub max_y: f32,
+    pub nodes: Vec<TreeGraphNode>,
+}
+
 #[derive(Deserialize)]
 struct RawNode {
     skill: Option<u32>,
@@ -33,10 +59,23 @@ struct RawNode {
     notable: bool,
     #[serde(default, rename = "isKeystone")]
     keystone: bool,
+    #[serde(default, rename = "isJewelSocket")]
+    jewel_socket: bool,
+    #[serde(rename = "ascendancyId")]
+    ascendancy_id: Option<String>,
+    #[serde(rename = "classStartIndex")]
+    class_start_index: Option<Vec<u32>>,
+    #[serde(default)]
+    stats: Vec<String>,
+    x: Option<f64>,
+    y: Option<f64>,
+    #[serde(default)]
+    out: Vec<String>,
 }
 
 #[derive(Deserialize)]
 struct RawAscendancy {
+    id: Option<String>,
     name: Option<String>,
 }
 
@@ -52,9 +91,13 @@ struct RawTree {
     nodes: BTreeMap<String, RawNode>,
     #[serde(default)]
     classes: Vec<RawClass>,
+    min_x: Option<f64>,
+    min_y: Option<f64>,
+    max_x: Option<f64>,
+    max_y: Option<f64>,
 }
 
-pub fn build_index(bytes: &[u8]) -> Option<TreeIndex> {
+pub fn build_index_and_graph(bytes: &[u8]) -> Option<(TreeIndex, TreeGraph)> {
     let raw: RawTree = serde_json::from_slice(bytes).ok()?;
     let mut nodes: Vec<(u32, &str, &RawNode)> = raw
         .nodes
@@ -79,11 +122,18 @@ pub fn build_index(bytes: &[u8]) -> Option<TreeIndex> {
             }
         }
     }
+    let mut asc_names: BTreeMap<String, String> = BTreeMap::new();
     for class in raw.classes.iter().filter(|class| safe_name(&class.name)) {
         for (position, ascendancy) in class.ascendancies.iter().enumerate() {
-            let Some(name) = ascendancy.as_ref().and_then(|entry| entry.name.as_deref()) else {
+            let Some(entry) = ascendancy.as_ref() else {
                 continue;
             };
+            let Some(name) = entry.name.as_deref() else {
+                continue;
+            };
+            if let Some(id) = entry.id.as_deref() {
+                asc_names.insert(id.to_owned(), name.to_owned());
+            }
             index
                 .ascendancies
                 .entry(name.to_lowercase())
@@ -93,7 +143,109 @@ pub fn build_index(bytes: &[u8]) -> Option<TreeIndex> {
                 });
         }
     }
-    Some(index)
+
+    let valid_ids: HashSet<u32> = raw
+        .nodes
+        .values()
+        .filter_map(|node| {
+            let id = node.skill?;
+            let _ = (node.x?, node.y?);
+            Some(id)
+        })
+        .collect();
+
+    let mut graph_nodes = Vec::with_capacity(valid_ids.len());
+    let mut min_x = f32::INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    let mut seen_ids = HashSet::with_capacity(valid_ids.len());
+
+    for node in raw.nodes.values() {
+        let (Some(id), Some(raw_x), Some(raw_y)) = (node.skill, node.x, node.y) else {
+            continue;
+        };
+        if !seen_ids.insert(id) {
+            continue;
+        }
+        let x = raw_x as f32;
+        let y = raw_y as f32;
+        if !x.is_finite() || !y.is_finite() {
+            continue;
+        }
+        min_x = min_x.min(x);
+        min_y = min_y.min(y);
+        max_x = max_x.max(x);
+        max_y = max_y.max(y);
+        let is_start = node
+            .class_start_index
+            .as_ref()
+            .is_some_and(|list| !list.is_empty());
+        let kind = if is_start {
+            "start"
+        } else if node.keystone {
+            "keystone"
+        } else if node.notable {
+            "notable"
+        } else if node.jewel_socket {
+            "jewel"
+        } else {
+            "small"
+        };
+        let ascendancy = node
+            .ascendancy_id
+            .as_deref()
+            .filter(|val| !val.is_empty())
+            .map(|id_str| {
+                asc_names
+                    .get(id_str)
+                    .cloned()
+                    .unwrap_or_else(|| id_str.to_owned())
+            });
+        let out: Vec<u32> = node
+            .out
+            .iter()
+            .filter_map(|target| target.parse::<u32>().ok())
+            .filter(|target| *target != id && valid_ids.contains(target))
+            .collect();
+        graph_nodes.push(TreeGraphNode {
+            id,
+            name: node.name.clone().unwrap_or_default(),
+            kind: kind.to_owned(),
+            x,
+            y,
+            ascendancy,
+            stats: node.stats.clone(),
+            out,
+        });
+    }
+    graph_nodes.sort_by_key(|node| node.id);
+
+    let graph = TreeGraph {
+        min_x: raw
+            .min_x
+            .map(|v| v as f32)
+            .filter(|v| v.is_finite())
+            .unwrap_or_else(|| if min_x.is_finite() { min_x } else { -1000.0 }),
+        min_y: raw
+            .min_y
+            .map(|v| v as f32)
+            .filter(|v| v.is_finite())
+            .unwrap_or_else(|| if min_y.is_finite() { min_y } else { -1000.0 }),
+        max_x: raw
+            .max_x
+            .map(|v| v as f32)
+            .filter(|v| v.is_finite())
+            .unwrap_or_else(|| if max_x.is_finite() { max_x } else { 1000.0 }),
+        max_y: raw
+            .max_y
+            .map(|v| v as f32)
+            .filter(|v| v.is_finite())
+            .unwrap_or_else(|| if max_y.is_finite() { max_y } else { 1000.0 }),
+        nodes: graph_nodes,
+    };
+
+    Some((index, graph))
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -125,12 +277,14 @@ pub struct Sprite {
 struct Cache {
     generation: u64,
     index: Option<Arc<TreeIndex>>,
+    graph: Option<Arc<TreeGraph>>,
     sheets: BTreeMap<String, Frames>,
 }
 
 static CACHE: Mutex<Cache> = Mutex::new(Cache {
     generation: 0,
     index: None,
+    graph: None,
     sheets: BTreeMap::new(),
 });
 
@@ -142,6 +296,7 @@ pub fn invalidate_tree() {
     let mut cache = cache();
     cache.generation = cache.generation.wrapping_add(1);
     cache.index = None;
+    cache.graph = None;
     cache.sheets.clear();
 }
 
@@ -168,6 +323,30 @@ pub fn load_index(art_dir: &Path) -> Option<Arc<TreeIndex>> {
         guard.index = Some(Arc::clone(&index));
     }
     Some(index)
+}
+
+pub fn load_graph(art_dir: &Path) -> Option<Arc<TreeGraph>> {
+    let seen = {
+        let guard = cache();
+        if let Some(cached) = &guard.graph {
+            return Some(Arc::clone(cached));
+        }
+        guard.generation
+    };
+    let path = ggg_dir(art_dir).join("tree-graph.json");
+    if !path.is_file() {
+        return None;
+    }
+    let graph: TreeGraph = store::read_json_or_default(&path).ok()?;
+    if graph.nodes.is_empty() {
+        return None;
+    }
+    let graph = Arc::new(graph);
+    let mut guard = cache();
+    if guard.generation == seen {
+        guard.graph = Some(Arc::clone(&graph));
+    }
+    Some(graph)
 }
 
 fn load_frames(art_dir: &Path, sheet_base: &str) -> Option<Frames> {

@@ -218,7 +218,7 @@ Each actor owns its own file (no mixed writes):
 - `set_settings(patch: SettingsPatch) -> AppSnapshot` (validates and canonicalizes `patch.upload.server` when `patch.upload.enabled` is true; rejects non-HTTPS remote origins, credentials, paths, or queries)
 - `ingest_now() -> AppSnapshot`
 - `select_build(build_id: String) -> AppSnapshot`
-- `import_build(source: String, name: Option<String>, profile_index: Option<usize>) -> ImportBuildResult` (`{ status: "imported", build, snapshot }` or `{ status: "chooseProfile", title, author, sourceUrl, profiles }`; supports Maxroll PoE2 guide/planner URLs, `poe.ninja` PoE2 character and PoB URLs, `pobb.in` links, PoB2 share codes, PoB2 XML, `.build` JSON, and Maxroll planner JSON; refuses Cloudflare-gated Mobalytics URLs with an actionable paste/export hint)
+- `import_build(source: String, name: Option<String>, profile_index: Option<usize>) -> ImportBuildResult` (`{ status: "imported", build, snapshot }` or `{ status: "chooseProfile", title, author, sourceUrl, profiles }`; supports Maxroll PoE2 guide/planner URLs, `poe.ninja` PoE2 character and PoB URLs, `pobb.in` links, PoB2 share codes, PoB2 XML, `.build` JSON, and Maxroll planner JSON; directs Mobalytics URLs to export codes or `.zip` / `.build` file import)
 - `import_build_file(file_name: String, bytes: Vec<u8>) -> ImportFileResult` (imports uploaded `.zip` multi-variant Build Planner archives such as Mobalytics exports, `.build`, or `.xml` files; auto-selects the variant matching the player's current level when known)
 - `delete_imported_build(build_id: String) -> AppSnapshot` (deletes only files under `<data>/builds/`)
 - `set_build_vendor_regex(build_id: String, pattern: Option<String>) -> AppSnapshot` (sets or resets custom vendor search regex, max 250 chars)
@@ -230,6 +230,9 @@ Each actor owns its own file (no mixed writes):
 - `set_atlas(tree_id: String, delta: i32) -> AppSnapshot`
 - `set_manual_level(level: Option<u8>) -> AppSnapshot`
 - `set_pinned_character(name: Option<String>) -> AppSnapshot`
+- `select_character(name: String) -> AppSnapshot` (loads or creates a per-character profile with its own build, ticked steps, atlas counts, bonuses, `poe.ninja` link, passives, and manual level)
+- `clear_active_character() -> AppSnapshot` (returns the overview to waiting for character selection or in-game detection)
+- `remove_character(name: String) -> AppSnapshot` (removes a saved character profile and its per-character state)
 - `reset_progress() -> AppSnapshot`
 - `grade_item_text(raw: String) -> Option<ItemGrade>`
 - `grade_clipboard() -> Option<ItemGrade>`
@@ -249,6 +252,14 @@ Each actor owns its own file (no mixed writes):
 - `upload_sync_now() -> Result<UploadStatusView, String>` (uploads privacy-filtered `UploadPayload` `{ schemaVersion, appVersion, groups, character, sessions?, areas?, levels?, deaths?, rewards?, build? }` via `POST /api/v1/upload/sync`; switches off any groups returned in `refused` locally without modifying `enabled` or `server`; background auto-sync enforces a 30s minimum interval, exponential backoff on failure/429, and pauses on HTTP 401 until a manual check/sync)
 - `upload_link_code() -> Result<UploadStatusView, String>` (requests a one-time link code via `POST /api/v1/installs/link-code`)
 - `upload_unlink() -> Result<UploadStatusView, String>` (unlinks this install via `DELETE /api/v1/installs/me/link`)
+- `get_passive_tree() -> Option<TreeGraph>` (returns cached official GGG PoE2 passive tree coordinates, stats, and edges from `<data>/art/ggg/tree-graph.json`, queueing a download if missing)
+- `toggle_passive_node(graph_id: u32, allocated: bool) -> AppSnapshot` (sets a manual passive allocation override for the active character)
+- `clear_manual_passives() -> AppSnapshot` (clears manual passive allocation overrides for the active character)
+- `link_poeninja_character(url: String) -> AppSnapshot` (links a `poe.ninja` PoE2 character URL for the active character, crawls its live PoB2 XML, grades equipped gear against the active build, and auto-ticks allocated passives)
+- `refresh_poeninja_character() -> AppSnapshot` (re-crawls the active character's linked `poe.ninja` URL)
+- `unlink_poeninja_character() -> AppSnapshot` (clears the linked `poe.ninja` URL and cached gear/passive snapshot for the active character)
+- `inspect_loot_filters() -> LootFilterReport` (reads local `*.filter` and subscribed `OnlineFilters/*` files, checks strictness vs current level, evaluates active build item bases, and produces a level-synced `.filter` override block)
+- `write_level_loot_filter(include_active_base: bool) -> WriteFilterResult` (`{ writtenPath, snapshot }`; writes `<docs>/wayofexile-level-sync.filter` atomically without modifying existing user filters)
 - `runtime_stats() -> RuntimeStats` (`cpuPercent` core-normalized 0..100, `residentBytes`, `virtualBytes`, `threads`, `uptimeSecs`, `readBytes`, `writeBytes` summed across the host and WebView2 descendant process tree)
 
 ## Tauri Events
@@ -258,4 +269,4 @@ Each actor owns its own file (no mixed writes):
 - `wayofexile:item-graded`: emits `ItemGrade` whenever clipboard grading parses a valid PoE2 item.
 - `wayofexile:updater`: emits `UpdaterStatus` whenever update check/install status changes.
 - `wayofexile:upload`: emits `UploadStatusView` whenever opt-in website sync status or activity changes.
-- `wayofexile:art-ready`: emits `{ kind: "tree" | "item", key?: String }` whenever cached official GGG sprite sheets or `web.poecdn.com` icons finish downloading.
+- `wayofexile:art-ready`: emits `{ kind: "tree" | "tree-graph" | "item", key?: String }` whenever cached official GGG sprite sheets, passive tree graph data, or `web.poecdn.com` icons finish downloading.

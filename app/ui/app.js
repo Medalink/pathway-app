@@ -1,10 +1,11 @@
 import { init, openDialog, closeDialog, place, toast } from "./signal/signal.js";
 import {
   WIDGETS, PRESETS, h, icon, errorText, tauriInvoke, tauriListen, num, finite, compact, duration,
-  indexGame, partForRun, stepLists, primaryVendorRegex, filterAdvice, applyPreset, withWidget, createWidgetNode, fillWidget, placeWidgetNode, attachDrag,
+  indexGame, partForRun, stepLists, primaryVendorRegex, filterAdvice, applyPreset, applyOverlayStyle, withWidget, createWidgetNode, fillWidget, placeWidgetNode, attachDrag,
 } from "./shared.js";
 import { initTitlebar } from "./titlebar.js";
 import { initTelemetry } from "./telemetry.js";
+import { createTreeController } from "./tree.js";
 
 const PITCH = 124;
 const LANES = [
@@ -25,7 +26,7 @@ const GROUPS = [
   ["rewards", "Rewards & bonuses"],
   ["builds", "Builds"],
 ];
-const VIEWS = ["journey", "overlay", "vetting", "settings"];
+const VIEWS = ["journey", "tree", "gear", "filter", "overlay", "vetting", "settings"];
 const SUBVIEWS = {
   vetting: ["signals", "grader", "log"],
   settings: ["general", "sync", "updates"],
@@ -64,8 +65,19 @@ let filterEditBuildId = null;
 let removeArmed = null;
 
 const journey = $("journey");
+const treePage = $("tree");
 const tape = $("jx-tape");
 const detail = $("jx-detail");
+const hovertip = $("jx-hovertip");
+const treeCtrl = createTreeController({ call, applySnapshot, toast });
+let hoverTimer = 0;
+
+const OVERLAY_THEMES = [
+  { label: "Vaal Cyan", bgColor: "#0c0f15", textColor: "#f3f5f8", accentColor: "#00d4ff" },
+  { label: "Exalted Gold", bgColor: "#110e0a", textColor: "#f8f0dc", accentColor: "#f59e0b" },
+  { label: "High Contrast", bgColor: "#000000", textColor: "#ffffff", accentColor: "#fde047" },
+  { label: "Emerald", bgColor: "#0a1210", textColor: "#ecfdf5", accentColor: "#34d399" },
+];
 
 function showError(message) {
   setText($("banner-text"), message);
@@ -167,6 +179,8 @@ function onArtReady(event) {
   if (event?.kind === "item" && event.key) {
     artCache.delete(event.key);
     for (const tile of document.querySelectorAll(`.jx-noart[data-art-key="${CSS.escape(event.key)}"]`)) fillTile(tile);
+  } else if (event?.kind === "tree-graph") {
+    treeCtrl.onTreeReady();
   } else if (event?.kind === "tree") {
     for (const key of [...artCache.keys()]) if (key.startsWith("pas-") || key.startsWith("asc-")) artCache.delete(key);
     sheetCache.clear();
@@ -213,7 +227,94 @@ function fmtClock(ms) {
   return new Date(ms).toLocaleTimeString("en-GB", { timeZone: "UTC" });
 }
 
+function hideHoverTip() {
+  clearTimeout(hoverTimer);
+  hoverTimer = 0;
+  if (hovertip) hovertip.hidden = true;
+}
+
+function showHoverTip(spec, anchor) {
+  if (!hovertip || !game) return;
+  clearTimeout(hoverTimer);
+  hoverTimer = setTimeout(() => {
+    if (!anchor.isConnected || detail.matches(":popover-open")) return;
+    let tone = "accent";
+    const kids = [];
+    if (spec.type === "area") {
+      const stop = game.stopById.get(spec.id);
+      if (!stop) return;
+      const visited = snap?.run?.visitedAreas?.includes(stop.id);
+      const here = snap?.run?.areaId === stop.id;
+      const stateLabel = here ? "You are here" : visited ? "Visited" : "Upcoming";
+      tone = here ? "accent" : visited ? "success" : "neutral";
+      kids.push(
+        h("div", { class: "jx-hovertip-head" }, h("b", null, stop.name), h("span", { class: "sd-badge", dataset: { tone } }, stateLabel)),
+        h("p", { class: "jx-hovertip-sub" }, `${stop.group} · Area level ${stop.level}`),
+      );
+      const bullets = [
+        stop.reward ? `Permanent bonus: ${stop.reward}` : null,
+        stop.boss ? `Boss: ${stop.boss}` : null,
+        stop.trial ? "Trial of Ascendancy here" : null,
+        stop.waypoint ? "Has waypoint" : null,
+        ...(stop.quest ?? []).slice(0, 2).map((q) => `Quest: ${q}`),
+      ].filter(Boolean);
+      if (bullets.length) kids.push(h("ul", { class: "jx-hovertip-list" }, bullets.map((line) => h("li", null, line))));
+      kids.push(h("p", { class: "jx-hovertip-foot" }, "Click for full area notes."));
+    } else {
+      const step = snap?.activeBuild?.steps?.find((entry) => entry.id === spec.id);
+      if (!step) return;
+      const { stateOf } = stepLists(snap);
+      const state = stateOf(step);
+      const stateText = state === "done"
+        ? (step.autoTicked ? "Allocated" : "Done")
+        : state === "due"
+          ? "Due now"
+          : `Planned Lv ${step.level}`;
+      tone = state === "done" ? "success" : state === "due" ? "pending" : "accent";
+      kids.push(
+        h("div", { class: "jx-hovertip-head" }, h("b", null, step.title), h("span", { class: "sd-badge", dataset: { tone } }, stateText)),
+        h("p", { class: "jx-hovertip-sub" }, [step.label, `Target Lv ${step.level}`, step.sub].filter(Boolean).join(" · ")),
+      );
+      if (step.kind === "passive") {
+        const node = finite(step.passiveGraphId) ? treeCtrl.getNode(step.passiveGraphId) : null;
+        const stats = node?.stats ?? [];
+        if (stats.length) {
+          kids.push(h("ul", { class: "jx-hovertip-list" }, stats.slice(0, 5).map((line) => h("li", null, line))));
+        } else {
+          kids.push(h("p", { class: "jx-hovertip-foot" }, "Passive tree node from your active build."));
+        }
+        kids.push(h("p", { class: "jx-hovertip-foot" }, state === "due"
+          ? "Yellow dot = due at your current level. Click for details or jump to Tree."
+          : state === "done"
+            ? "Checkmark = allocated on your character. Click to inspect."
+            : "Click to inspect or view on the interactive passive tree."));
+      } else if (step.kind === "item") {
+        const mods = step.mods ?? [];
+        if (mods.length) {
+          kids.push(h("ul", { class: "jx-hovertip-list" }, mods.slice(0, 5).map((line) => h("li", null, line))));
+        }
+        kids.push(h("p", { class: "jx-hovertip-foot" }, state === "due"
+          ? "Yellow dot = equip or upgrade around this level. Copy an item in-game (Ctrl+C) to grade it."
+          : "Equipment target from your active build. Click to view wanted stats."));
+      } else if (step.kind === "skill") {
+        const supports = (step.supports ?? []).map((s) => s.name);
+        if (supports.length) {
+          kids.push(h("ul", { class: "jx-hovertip-list" }, h("li", null, `Supports: ${supports.join(", ")}`)));
+        }
+        kids.push(h("p", { class: "jx-hovertip-foot" }, state === "due"
+          ? "Yellow dot = uncut gem unlocks by your current level. Click for full links."
+          : "Active skill gem from your build. Click to view support links."));
+      }
+    }
+    hovertip.dataset.tone = tone;
+    hovertip.replaceChildren(...kids);
+    hovertip.hidden = false;
+    place(hovertip, anchor, { side: "top", align: "start" });
+  }, 110);
+}
+
 function showDetail(spec, anchor) {
+  hideHoverTip();
   detailSpec = spec;
   fillDetail();
   if (detail.matches(":popover-open")) detail.hidePopover();
@@ -258,11 +359,26 @@ function fillDetail() {
   if (!step) return;
   const supports = (step.supports ?? []).map((support) => h("li", { class: "jx-detail-support" }, artTile(support.artKey, "bolt", "jx-ico jx-ico-sm", { title: support.name }), support.name));
   const mods = (step.mods ?? []).map((mod) => h("li", null, mod));
+  const passiveNode = step.kind === "passive" && finite(step.passiveGraphId) ? treeCtrl.getNode(step.passiveGraphId) : null;
+  const passiveStats = (passiveNode?.stats ?? []).map((line) => h("li", null, line));
+  const treeBtn = step.kind === "passive" && finite(step.passiveGraphId)
+    ? h("button", {
+        class: "sd-btn sd-btn-ghost sd-btn-sm",
+        type: "button",
+        onclick: () => {
+          if (detail.matches(":popover-open")) detail.hidePopover();
+          location.hash = "#tree";
+          treeCtrl.focusNode(step.passiveGraphId);
+        },
+      }, "Show on Tree")
+    : null;
   detail.replaceChildren(
     h("h3", null, step.title),
     h("p", null, [step.label, `level ${step.level}`, step.sub].filter(Boolean).join(" · ")),
+    passiveStats.length ? h("ul", null, h("li", { class: "jx-detail-head" }, "Passive stats"), passiveStats) : null,
     supports.length ? h("ul", null, h("li", { class: "jx-detail-head" }, "Linked support gems"), supports) : null,
     mods.length ? h("ul", null, h("li", { class: "jx-detail-head" }, "Wanted mods"), mods) : null,
+    treeBtn,
     detailTick(step),
   );
 }
@@ -302,7 +418,15 @@ function buildRuler() {
       const node = h(
         "div",
         { class: "jx-area", dataset: { area: stop.id, state: "next" } },
-        h("button", { class: "jx-hit jx-areabtn", type: "button", title: stop.name, onclick: (event) => showDetail({ type: "area", id: stop.id }, event.currentTarget) }, artTile(stop.artKey, "place", "jx-areaart"), cap),
+        h("button", {
+          class: "jx-hit jx-areabtn",
+          type: "button",
+          onmouseenter: (event) => showHoverTip({ type: "area", id: stop.id }, event.currentTarget),
+          onmouseleave: hideHoverTip,
+          onfocus: (event) => showHoverTip({ type: "area", id: stop.id }, event.currentTarget),
+          onblur: hideHoverTip,
+          onclick: (event) => showDetail({ type: "area", id: stop.id }, event.currentTarget),
+        }, artTile(stop.artKey, "place", "jx-areaart"), cap),
       );
       refs.areas.push({ node, id: stop.id });
       return h("div", { class: "jx-grow", style: { "--w": 24, "--wt": 44 } }, node);
@@ -331,7 +455,15 @@ function buildRuler() {
         const node = h(
           "div",
           { class: "jx-step", dataset: { step: step.id, state: "next" } },
-          h("button", { class: "jx-hit jx-stepbtn", type: "button", title: step.title, onclick: (event) => showDetail({ type: "step", id: step.id }, event.currentTarget) }, artTile(step.artKey, LANE_GLYPH[laneId], "jx-ico", stepMeta(step)), h("b", { class: "jx-sname", id: nameId }, step.title)),
+          h("button", {
+            class: "jx-hit jx-stepbtn",
+            type: "button",
+            onmouseenter: (event) => showHoverTip({ type: "step", id: step.id }, event.currentTarget),
+            onmouseleave: hideHoverTip,
+            onfocus: (event) => showHoverTip({ type: "step", id: step.id }, event.currentTarget),
+            onblur: hideHoverTip,
+            onclick: (event) => showDetail({ type: "step", id: step.id }, event.currentTarget),
+          }, artTile(step.artKey, LANE_GLYPH[laneId], "jx-ico", stepMeta(step)), h("b", { class: "jx-sname", id: nameId }, step.title)),
           h("label", { class: "jx-cb" }, input, mark),
         );
         refs.steps.push({ node, step, mark, input });
@@ -830,10 +962,15 @@ function renderPrep() {
     vendorEditBuildId = null;
   }
 
+  const lf = snap.lootFilter;
+  const activeLf = lf?.activeFilter ?? null;
   const filterBadge = $("jx-filter-status");
   if (advice.failed) {
     setText(filterBadge, `${advice.activeId ?? "Filter"} (failed)`);
     setData(filterBadge, "tone", "danger");
+  } else if (activeLf) {
+    setText(filterBadge, activeLf.displayName);
+    setData(filterBadge, "tone", lf.strictnessFit === "too-strict" || lf.hiddenCount > 0 ? "pending" : "success");
   } else if (advice.activeId) {
     setText(filterBadge, advice.activeId);
     setData(filterBadge, "tone", "success");
@@ -841,7 +978,10 @@ function renderPrep() {
     setText(filterBadge, "None detected");
     setData(filterBadge, "tone", advice.stage === "Maps" || advice.stage === "To level 100" ? "pending" : "neutral");
   }
-  setText($("jx-filter-stage"), `${advice.stage} strictness: ${advice.strictness}. ${advice.note}.`);
+  const lfNote = lf?.advice
+    ? lf.advice
+    : `${advice.stage} strictness: ${advice.strictness}. ${advice.note}.`;
+  setText($("jx-filter-stage"), lfNote);
   $("jx-filter-edit").hidden = !build;
   if (!build || (filterEditBuildId && build.id !== filterEditBuildId)) {
     $("jx-filter-form").hidden = true;
@@ -942,6 +1082,9 @@ function renderChrome() {
   setText($("m-patch"), patch);
   setText($("scan-patch-badge"), patch);
   setText($("m-log"), fmtClock(health.lastReadTsMs));
+  const activeChar = snap.activeCharacter ?? null;
+  setText($("char-btn-name"), activeChar ?? "Waiting...");
+  setData($("char-dot"), "tone", activeChar ? "success" : "pending");
   const build = snap.activeBuild;
   setText($("build-btn-name"), build?.name ?? "No build selected");
   setText($("build-btn-sub"), build ? [build.author, build.ascendancy].filter(Boolean).join(" · ") : "Choose a build");
@@ -1184,13 +1327,41 @@ function buildOverlayView() {
   $("ov-vendor-autocopy").addEventListener("change", (event) => saveOverlay({ ...overlayState(), autoCopyVendorInTown: event.target.checked }));
   $("ov-item-toast").addEventListener("change", (event) => saveOverlay({ ...overlayState(), transientItemToast: event.target.checked }));
   let timer = 0;
+  let pendingOverlayPatch = {};
+  const scheduleOverlaySave = (patch) => {
+    pendingOverlayPatch = { ...pendingOverlayPatch, ...patch };
+    const next = { ...overlayState(), ...pendingOverlayPatch };
+    overlayCfg = next;
+    applyOverlayStyle(stage, next);
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      const merged = { ...overlayState(), ...pendingOverlayPatch };
+      pendingOverlayPatch = {};
+      saveOverlay(merged);
+    }, 120);
+  };
   $("ov-opacity").addEventListener("input", (event) => {
     const opacity = Number(event.target.value);
     setText($("ov-opacity-out"), `${opacity}%`);
-    stage.style.setProperty("--alpha", opacity / 100);
-    clearTimeout(timer);
-    timer = setTimeout(() => saveOverlay({ ...overlayState(), opacity }), 120);
+    scheduleOverlaySave({ opacity });
   });
+  $("ov-font-scale").addEventListener("input", (event) => {
+    const fontScale = Number(event.target.value);
+    setText($("ov-font-scale-out"), `${fontScale}%`);
+    scheduleOverlaySave({ fontScale });
+  });
+  $("ov-bg-color").addEventListener("input", (event) => scheduleOverlaySave({ bgColor: event.target.value }));
+  $("ov-fg-color").addEventListener("input", (event) => scheduleOverlaySave({ textColor: event.target.value }));
+  $("ov-accent-color").addEventListener("input", (event) => scheduleOverlaySave({ accentColor: event.target.value }));
+  $("ov-swatches").append(...OVERLAY_THEMES.map((theme) => h(
+    "button",
+    {
+      class: "sd-btn sd-btn-ghost sd-btn-sm",
+      type: "button",
+      onclick: () => saveOverlay({ ...overlayState(), bgColor: theme.bgColor, textColor: theme.textColor, accentColor: theme.accentColor }),
+    },
+    theme.label,
+  )));
 }
 
 function renderOverlay() {
@@ -1198,7 +1369,7 @@ function renderOverlay() {
   const cfg = overlayState();
   if (!cfg || !game || !snap) return;
   const stage = $("pw-stage");
-  stage.style.setProperty("--alpha", cfg.opacity / 100);
+  applyOverlayStyle(stage, cfg);
   let shown = 0;
   for (const widget of WIDGETS) {
     const node = stageNodes.get(widget.id);
@@ -1230,8 +1401,14 @@ function renderOverlay() {
     setText(errEl, errMsg);
     errEl.hidden = !errMsg;
   }
-  if (document.activeElement !== $("ov-opacity")) $("ov-opacity").value = String(cfg.opacity);
-  setText($("ov-opacity-out"), `${cfg.opacity}%`);
+  if (document.activeElement !== $("ov-opacity")) $("ov-opacity").value = String(cfg.opacity ?? 40);
+  setText($("ov-opacity-out"), `${cfg.opacity ?? 40}%`);
+  const fontScale = cfg.fontScale ?? 100;
+  if (document.activeElement !== $("ov-font-scale")) $("ov-font-scale").value = String(fontScale);
+  setText($("ov-font-scale-out"), `${fontScale}%`);
+  if (document.activeElement !== $("ov-bg-color") && cfg.bgColor) $("ov-bg-color").value = cfg.bgColor;
+  if (document.activeElement !== $("ov-fg-color") && cfg.textColor) $("ov-fg-color").value = cfg.textColor;
+  if (document.activeElement !== $("ov-accent-color") && cfg.accentColor) $("ov-accent-color").value = cfg.accentColor;
 }
 
 function gradeView(grade) {
@@ -1489,6 +1666,282 @@ function renderBuilds() {
   });
 }
 
+function renderGear() {
+  const url = snap.linkedPoeninjaUrl ?? "";
+  const linked = snap.linkedCharacter ?? null;
+  syncInput("gr-url", url);
+  const badge = $("gr-badge");
+  const refreshBtn = $("gr-refresh-btn");
+  const unlinkBtn = $("gr-unlink-btn");
+  const summary = $("gr-summary");
+
+  refreshBtn.hidden = !url;
+  unlinkBtn.hidden = !url;
+
+  if (!linked) {
+    setText(badge, "Not linked");
+    setData(badge, "tone", "neutral");
+    summary.hidden = true;
+    setText($("gr-items-meta"), "Link a character to compare gear");
+    setText($("gr-skills-meta"), "");
+    renderIf("gear-items", "none", () => {
+      $("gr-items").replaceChildren(h("p", { class: "pw-empty" }, "Paste your poe.ninja PoE2 character link above to crawl your equipped gear, skills, and passive tree."));
+    });
+    renderIf("gear-skills", "none", () => {
+      $("gr-skills").replaceChildren(h("p", { class: "pw-empty" }, "No linked character skills crawled yet."));
+    });
+    return;
+  }
+
+  const label = [linked.characterName, `Lv ${linked.level}`, linked.ascendancy || linked.className].filter(Boolean).join(" · ");
+  setText(badge, label);
+  setData(badge, "tone", "success");
+
+  const crawledAt = linked.fetchedTsMs > 0
+    ? new Date(linked.fetchedTsMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : "just now";
+  summary.hidden = false;
+  renderIf("gear-summary", JSON.stringify([linked.characterName, linked.level, linked.ascendancy, linked.league, linked.fetchedTsMs, linked.passiveGraphIds.length, linked.equippedItems.length, linked.equippedSkills.length]), () => {
+    summary.replaceChildren(
+      h("div", { class: "gr-char-meta" },
+        h("b", null, `${linked.characterName} — Level ${linked.level} ${linked.ascendancy || linked.className}`),
+        h("span", null, `${linked.account} · ${linked.league} · ${linked.passiveGraphIds.length} passives · ${linked.equippedItems.length} gear slots · ${linked.equippedSkills.length} skills · crawled ${crawledAt}`)),
+      h("div", { class: "sd-actions" },
+        h("a", { class: "sd-btn sd-btn-sm", href: "#tree" }, "View passives on Tree")),
+    );
+  });
+
+  const items = linked.equippedItems ?? [];
+  setText($("gr-items-meta"), `${items.length} equipped ${items.length === 1 ? "slot" : "slots"}`);
+  renderIf("gear-items", JSON.stringify(items), () => {
+    $("gr-items").replaceChildren(...(items.length
+      ? items.map((item) => {
+          const gradeTone = item.verdict === "Upgrade" ? "success" : item.verdict === "Low match" ? "danger" : "pending";
+          const gradeBadge = item.verdict && finite(item.gradePct)
+            ? h("span", { class: "sd-badge", dataset: { tone: gradeTone } }, `${item.verdict} ${item.gradePct}%`)
+            : h("span", { class: "sd-badge", dataset: { tone: "neutral" } }, item.rarity);
+          const sub = [item.base !== item.name ? item.base : null, item.itemClass, item.itemLevel ? `iLvl ${item.itemLevel}` : null].filter(Boolean).join(" · ");
+          return h(
+            "article",
+            { class: "gr-card", dataset: { rarity: item.rarity } },
+            h("div", { class: "gr-card-head" }, h("span", { class: "gr-slot" }, item.slot), gradeBadge),
+            h("p", { class: "gr-item-name" }, item.name || item.base),
+            sub ? h("p", { class: "gr-item-sub" }, sub) : null,
+            (item.mods ?? []).length
+              ? h("ul", { class: "gr-mods" }, item.mods.slice(0, 6).map((line) => h("li", null, line)))
+              : null,
+          );
+        })
+      : [h("p", { class: "pw-empty" }, "No equipped items found in poe.ninja snapshot.")]));
+  });
+
+  const skills = linked.equippedSkills ?? [];
+  const inGuideCount = skills.filter((s) => s.inGuide).length;
+  setText($("gr-skills-meta"), snap.activeBuild ? `${inGuideCount} of ${skills.length} match active build` : `${skills.length} skill groups`);
+  renderIf("gear-skills", JSON.stringify(skills), () => {
+    $("gr-skills").replaceChildren(...(skills.length
+      ? skills.map((group) => {
+          const meta = [group.level ? `Lv ${group.level}` : null, group.quality ? `${group.quality}% Q` : null].filter(Boolean).join(" · ");
+          return h(
+            "article",
+            { class: "gr-skill" },
+            h("div", { class: "gr-skill-head" },
+              h("b", null, group.mainSkill),
+              h("span", { class: "sd-badge", dataset: { tone: group.inGuide ? "success" : "neutral" } }, group.inGuide ? "In build" : meta || "Equipped")),
+            meta && group.inGuide ? h("p", { class: "gr-item-sub" }, meta) : null,
+            (group.supports ?? []).length
+              ? h("div", { class: "gr-supports" }, group.supports.map((sup) => h("span", null, sup)))
+              : h("p", { class: "gr-item-sub" }, "No linked supports"),
+          );
+        })
+      : [h("p", { class: "pw-empty" }, "No active skill groups found in poe.ninja snapshot.")]));
+  });
+}
+
+function renderFilter() {
+  const report = snap.lootFilter;
+  if (!report) return;
+  const active = report.activeFilter ?? null;
+  const fitBadge = $("fl-fit-badge");
+  const fitLabel = {
+    aligned: "Aligned",
+    "too-strict": "Too strict",
+    "too-loose": "Too loose",
+    unknown: "Custom",
+  }[report.strictnessFit] ?? "No active filter";
+  const fitTone = report.strictnessFit === "aligned"
+    ? (report.hiddenCount > 0 ? "pending" : "success")
+    : report.strictnessFit === "too-strict"
+      ? "danger"
+      : report.strictnessFit === "too-loose"
+        ? "pending"
+        : "neutral";
+  setText(fitBadge, fitLabel);
+  setData(fitBadge, "tone", fitTone);
+
+  renderIf("fl-summary", JSON.stringify([active, report.currentLevel, report.areaLevel, report.recommendedStrictness]), () => {
+    const cards = [
+      ["Active filter", active ? `${active.displayName}${active.isOnline ? " (Online)" : " (Local)"}` : "None detected"],
+      ["Detected strictness", active ? active.strictnessLabel : "-"],
+      [`Recommended (Lv ${report.currentLevel})`, report.recommendedStrictness],
+      ["Parsed rules", active ? `${num(active.ruleCount)} (${num(active.showCount)} Show / ${num(active.hideCount)} Hide)` : "0"],
+    ];
+    $("fl-summary").replaceChildren(...cards.map(([label, val]) => h("div", { class: "fl-stat" }, h("span", { class: "sd-stat-label" }, label), h("b", null, val))));
+  });
+  setText($("fl-advice"), report.advice || "");
+
+  const checks = report.baseChecks ?? [];
+  const hiddenBadge = $("fl-hidden-badge");
+  setText(hiddenBadge, report.hiddenCount > 0 ? `${report.hiddenCount} hidden` : checks.length ? "All shown" : "No build bases");
+  setData(hiddenBadge, "tone", report.hiddenCount > 0 ? "danger" : checks.length ? "success" : "neutral");
+  setText($("fl-bases-meta"), checks.length ? `Tested at area Lv ${report.areaLevel} against active filter` : "Select a build with item steps to test bases");
+
+  renderIf("fl-bases", JSON.stringify(checks), () => {
+    $("fl-bases").replaceChildren(...(checks.length
+      ? checks.map((entry) => {
+          const tone = entry.outcome === "highlighted" ? "success" : entry.outcome === "hidden" ? "danger" : "neutral";
+          const label = entry.outcome === "highlighted" ? "Highlighted" : entry.outcome === "hidden" ? "Hidden" : "Shown";
+          return h(
+            "div",
+            { class: "fl-base-row" },
+            h("b", null, entry.slot),
+            h("div", null, h("b", null, entry.base), " ", h("span", null, `(${entry.itemClass} · Lv ${entry.level})`)),
+            h("span", { class: "jx-mono" }, entry.ruleLine ? `line ${entry.ruleLine}` : "default"),
+            h("span", { class: "sd-badge", dataset: { tone } }, label),
+          );
+        })
+      : [h("p", { class: "pw-empty" }, "No upcoming build item bases found near your current level.")]));
+  });
+
+  setText($("fl-code"), report.levelSyncBlock || "");
+  $("fl-write").disabled = !snap.settings?.docsDir;
+
+  const installed = report.installed ?? [];
+  setText($("fl-installed-meta"), `${installed.length} ${installed.length === 1 ? "filter" : "filters"} found`);
+  renderIf("fl-installed", JSON.stringify(installed), () => {
+    $("fl-installed").replaceChildren(...(installed.length
+      ? installed.map((item) => h(
+          "li",
+          { class: "fl-item", dataset: { active: String(item.isActive) } },
+          h("div", { class: "fl-item-main" },
+            h("b", null, item.displayName),
+            h("span", null, [item.fileName, item.author, item.version ? `v${item.version}` : null, `${num(item.ruleCount)} rules`].filter(Boolean).join(" · "))),
+          h("div", { class: "fl-item-badges" },
+            h("span", { class: "sd-badge", dataset: { tone: item.isOnline ? "accent" : "neutral" } }, item.isOnline ? "Online" : "Local"),
+            h("span", { class: "sd-badge", dataset: { tone: "neutral" } }, item.strictnessLabel),
+            item.isActive ? h("span", { class: "sd-badge", dataset: { tone: "success" } }, "Active") : null),
+        ))
+      : [h("li", { class: "pw-empty" }, "No .filter or OnlineFilters files found in your Path of Exile 2 Documents folder.")]));
+  });
+}
+
+function renderCharacters() {
+  const chars = snap.characters ?? [];
+  const loaded = Boolean(snap.characterLoaded);
+  const waitingInOverview = !loaded && (chars.length > 0 || !snap.run?.hasRealEvents);
+  const holdStale = !loaded && chars.length > 0;
+  const gate = $("jx-char-gate");
+  const hero = $("jx-hero");
+  const lists = document.querySelector(".jx-lists");
+  if (gate) {
+    const wasHidden = gate.hidden;
+    gate.hidden = !waitingInOverview;
+    if (wasHidden && waitingInOverview) $("jx-stage").scrollTop = 0;
+  }
+  if (hero) hero.hidden = holdStale;
+  if (lists) lists.hidden = holdStale;
+  if (gate) {
+    setText(
+      $("jx-char-gate-note"),
+      chars.length
+        ? "Waiting to load a character. Pick a known character below, or level up / run /whois <name> in-game."
+        : "Waiting for character detection. Level up or run /whois <name> in-game, or enter a character name below.",
+    );
+  }
+  const waitBtn = $("char-wait-btn");
+  if (waitBtn) {
+    const inGameActive = chars.some((entry) => entry.active && entry.detectedInGame);
+    waitBtn.disabled = !loaded || inGameActive;
+    setText(waitBtn, inGameActive ? "Detected in-game" : "Wait for in-game detection");
+  }
+  const buildNames = new Map((snap.builds ?? []).map((b) => [b.id, b.name]));
+  const charSig = JSON.stringify([chars, loaded, snap.activeCharacter]);
+  renderIf("characters-ui", charSig, () => {
+    const gateList = $("jx-char-gate-list");
+    if (gateList) {
+      gateList.replaceChildren(...chars.map((entry) => {
+        const meta = [
+          entry.level ? `Lv ${entry.level}` : null,
+          entry.ascendancy || entry.className,
+          entry.areaName,
+          entry.selectedBuildId ? buildNames.get(entry.selectedBuildId) : null,
+        ].filter(Boolean).join(" · ");
+        return h(
+          "li",
+          null,
+          h("button", {
+            class: "jx-char-pick",
+            type: "button",
+            onclick: async () => {
+              const next = await call("select_character", { name: entry.name });
+              if (next) applySnapshot(next);
+            },
+          },
+          h("div", { class: "jx-char-pick-main" }, h("b", null, entry.name), meta ? h("span", null, meta) : null),
+          h("span", { class: "sd-badge", dataset: { tone: entry.hasPoeninjaLink ? "accent" : "neutral" } }, entry.hasPoeninjaLink ? "poe.ninja" : "Load")),
+        );
+      }));
+    }
+
+    const empty = $("chars-empty");
+    if (empty) empty.hidden = chars.length > 0;
+    const list = $("chars-list");
+    if (list) {
+      list.replaceChildren(...chars.map((entry) => {
+        const meta = [
+          entry.level ? `Lv ${entry.level}` : null,
+          entry.ascendancy || entry.className,
+          entry.areaName,
+          entry.selectedBuildId ? buildNames.get(entry.selectedBuildId) : null,
+        ].filter(Boolean).join(" · ");
+        const badges = [];
+        if (entry.detectedInGame) badges.push(h("span", { class: "sd-badge", dataset: { tone: "success" } }, "In-game"));
+        if (entry.hasPoeninjaLink) badges.push(h("span", { class: "sd-badge", dataset: { tone: "accent" } }, "poe.ninja"));
+        return h(
+          "li",
+          { class: "pw-build", dataset: { active: String(entry.active) } },
+          h("div", { class: "pw-build-main" }, h("b", null, entry.name), h("span", null, meta || "No recent activity")),
+          h("div", { class: "fl-item-badges" }, ...badges),
+          h("div", { class: "pw-build-actions" },
+            h("button", {
+              class: "sd-btn sd-btn-sm",
+              type: "button",
+              disabled: entry.active,
+              onclick: async () => {
+                const next = await call("select_character", { name: entry.name });
+                if (next) {
+                  applySnapshot(next);
+                  closeDialog("characters");
+                }
+              },
+            }, entry.active ? "Active" : "Load"),
+            h("button", {
+              class: "sd-btn sd-btn-ghost sd-btn-sm",
+              type: "button",
+              onclick: async () => {
+                const next = await call("remove_character", { name: entry.name });
+                if (next) {
+                  applySnapshot(next);
+                  toast(`Removed ${entry.name}`);
+                }
+              },
+            }, "Remove")),
+        );
+      }));
+    }
+  });
+}
+
 function onState(next) {
   snap = next;
   overlayCfg = next.overlay;
@@ -1496,6 +1949,10 @@ function onState(next) {
   if (!game) {
     loadGame();
     renderChrome();
+    renderCharacters();
+    renderGear();
+    renderFilter();
+    treeCtrl.update(next);
     renderSettings();
     renderBuilds();
     renderVetting();
@@ -1509,6 +1966,7 @@ function onState(next) {
     pendingCenter = true;
   }
   renderChrome();
+  renderCharacters();
   renderStage();
   updateRuler();
   const focus = focusTarget(next.run);
@@ -1523,6 +1981,9 @@ function onState(next) {
   flushCenter();
   syncView();
   refreshDetail();
+  treeCtrl.update(next);
+  renderGear();
+  renderFilter();
   renderOverlay();
   renderVetting();
   renderSettings();
@@ -1546,7 +2007,8 @@ function route() {
   const view = VIEWS.includes(rawView) ? rawView : "journey";
   document.body.dataset.view = view;
   journey.hidden = view !== "journey";
-  $("content").hidden = view === "journey";
+  treePage.hidden = view !== "tree";
+  $("content").hidden = view === "journey" || view === "tree";
   for (const page of document.querySelectorAll(".pw-page")) page.hidden = page.dataset.page !== view;
   for (const link of document.querySelectorAll("[data-nav]")) {
     if (link.dataset.nav === view) link.setAttribute("aria-current", "page");
@@ -1569,6 +2031,7 @@ function route() {
     flushCenter();
     syncView();
   });
+  if (view === "tree") treeCtrl.activate();
 }
 
 function bindJourney() {
@@ -2080,13 +2543,125 @@ function bindSettings() {
   });
 }
 
+function bindGear() {
+  $("gr-url").addEventListener("input", () => dirtyInputs.add("gr-url"));
+  const setStatus = (msg, tone = "neutral") => {
+    const el = $("gr-status");
+    setText(el, msg);
+    setData(el, "tone", tone);
+    el.hidden = !msg;
+  };
+  $("gr-link-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const url = $("gr-url").value.trim();
+    if (!url) return;
+    $("gr-link-btn").disabled = true;
+    setStatus("Crawling poe.ninja character snapshot...");
+    try {
+      const next = await tauriInvoke("link_poeninja_character", { url });
+      dirtyInputs.delete("gr-url");
+      applySnapshot(next);
+      setStatus("Character linked and crawled.", "success");
+      toast("poe.ninja character synced", { tone: "success" });
+    } catch (err) {
+      setStatus(errorText(err), "danger");
+    } finally {
+      $("gr-link-btn").disabled = false;
+    }
+  });
+  $("gr-refresh-btn").addEventListener("click", async () => {
+    $("gr-refresh-btn").disabled = true;
+    setStatus("Refreshing poe.ninja character snapshot...");
+    try {
+      const next = await tauriInvoke("refresh_poeninja_character", {});
+      applySnapshot(next);
+      setStatus("Character refreshed.", "success");
+      toast("poe.ninja character refreshed", { tone: "success" });
+    } catch (err) {
+      setStatus(errorText(err), "danger");
+    } finally {
+      $("gr-refresh-btn").disabled = false;
+    }
+  });
+  $("gr-unlink-btn").addEventListener("click", async () => {
+    const next = await call("unlink_poeninja_character");
+    if (next) {
+      dirtyInputs.delete("gr-url");
+      applySnapshot(next);
+      setStatus("Unlinked poe.ninja character.");
+      toast("poe.ninja character unlinked", { tone: "success" });
+    }
+  });
+}
+
+function bindFilter() {
+  $("fl-copy").addEventListener("click", async () => {
+    const block = snap?.lootFilter?.levelSyncBlock ?? "";
+    if (!block) return;
+    const ok = await call("copy_text", { text: block });
+    if (ok !== undefined) toast("Level-sync filter rules copied", { tone: "success" });
+  });
+  $("fl-write").addEventListener("click", async () => {
+    const includeActiveBase = $("fl-include-base").checked;
+    const res = await call("write_level_loot_filter", { includeActiveBase });
+    if (res?.snapshot) {
+      applySnapshot(res.snapshot);
+      setText($("fl-written-path"), `Wrote ${res.writtenPath}. Select it in Path of Exile 2 Options -> Game -> Item Filter.`);
+      toast("Wrote wayofexile-level-sync.filter", { tone: "success" });
+    }
+  });
+  $("fl-rescan").addEventListener("click", async () => {
+    const report = await call("inspect_loot_filters");
+    if (report) {
+      const next = await call("app_state");
+      if (next) applySnapshot(next);
+      toast("Loot filters re-scanned", { tone: "success" });
+    }
+  });
+}
+
+function bindCharacters() {
+  const submitName = async (inputId, closeModal) => {
+    const input = $(inputId);
+    const name = input.value.trim();
+    if (!name) return;
+    const next = await call("select_character", { name });
+    if (next) {
+      input.value = "";
+      applySnapshot(next);
+      if (closeModal) closeDialog("characters");
+      toast(`Loaded ${name}`, { tone: "success" });
+    }
+  };
+  $("char-add-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    submitName("char-add-input", true);
+  });
+  $("jx-char-gate-add").addEventListener("submit", (event) => {
+    event.preventDefault();
+    submitName("jx-char-gate-input", false);
+  });
+  $("char-wait-btn").addEventListener("click", async () => {
+    const next = await call("clear_active_character");
+    if (next) {
+      applySnapshot(next);
+      closeDialog("characters");
+      toast("Waiting for character selection or in-game detection");
+    }
+  });
+}
+
 async function boot() {
   init();
   initTitlebar();
   initTelemetry();
+  treeCtrl.mount();
   bindChrome();
+  bindCharacters();
   bindJourney();
   bindPrep();
+  bindGear();
+  bindFilter();
   bindSettings();
   buildOverlayView();
   bindBuilds();
@@ -2114,6 +2689,7 @@ async function boot() {
   if (data) game = indexGame(data);
   if (syncStatus) uploadView = syncStatus;
   if (state) onState(state);
+  treeCtrl.preload();
 }
 
 boot();

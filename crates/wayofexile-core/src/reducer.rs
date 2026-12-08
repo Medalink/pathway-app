@@ -3,9 +3,9 @@ use std::path::Path;
 
 use crate::game_data::{GameData, Stop, safe_band, xp_penalty_pct};
 use crate::model::{
-    CampaignBonus, CampaignBonusStatus, ChatCommandKind, LevelSource, LevelTime, LogEvent,
-    LogEventKind, MapRun, ProgressState, RecentLogLine, RunState, UnmatchedLine, VettingReport,
-    VettingSignal,
+    CampaignBonus, CampaignBonusStatus, CharacterProfile, ChatCommandKind, LevelSource, LevelTime,
+    LogEvent, LogEventKind, MapRun, ProgressState, RecentLogLine, RunState, UnmatchedLine,
+    VettingReport, VettingSignal,
 };
 
 const STALE_TAIL_MS: i64 = 30 * 60 * 1000;
@@ -225,6 +225,8 @@ struct Machine<'a> {
     game: &'a GameData,
     pinned: Option<String>,
     identified: bool,
+    detected_in_session: bool,
+    latest_session_ts_ms: i64,
     foreign_seen: bool,
     active_is_foreign: bool,
     any_event: bool,
@@ -275,6 +277,8 @@ impl<'a> Machine<'a> {
             character: pinned.clone(),
             pinned,
             identified: false,
+            detected_in_session: false,
+            latest_session_ts_ms: 0,
             foreign_seen: false,
             active_is_foreign: false,
             any_event: false,
@@ -397,13 +401,13 @@ impl<'a> Machine<'a> {
                 | LogEventKind::LoadingScreen { .. }
         );
         match &event.kind {
-            LogEventKind::SessionStart => self.start_session(),
+            LogEventKind::SessionStart => self.start_session(event.ts_ms),
             LogEventKind::PatchVersion { version } => self.patch = Some(version.clone()),
             LogEventKind::AreaEntered {
                 level,
                 area_id,
                 seed,
-            } => self.enter_area(&event.ts, *level, area_id, *seed),
+            } => self.enter_area(event.ts_ms, &event.ts, *level, area_id, *seed),
             LogEventKind::SceneChanged { name } => self.scene_name = Some(name.clone()),
             LogEventKind::LoadingScreen { secs, .. } => self.load_secs += secs,
             LogEventKind::BuildLoaded { file_name } => self.build_loaded = Some(file_name.clone()),
@@ -598,12 +602,14 @@ impl<'a> Machine<'a> {
         }
     }
 
-    fn start_session(&mut self) {
+    fn start_session(&mut self, ts_ms: i64) {
         self.finish_active_map();
         self.session_active_ms = 0;
         self.marker_active_ms = 0;
         self.marker_deaths = None;
         self.active_is_foreign = false;
+        self.detected_in_session = false;
+        self.latest_session_ts_ms = self.latest_session_ts_ms.max(ts_ms);
         self.area_active_ms = 0;
         self.load_secs = 0.0;
         self.focused = true;
@@ -613,7 +619,7 @@ impl<'a> Machine<'a> {
         self.scene_name = None;
     }
 
-    fn enter_area(&mut self, ts: &str, level: u8, area_id: &str, seed: u64) {
+    fn enter_area(&mut self, ts_ms: i64, ts: &str, level: u8, area_id: &str, seed: u64) {
         if self.is_endgame_map(area_id, level) {
             if let Some(map) = self.active_map.as_mut()
                 && map.area_id == area_id
@@ -667,6 +673,8 @@ impl<'a> Machine<'a> {
         self.area_active_ms = 0;
         if area_id == CHARACTER_SELECT_AREA {
             self.pending_reset = true;
+            self.detected_in_session = false;
+            self.latest_session_ts_ms = self.latest_session_ts_ms.max(ts_ms);
             self.marker_active_ms = 0;
             self.marker_deaths = None;
             self.active_is_foreign = false;
@@ -705,6 +713,7 @@ impl<'a> Machine<'a> {
             }
         }
         self.identified = true;
+        self.detected_in_session = true;
         self.active_is_foreign = false;
         self.pending_reset = false;
         self.class = Some(class.to_owned());
@@ -796,6 +805,7 @@ impl<'a> Machine<'a> {
         let clamped = level.clamp(1, MAX_LEVEL);
         let same_level = self.level == Some(clamped);
         self.identified = true;
+        self.detected_in_session = true;
         self.active_is_foreign = false;
         self.pending_reset = false;
         self.class = Some(class.to_owned());
@@ -998,6 +1008,8 @@ pub fn reduce(
 
     RunState {
         has_real_events: machine.any_event,
+        detected_in_session: machine.detected_in_session,
+        latest_session_ts_ms: machine.latest_session_ts_ms,
         patch,
         character_name: machine.character.clone(),
         character_class: machine.class.clone(),
@@ -1043,6 +1055,41 @@ pub fn bonus_character_key(pinned: Option<&str>, character: Option<&str>) -> Str
         .filter(|value| !value.is_empty())
         .unwrap_or("_default")
         .to_owned()
+}
+
+pub fn discovered_characters(events: &[LogEvent], game: &GameData) -> Vec<CharacterProfile> {
+    let mut machine = Machine::new(game, None);
+    let mut found: std::collections::BTreeMap<String, CharacterProfile> =
+        std::collections::BTreeMap::new();
+    for event in events {
+        machine.apply(event);
+        if machine.detected_in_session
+            && let Some(name) = machine.character.as_deref()
+        {
+            let area_name = machine
+                .area_id
+                .as_deref()
+                .and_then(|id| game.area(id).map(|area| area.name.clone()))
+                .or_else(|| machine.scene_name.clone());
+            let entry = found
+                .entry(name.to_owned())
+                .or_insert_with(|| CharacterProfile {
+                    name: name.to_owned(),
+                    ..CharacterProfile::default()
+                });
+            if machine.class.is_some() {
+                entry.class_name.clone_from(&machine.class);
+            }
+            if machine.level.is_some() {
+                entry.level = machine.level;
+            }
+            if area_name.is_some() {
+                entry.area_name = area_name;
+            }
+            entry.last_seen_ms = entry.last_seen_ms.max(event.ts_ms);
+        }
+    }
+    found.into_values().collect()
 }
 
 fn build_campaign_bonuses(
