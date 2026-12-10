@@ -4,9 +4,9 @@ const STATE_UNALLOCATED = 0;
 const STATE_PATH = 1;
 const STATE_ALLOCATED = 2;
 
-const SPRITE_FLOATS = 16;
+const SPRITE_FLOATS = 17;
 const EDGE_FLOATS = 24;
-const GLOW_FLOATS = 10;
+const GLOW_FLOATS = 12;
 const MAX_CLASS_ART = 4;
 const CLASS_ART_MIN_PX = 96;
 const DIM_TINT = 0.28;
@@ -18,7 +18,8 @@ const MODE_ICON_DISABLED = 1;
 const MODE_MASTERY_DISABLED = 2;
 const MODE_FADE_IN = 3;
 const MODE_FADE_OUT = 4;
-const LIGHT_SECONDS = 0.35;
+const LIGHT_SECONDS = 0.5;
+const FADE_OUT_SECONDS = 1.4;
 
 const SPRITE_VS = `#version 300 es
 layout(location=0) in vec2 a_corner;
@@ -28,13 +29,13 @@ layout(location=3) in vec4 a_uv;
 layout(location=4) in float a_rot;
 layout(location=5) in vec4 a_tint;
 layout(location=6) in float a_mode;
-layout(location=7) in vec2 a_fx;
+layout(location=7) in vec3 a_fx;
 uniform vec3 u_view;
 uniform vec2 u_res;
 out vec2 v_uv;
 out vec4 v_tint;
 flat out float v_mode;
-flat out vec2 v_fx;
+flat out vec3 v_fx;
 void main() {
   float c = cos(a_rot);
   float s = sin(a_rot);
@@ -57,20 +58,22 @@ uniform float u_time;
 in vec2 v_uv;
 in vec4 v_tint;
 flat in float v_mode;
-flat in vec2 v_fx;
+flat in vec3 v_fx;
 out vec4 o;
 void main() {
   vec4 texel = texture(u_tex, v_uv);
   int mode = int(v_mode + 0.5);
   bool timed = v_fx.y > 0.0;
-  float k = timed ? clamp((u_time - v_fx.x) / v_fx.y, 0.0, 1.0) : 0.0;
+  float on = timed ? clamp((u_time - v_fx.x) / v_fx.y, 0.0, 1.0) : 0.0;
+  float off = timed && v_fx.z > 0.0 ? smoothstep(0.0, 1.0, (u_time - v_fx.z) / ${FADE_OUT_SECONDS.toFixed(2)}) : 0.0;
+  float k = on * (1.0 - off);
   vec3 rgb = texel.rgb;
   if (mode == 1 || mode == 2) {
     int i = mode - 1;
     rgb = mix(u_disM[i] * texel.rgb + u_disO[i] * texel.a, texel.rgb, k);
   }
   float fade = mode == 3 ? k : (mode == 4 ? 1.0 - k : 1.0);
-  float flash = timed && u_time >= v_fx.x ? 1.0 + 0.9 * exp(-(u_time - v_fx.x) * 4.0) : 1.0;
+  float flash = timed && u_time >= v_fx.x ? 1.0 + 1.7 * exp(-(u_time - v_fx.x) * 3.0) * (1.0 - off) : 1.0;
   o = vec4(rgb * v_tint.rgb * flash, texel.a) * v_tint.a * fade;
 }`;
 
@@ -174,17 +177,22 @@ void main() {
   if (v_geo1.y < 0.0) f = 1.0 - f;
   float progress = v_anim.y;
   if (v_anim.z > 0.0) progress = clamp((u_time - v_anim.x) / v_anim.z, 0.0, 1.0);
-  bool lit = f <= progress && progress > 0.0;
-  int state = int(v_strip.x + 0.5);
-  if (lit) state = 2;
-  vec4 texel = strip(state, along, v);
+  float gone = v_strip.z > 0.0 ? smoothstep(0.0, 1.0, (u_time - v_strip.z) / ${FADE_OUT_SECONDS.toFixed(2)}) : 0.0;
+  bool lit = f <= progress && progress > 0.0 && gone < 1.0;
+  int base = int(v_strip.x + 0.5);
+  vec4 baseTexel = strip(base, along, v);
+  vec4 litTexel = strip(2, along, v);
+  vec4 texel = lit ? mix(litTexel, baseTexel, gone) : baseTexel;
   float core = 1.0 - abs(v - 0.5) * 2.0;
   vec3 rgb = texel.rgb * v_strip.y;
   float alpha = texel.a * v_strip.y;
   if (lit && v_glow.a > 0.0) {
-    float head = v_anim.z > 0.0 && progress < 1.0 ? exp(-pow((progress - f) * len / (width * 2.5), 2.0)) : 0.0;
-    float pulse = v_anim.w > 0.0 ? 0.75 + 0.25 * sin(u_time * 4.0 - f * 6.0) : 1.0;
-    float glow = core * core * v_glow.a * pulse + head * 1.4 * core;
+    bool moving = v_anim.z > 0.0 && progress < 1.0;
+    float behind = (progress - f) * len;
+    float head = moving ? exp(-pow(behind / (width * 2.5), 2.0)) : 0.0;
+    float tail = moving ? exp(-behind / (width * 9.0)) : 0.0;
+    float pulse = v_anim.w > 0.0 ? 0.75 + 0.25 * sin(u_time * 3.0 - f * 6.0) : 1.0;
+    float glow = (core * core * v_glow.a * pulse + head * 2.4 * core + tail * 0.7 * core) * (1.0 - gone);
     rgb += v_glow.rgb * glow;
     alpha = max(alpha, clamp(glow, 0.0, 1.0));
   }
@@ -195,13 +203,15 @@ const GLOW_VS = `#version 300 es
 layout(location=0) in vec2 a_corner;
 layout(location=1) in vec3 a_circle;
 layout(location=2) in vec4 a_color;
-layout(location=3) in vec3 a_timing;
+layout(location=3) in vec4 a_timing;
+layout(location=4) in float a_flash;
 uniform vec3 u_view;
 uniform vec2 u_res;
 out vec2 v_local;
 flat out vec4 v_color;
-flat out vec3 v_timing;
+flat out vec4 v_timing;
 flat out float v_radius;
+flat out float v_flash;
 void main() {
   float extent = a_circle.z * 1.9;
   vec2 world = a_circle.xy + a_corner * 2.0 * extent;
@@ -211,6 +221,7 @@ void main() {
   v_color = a_color;
   v_timing = a_timing;
   v_radius = a_circle.z;
+  v_flash = a_flash;
 }`;
 
 const GLOW_FS = `#version 300 es
@@ -218,18 +229,22 @@ precision highp float;
 uniform float u_time;
 in vec2 v_local;
 flat in vec4 v_color;
-flat in vec3 v_timing;
+flat in vec4 v_timing;
+flat in float v_flash;
 flat in float v_radius;
 out vec4 o;
 void main() {
   float appear = v_timing.y > 0.0 ? clamp((u_time - v_timing.x) / v_timing.y, 0.0, 1.0) : 1.0;
-  if (appear <= 0.0) discard;
+  float gone = v_timing.w > 0.0 ? smoothstep(0.0, 1.0, (u_time - v_timing.w) / ${FADE_OUT_SECONDS.toFixed(2)}) : 0.0;
+  if (appear <= 0.0 || gone >= 1.0) discard;
   float d = length(v_local) / v_radius;
   float ring = exp(-pow((d - 1.0) * 7.0, 2.0));
   float halo = exp(-pow(max(d - 0.55, 0.0) * 2.2, 2.0)) * 0.55;
   float pulse = v_timing.z > 0.0 ? 0.7 + 0.3 * sin((u_time - v_timing.x) * v_timing.z) : 1.0;
-  float burst = v_timing.y > 0.0 ? 1.0 + 1.2 * exp(-(u_time - v_timing.x - v_timing.y) * 3.0) * step(v_timing.x + v_timing.y, u_time) : 1.0;
-  float a = (ring + halo) * v_color.a * pulse * appear * burst;
+  float burst = v_timing.y > 0.0 && v_flash > 0.0 ? 1.0 + 2.0 * exp(-(u_time - v_timing.x - v_timing.y) * 3.0) * step(v_timing.x + v_timing.y, u_time) : 1.0;
+  float s = (u_time - v_timing.x) / 0.8;
+  float shock = v_timing.y > 0.0 && v_flash > 0.0 && s >= 0.0 && s < 1.0 ? exp(-pow((d - 1.0 - 0.85 * s) * 8.0, 2.0)) * (1.0 - s) * 1.6 : 0.0;
+  float a = ((ring + halo) * pulse * appear * burst + shock) * v_color.a * (1.0 - gone);
   o = vec4(v_color.rgb * a, a * 0.85);
 }`;
 
@@ -324,7 +339,7 @@ export function createTreeRenderer(canvas, model, { loadSheet, onRestore, minZoo
   const edgeProgram = compile(gl, EDGE_VS, EDGE_FS);
   const glowProgram = compile(gl, GLOW_VS, GLOW_FS);
   const edgeVao = instancedVao(gl, corner, [4, 4, 4, 4, 4, 4], EDGE_FLOATS);
-  const glowVao = instancedVao(gl, corner, [3, 4, 3], GLOW_FLOATS);
+  const glowVao = instancedVao(gl, corner, [3, 4, 4, 1], GLOW_FLOATS);
   const tileVao = gl.createVertexArray();
   gl.bindVertexArray(tileVao);
   gl.bindBuffer(gl.ARRAY_BUFFER, corner);
@@ -337,6 +352,7 @@ export function createTreeRenderer(canvas, model, { loadSheet, onRestore, minZoo
   const failedSheets = new Set();
   const retryAt = new Map();
   const nodeLight = new Map();
+  const choiceIcons = new Map();
   const disabledMatrices = packDisabled(model.disabled);
   const classArtUse = new Map();
   const batches = new Map();
@@ -367,7 +383,7 @@ export function createTreeRenderer(canvas, model, { loadSheet, onRestore, minZoo
   let dirtyGlows = true;
   let frameQueued = false;
   let animatingUntil = 0;
-  let camTween = null;
+  let camTweens = [];
   const listeners = new Set();
   const epoch = performance.now();
 
@@ -476,7 +492,7 @@ export function createTreeRenderer(canvas, model, { loadSheet, onRestore, minZoo
     const key = `${layer}|${sheet}`;
     let entry = batches.get(key);
     if (!entry) {
-      entry = { layer, sheet, data: [], bounds: [Infinity, Infinity, -Infinity, -Infinity], gpu: instancedVao(gl, corner, [2, 2, 4, 1, 4, 1, 2], SPRITE_FLOATS) };
+      entry = { layer, sheet, data: [], bounds: [Infinity, Infinity, -Infinity, -Infinity], gpu: instancedVao(gl, corner, [2, 2, 4, 1, 4, 1, 3], SPRITE_FLOATS) };
       batches.set(key, entry);
     }
     return entry;
@@ -499,7 +515,7 @@ export function createTreeRenderer(canvas, model, { loadSheet, onRestore, minZoo
       rotation,
       tint, tint, tint, 1,
       mode,
-      light?.start ?? 0, light ? LIGHT_SECONDS : 0,
+      light?.start ?? 0, light ? LIGHT_SECONDS : 0, light?.end ?? 0,
     );
   }
 
@@ -536,7 +552,9 @@ export function createTreeRenderer(canvas, model, { loadSheet, onRestore, minZoo
         continue;
       }
       const lights = members.map((index) => nodeLight.get(index)).filter(Boolean);
-      const light = lights.length ? lights.reduce((a, b) => (a.start <= b.start ? a : b)) : null;
+      const light = lights.length
+        ? { start: Math.min(...lights.map((entry) => entry.start)), end: lights.every((entry) => entry.end) ? Math.max(...lights.map((entry) => entry.end)) : 0 }
+        : null;
       pushSprite(4, node.effect, node.x, node.y, tint, { mode: MODE_MASTERY_DISABLED, light });
     }
 
@@ -546,7 +564,7 @@ export function createTreeRenderer(canvas, model, { loadSheet, onRestore, minZoo
       const tint = tintFor(node.index);
       const light = nodeLight.get(node.index) ?? null;
       if (node.backing) pushSprite(6, node.backing, node.x, node.y, tint);
-      const icon = swaps?.get(node.index)?.icon ?? node.icon;
+      const icon = choiceIcons.get(node.index) ?? swaps?.get(node.index)?.icon ?? node.icon;
       if (icon) {
         const plain = state === STATE_ALLOCATED && !light;
         pushSprite(7, icon, node.x, node.y, tint, { mode: plain ? MODE_PLAIN : MODE_ICON_DISABLED, light });
@@ -593,7 +611,7 @@ export function createTreeRenderer(canvas, model, { loadSheet, onRestore, minZoo
         const forward = glow ? glow.from === edge.a : true;
         data.set([a.x, a.y, b.x, b.y, 0, forward ? 1 : -1, 0, 0], o + 4);
       }
-      data.set([edgeState(edge), dim, 0, 0], o + 12);
+      data.set([edgeState(edge), dim, glow?.end ?? 0, 0], o + 12);
       if (glow) {
         data.set([...glow.color.slice(0, 3), glow.color[3]], o + 16);
         data.set([glow.start, glow.progress, glow.duration, glow.pulse ? 1 : 0], o + 20);
@@ -607,12 +625,14 @@ export function createTreeRenderer(canvas, model, { loadSheet, onRestore, minZoo
   }
 
   function rebuildGlows() {
-    const list = [...nodeGlows.entries()].filter(([index]) => drawable(model.nodes[index]));
+    const list = [...nodeGlows.entries()]
+      .filter(([index]) => drawable(model.nodes[index]))
+      .flatMap(([index, glow]) => (glow.after ? [[index, glow], [index, glow.after]] : [[index, glow]]));
     const data = new Float32Array(list.length * GLOW_FLOATS);
     let o = 0;
     for (const [index, glow] of list) {
       const node = model.nodes[index];
-      data.set([node.x, node.y, Math.max(node.radius, 40) * (glow.scale ?? 1), ...glow.color, glow.start, glow.fade, glow.pulse], o);
+      data.set([node.x, node.y, Math.max(node.radius, 40) * (glow.scale ?? 1), ...glow.color, glow.start, glow.fade, glow.pulse, glow.end ?? 0, glow.flash === false ? 0 : 1], o);
       o += GLOW_FLOATS;
     }
     upload(gl, glowVao, data, list.length);
@@ -672,7 +692,12 @@ export function createTreeRenderer(canvas, model, { loadSheet, onRestore, minZoo
   }
 
   function stepTween(t) {
-    if (!camTween) return;
+    const camTween = camTweens[0];
+    if (!camTween || t < camTween.start) return;
+    if (!camTween.from) {
+      camTween.from = { ...cam };
+      camTween.start = Math.max(camTween.start, t);
+    }
     const k = clamp((t - camTween.start) / camTween.duration, 0, 1);
     const e = k < 0.5 ? 4 * k * k * k : 1 - (-2 * k + 2) ** 3 / 2;
     const lz0 = Math.log(camTween.from.zoom);
@@ -680,7 +705,7 @@ export function createTreeRenderer(canvas, model, { loadSheet, onRestore, minZoo
     cam.zoom = Math.exp(lz0 + (lz1 - lz0) * e);
     cam.x = camTween.from.x + (camTween.to.x - camTween.from.x) * e;
     cam.y = camTween.from.y + (camTween.to.y - camTween.from.y) * e;
-    if (k >= 1) camTween = null;
+    if (k >= 1) camTweens.shift();
   }
 
   function useView(program, time) {
@@ -766,7 +791,7 @@ export function createTreeRenderer(canvas, model, { loadSheet, onRestore, minZoo
     gl.bindVertexArray(null);
 
     for (const listener of listeners) listener();
-    if (camTween || t < animatingUntil) requestDraw();
+    if (camTweens.length || t < animatingUntil) requestDraw();
   }
 
   function requestDraw() {
@@ -825,7 +850,7 @@ export function createTreeRenderer(canvas, model, { loadSheet, onRestore, minZoo
 
   function highlight(indices, { color = "#ffd27a", alpha = 1, pulse = 0, scale = 1, fadeIn = 0, delay = 0 } = {}) {
     const start = now() + delay;
-    for (const index of indices) nodeGlows.set(index, { color: hexColor(color, alpha), start, fade: fadeIn, pulse, scale });
+    for (const index of indices) nodeGlows.set(index, { color: hexColor(color, alpha), start, fade: fadeIn, pulse, scale, end: 0 });
     if (pulse || fadeIn || delay) animatingUntil = Infinity;
     dirtyGlows = true;
     requestDraw();
@@ -847,27 +872,54 @@ export function createTreeRenderer(canvas, model, { loadSheet, onRestore, minZoo
     requestDraw();
   }
 
-  function animatePath(indices, { color = "#ffd27a", speed = 2600, delay = 0, nodeFade = 0.25, loop = false, pulse = true, light = true } = {}) {
+  function animatePath(indices, { color = "#ffd27a", speed = 2600, delay = 0, nodeFade = 0.25, loop = false, pulse = true, light = true, keep = indices.length, fadeDelay = 0.8, maxTravel = Infinity } = {}) {
     const startTime = now() + delay;
-    let t = startTime;
     const glowColor = hexColor(color, 1);
-    if (indices.length) nodeGlows.set(indices[0], { color: glowColor, start: t, fade: nodeFade, pulse: pulse ? 3 : 0, scale: 1 });
+    const legs = [];
     for (let i = 1; i < indices.length; i += 1) {
-      const from = indices[i - 1];
-      const to = indices[i];
-      const edge = edgeLookup.get(`${from}:${to}`);
-      const duration = edge ? Math.max(0.12, edge.length / speed) : 0.12;
-      if (edge) edgeGlow.set(edge.index, { from, color: glowColor, start: t, duration, progress: 0, pulse });
-      t += duration;
-      nodeGlows.set(to, { color: glowColor, start: t, fade: nodeFade, pulse: pulse ? 3 : 0, scale: i === indices.length - 1 ? 1.25 : 1 });
-      if (light && nodeState[to] !== STATE_ALLOCATED) nodeLight.set(to, { start: t });
+      const edge = edgeLookup.get(`${indices[i - 1]}:${indices[i]}`);
+      legs.push(edge ? Math.max(0.12, edge.length / speed) : 0.12);
     }
-    animatingUntil = loop || pulse ? Infinity : t + nodeFade + 1.5;
+    const total = legs.reduce((sum, leg) => sum + leg, 0);
+    const pace = total > maxTravel ? maxTravel / total : 1;
+    let t = startTime;
+    const arrivals = [t];
+    for (const leg of legs) {
+      t += leg * pace;
+      arrivals.push(t);
+    }
+    const fadeAt = t + fadeDelay;
+    const endFor = (i) => (i >= keep ? fadeAt : 0);
+    indices.forEach((index, i) => {
+      const scale = keep < indices.length && i === keep - 1 ? 1.5 : i === indices.length - 1 ? 1.25 : 1;
+      const prior = nodeGlows.get(index);
+      const after = endFor(i) && prior && !prior.end ? { ...prior, start: fadeAt, fade: FADE_OUT_SECONDS, flash: false, after: null } : null;
+      nodeGlows.set(index, { color: glowColor, start: arrivals[i], fade: nodeFade, pulse: pulse ? 3 : 0, scale, end: endFor(i), after });
+      if (i === 0) return;
+      const from = indices[i - 1];
+      const edge = edgeLookup.get(`${from}:${index}`);
+      if (edge) edgeGlow.set(edge.index, { from, color: glowColor, start: arrivals[i - 1], duration: arrivals[i] - arrivals[i - 1], progress: 0, pulse, end: endFor(i) });
+      if (light && nodeState[index] !== STATE_ALLOCATED) nodeLight.set(index, { start: arrivals[i], end: endFor(i) });
+    });
+    animatingUntil = loop || pulse ? Infinity : Math.max(t + nodeFade + 1.5, keep < indices.length ? fadeAt + FADE_OUT_SECONDS : 0);
     dirtySprites = true;
     dirtyEdges = true;
     dirtyGlows = true;
     requestDraw();
     return t - startTime;
+  }
+
+  function setChoices(choices) {
+    const next = new Map();
+    for (const [index, choice] of choices ?? []) {
+      const frame = model.attributeIcons?.get(choice);
+      if (frame) next.set(index, frame);
+    }
+    if (next.size === choiceIcons.size && [...next].every(([index, frame]) => choiceIcons.get(index) === frame)) return;
+    choiceIcons.clear();
+    for (const [index, frame] of next) choiceIcons.set(index, frame);
+    dirtySprites = true;
+    requestDraw();
   }
 
   function clearEffects() {
@@ -881,12 +933,12 @@ export function createTreeRenderer(canvas, model, { loadSheet, onRestore, minZoo
     requestDraw();
   }
 
-  function fitWorld(x0, y0, x1, y1, { padding = 48, duration = 0, maxZoom: zoomCap = 0.6 } = {}) {
+  function fitWorld(x0, y0, x1, y1, { padding = 48, duration = 0, delay = 0, maxZoom: zoomCap = 0.6 } = {}) {
     resize();
     const spanX = Math.max(1, x1 - x0);
     const spanY = Math.max(1, y1 - y0);
     const zoom = clamp(Math.min((width - padding * 2) / spanX, (height - padding * 2) / spanY), minZoom, Math.min(maxZoom, zoomCap));
-    moveTo({ x: (x0 + x1) / 2, y: (y0 + y1) / 2, zoom }, duration);
+    moveTo({ x: (x0 + x1) / 2, y: (y0 + y1) / 2, zoom }, duration, delay);
   }
 
   function fit(indices, options = {}) {
@@ -911,19 +963,21 @@ export function createTreeRenderer(canvas, model, { loadSheet, onRestore, minZoo
     fitWorld(b.minX, b.minY, b.maxX, b.maxY, { maxZoom: 1, ...options });
   }
 
-  function moveTo(target, duration = 0) {
+  function moveTo(target, duration = 0, delay = 0) {
     const next = { x: target.x ?? cam.x, y: target.y ?? cam.y, zoom: clamp(target.zoom ?? cam.zoom, minZoom, maxZoom) };
-    if (duration > 0) {
-      camTween = { from: { ...cam }, to: next, start: now(), duration };
+    if (delay > 0) {
+      camTweens.push({ from: null, to: next, start: now() + delay, duration: Math.max(duration, 1e-3) });
+    } else if (duration > 0) {
+      camTweens = [{ from: { ...cam }, to: next, start: now(), duration }];
     } else {
-      camTween = null;
+      camTweens = [];
       Object.assign(cam, next);
     }
     requestDraw();
   }
 
   function zoomAt(sx, sy, factor) {
-    camTween = null;
+    camTweens = [];
     const [wx, wy] = screenToWorld(sx, sy);
     cam.zoom = clamp(cam.zoom * factor, minZoom, maxZoom);
     cam.x = wx - (sx - width / 2) / cam.zoom;
@@ -932,7 +986,7 @@ export function createTreeRenderer(canvas, model, { loadSheet, onRestore, minZoo
   }
 
   function panBy(dx, dy) {
-    camTween = null;
+    camTweens = [];
     cam.x -= dx / cam.zoom;
     cam.y -= dy / cam.zoom;
     requestDraw();
@@ -1003,6 +1057,7 @@ export function createTreeRenderer(canvas, model, { loadSheet, onRestore, minZoo
     setFocus,
     setCenterClass,
     setAscendancy,
+    setChoices,
     isDrawn: (index) => drawable(model.nodes[index]),
     node: (index) => nodeView(model, index, shownAscendancy),
     highlight,

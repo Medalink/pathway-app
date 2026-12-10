@@ -98,6 +98,9 @@ function validatePlannerData(data, game) {
   const graphIds = new Set(Object.values(game.passives).map((p) => p.graph_id));
   const matchedPassives = history.filter((id) => graphIds.has(id));
   expectTrue(`expected >= 80% passives matched (${matchedPassives.length}/${history.length})`, matchedPassives.length >= history.length * 0.8);
+  const attributes = first.passives?.variants?.[0]?.attributes;
+  const attributeEntries = Object.entries(attributes ?? {});
+  expectTrue("passives.variants[0].attributes maps node ids to 0 (Strength), 1 (Dexterity) or 2 (Intelligence)", attributeEntries.every(([id, choice]) => /^\d+$/.test(id) && [0, 1, 2].includes(choice)));
 
   const slotItems = first.equipment?.variants?.[0]?.items;
   expectTrue("equipment.variants[0].items is an object", Boolean(slotItems && typeof slotItems === "object"));

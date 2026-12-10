@@ -1,12 +1,15 @@
 import { WIDGETS, h, errorText, tauriInvoke, tauriListen, indexGame, withWidget, createWidgetNode, fillWidget, placeWidgetNode, attachDrag, applyOverlayStyle } from "./shared.js";
 import { loadTreeModel, loadTreeSheet } from "./tree-loader.js";
 import { createTreeRenderer } from "./tree-gl.js";
-import { classIndexFor, ascendancyIdFor, nodeView } from "./tree-model.js";
+import { classIndexFor, ascendancyIdFor, attributeChoices, choiceName, nodeView } from "./tree-model.js";
 import { nextPassiveRoute, planLevels } from "./tree-route.js";
 
 const LEVEL_CARD_MS = 16000;
-const ROUTE_SPEED = 1500;
-const ROUTE_DELAY = 0.35;
+const ROUTE_SPEED = 650;
+const ROUTE_DELAY = 0.7;
+const TRAIL_FADE_DELAY = 0.9;
+const RETURN_SECONDS = 1.6;
+const MAX_TRAVEL_SECONDS = 4.5;
 const CARD_MAX_TIER = 0.5;
 
 const hud = document.getElementById("hud");
@@ -116,7 +119,12 @@ async function showLevelCard(state) {
   if (!route) return;
 
   const ascendancy = ascendancyIdFor(model, build.ascendancy);
-  const name = (index) => (model.nodes[index] && nodeView(model, index, ascendancy).name) || "Passive";
+  const choices = attributeChoices(model, build);
+  const name = (index) => {
+    const base = (model.nodes[index] && nodeView(model, index, ascendancy).name) || "Passive";
+    const choice = choiceName(choices.get(index));
+    return choice ? `${base}: ${choice}` : base;
+  };
   const lastNode = model.nodes[route.last];
   document.getElementById("lvl-title").textContent = Number.isFinite(run.level) ? `Level ${run.level}` : "Level up";
   document.getElementById("lvl-last").textContent = lastNode?.kind === "classStart" ? "Class start" : name(route.last);
@@ -147,6 +155,7 @@ async function showLevelCard(state) {
   const className = classIndex == null ? null : model.classes[classIndex].name;
   lvlRenderer.setCenterClass(className);
   lvlRenderer.setAscendancy(ascendancy);
+  lvlRenderer.setChoices(choices);
   const attachAt = route.route.indexOf(route.attach);
   lvlRenderer.setNodeStates([...route.allocated], route.route.slice(attachAt + 1));
   lvlRenderer.clearEffects();
@@ -154,8 +163,12 @@ async function showLevelCard(state) {
   lvlRenderer.highlight(route.later, { color: "#7aa7ff", alpha: 0.45 });
   if (!route.route.includes(route.last)) lvlRenderer.highlight([route.last], { color: "#ffffff", alpha: 0.6 });
   lvlRenderer.fit([route.last], { padding: 28, maxZoom: 0.8 });
-  const travel = lvlRenderer.animatePath(route.route, { color: "#ffcf6b", speed: ROUTE_SPEED, delay: ROUTE_DELAY });
+  const pick = route.route.slice(0, attachAt + 2);
+  const travel = lvlRenderer.animatePath(route.route, { color: "#ffcf6b", speed: ROUTE_SPEED, delay: ROUTE_DELAY, keep: pick.length, fadeDelay: TRAIL_FADE_DELAY, maxTravel: MAX_TRAVEL_SECONDS });
   lvlRenderer.fit([...route.route, route.last], { padding: 28, maxZoom: 0.5, duration: ROUTE_DELAY + travel * 0.9 });
+  if (pick.length < route.route.length) {
+    lvlRenderer.fit(pick, { padding: 40, maxZoom: 0.8, duration: RETURN_SECONDS, delay: ROUTE_DELAY + travel + TRAIL_FADE_DELAY });
+  }
 }
 
 function watchLevel(state) {

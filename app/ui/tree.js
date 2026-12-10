@@ -1,7 +1,7 @@
 import { h, finite } from "./shared.js";
 import { loadTreeModel, loadTreeSheet } from "./tree-loader.js";
 import { createTreeRenderer } from "./tree-gl.js";
-import { ascendancyIdFor, classIndexFor, drawnAscendancy, nodeView } from "./tree-model.js";
+import { ascendancyIdFor, attributeChoices, choiceName, classIndexFor, drawnAscendancy, nodeView } from "./tree-model.js";
 import { planLevels } from "./tree-route.js";
 
 const GLOW = {
@@ -48,6 +48,7 @@ export function createTreeController({ call, applySnapshot, toast }) {
 
   let planLevelById = new Map();
   let allocatedSet = new Set();
+  let attributeChoiceByIndex = new Map();
   let searchMatches = new Set();
 
   function isVisible() {
@@ -88,6 +89,12 @@ export function createTreeController({ call, applySnapshot, toast }) {
     allocatedRaw = new Map();
     for (const id of snap?.allocatedPassiveGraphIds ?? []) allocatedRaw.set(canonicalId(id), id);
     allocatedSet = new Set(allocatedRaw.keys());
+    attributeChoiceByIndex = model ? attributeChoices(model, build) : new Map();
+  }
+
+  function nodeName(node) {
+    const choice = choiceName(attributeChoiceByIndex.get(node.index));
+    return choice ? `${node.name}: ${choice}` : node.name;
   }
 
   function updateSearch() {
@@ -118,6 +125,7 @@ export function createTreeController({ call, applySnapshot, toast }) {
     if (!renderer) return;
     renderer.setCenterClass(buildClassName());
     renderer.setAscendancy(buildAscendancy());
+    renderer.setChoices(attributeChoiceByIndex);
 
     const due = [];
     const later = [];
@@ -184,7 +192,7 @@ export function createTreeController({ call, applySnapshot, toast }) {
       if (!node?.name || !renderer.isDrawn(node.index)) return;
       const [sx, sy] = renderer.worldToScreen(node.x, node.y);
       if (sx < -40 || sy < -40 || sx > width + 40 || sy > height + 40) return;
-      wanted.push({ sx, sy: sy - node.radius * zoom - 6, text: node.name, strong });
+      wanted.push({ sx, sy: sy - node.radius * zoom - 6, text: nodeName(node), strong });
     };
     if (selectedId != null) consider(selectedId, true);
     if (hoveredId != null && hoveredId !== selectedId) consider(hoveredId, true);
@@ -239,7 +247,7 @@ export function createTreeController({ call, applySnapshot, toast }) {
       : h("p", { class: "pw-empty" }, "Travel or class start node.");
 
     box.replaceChildren(
-      h("div", { class: "tr-insp-head" }, h("b", null, node.name || "Passive node")),
+      h("div", { class: "tr-insp-head" }, h("b", null, nodeName(node) || "Passive node")),
       h("div", { class: "tr-badges" }, ...badges),
       stats,
       h("div", { class: "sd-actions" },
@@ -265,7 +273,7 @@ export function createTreeController({ call, applySnapshot, toast }) {
   function nodeButton(node, badge) {
     return h("li", null,
       h("button", { class: "tr-node-btn", type: "button", onclick: () => focusNode(node.skill) },
-        h("span", { class: "tr-node-name" }, node.name || `Node #${node.skill}`),
+        h("span", { class: "tr-node-name" }, nodeName(node) || `Node #${node.skill}`),
         badge));
   }
 
@@ -427,7 +435,7 @@ export function createTreeController({ call, applySnapshot, toast }) {
         const planLvl = planLevelById.get(node.skill);
         const sub = [KIND_LABEL[node.kind] ?? node.kind, planLvl != null ? `Lv ${planLvl}` : null, allocatedSet.has(node.skill) ? "Allocated" : null].filter(Boolean).join(" · ");
         tip.replaceChildren(
-          h("b", null, node.name || `Node #${node.skill}`),
+          h("b", null, nodeName(node) || `Node #${node.skill}`),
           h("span", { class: "tr-tip-sub" }, sub),
           ...node.stats.slice(0, 3).map((line) => h("span", { class: "tr-tip-stat" }, line)),
         );

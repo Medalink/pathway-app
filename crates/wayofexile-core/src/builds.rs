@@ -14,7 +14,8 @@ use crate::import::{
     maxroll_slot_label, suggest_vendor_regex,
 };
 use crate::model::{
-    ActiveBuild, BuildFormat, BuildStep, BuildSummary, RunState, StepKind, SupportGemRef,
+    ActiveBuild, BuildFormat, BuildStep, BuildSummary, PassiveAttribute, RunState, StepKind,
+    SupportGemRef,
 };
 
 const MAX_WALK_DEPTH: u8 = 2;
@@ -660,6 +661,7 @@ pub fn load_planner_text(
             steps,
             passive_graph_ids,
             passive_plan_cap: MAX_PASSIVE_PLAN_LEVEL,
+            passive_attributes: BTreeMap::new(),
             vendor_regexes,
             loot_filters: Vec::new(),
         },
@@ -971,10 +973,57 @@ pub fn load_pob_text(
             steps,
             passive_graph_ids,
             passive_plan_cap: clamp_level(plan_cap),
+            passive_attributes: spec.map(pob_attribute_choices).unwrap_or_default(),
             vendor_regexes,
             loot_filters,
         },
     })
+}
+
+fn pob_attribute_choices(spec: Node<'_, '_>) -> BTreeMap<u32, PassiveAttribute> {
+    let mut choices = BTreeMap::new();
+    let overrides = spec
+        .children()
+        .filter(|node| node.has_tag_name("Overrides"))
+        .flat_map(|node| node.children())
+        .filter(|node| node.has_tag_name("AttributeOverride"));
+    for node in overrides {
+        for (list, choice) in [
+            ("strNodes", PassiveAttribute::Strength),
+            ("dexNodes", PassiveAttribute::Dexterity),
+            ("intNodes", PassiveAttribute::Intelligence),
+        ] {
+            for graph_id in attr(node, list)
+                .unwrap_or_default()
+                .split(',')
+                .filter_map(|value| value.trim().parse::<u32>().ok())
+            {
+                choices.insert(graph_id, choice);
+            }
+        }
+    }
+    choices
+}
+
+fn maxroll_attribute_choices(variant: Option<&Value>) -> BTreeMap<u32, PassiveAttribute> {
+    let Some(map) = variant
+        .and_then(|variant| variant.get("attributes"))
+        .and_then(Value::as_object)
+    else {
+        return BTreeMap::new();
+    };
+    map.iter()
+        .filter_map(|(key, value)| {
+            let graph_id = key.parse::<u32>().ok()?;
+            let choice = match value.as_u64()? {
+                0 => PassiveAttribute::Strength,
+                1 => PassiveAttribute::Dexterity,
+                2 => PassiveAttribute::Intelligence,
+                _ => return None,
+            };
+            Some((graph_id, choice))
+        })
+        .collect()
 }
 
 fn has_word(lower: &str, wanted: &str) -> bool {
@@ -1272,18 +1321,18 @@ pub fn load_maxroll_value(
     let mut seen = HashSet::new();
     let mut passive_graph_ids = Vec::new();
     let mut passive_ids = Vec::new();
-    if let Some(nodes) = profile
+    let passive_variant = profile
         .get("passives")
         .and_then(|passives| passives.get("variants"))
         .and_then(Value::as_array)
-        .and_then(|variants| variants.first())
-        .and_then(|variant| {
-            variant
-                .get("history")
-                .or_else(|| variant.get("nodes"))
-                .and_then(Value::as_array)
-        })
-    {
+        .and_then(|variants| variants.first());
+    let passive_attributes = maxroll_attribute_choices(passive_variant);
+    if let Some(nodes) = passive_variant.and_then(|variant| {
+        variant
+            .get("history")
+            .or_else(|| variant.get("nodes"))
+            .and_then(Value::as_array)
+    }) {
         for raw in nodes {
             let Some(graph_id) = raw.as_u64().and_then(|n| u32::try_from(n).ok()) else {
                 continue;
@@ -1355,6 +1404,7 @@ pub fn load_maxroll_value(
             steps,
             passive_graph_ids,
             passive_plan_cap: clamp_level(plan_cap),
+            passive_attributes,
             vendor_regexes,
             loot_filters: imported.loot_filters.clone(),
         },

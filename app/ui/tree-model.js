@@ -21,6 +21,11 @@ const BACKING_KEYS = {
 
 const ICON_PREFIX = { normal: "normal", notable: "notable", keystone: "keystone" };
 const ORACLE_ASCENDANCY = "Druid1";
+const ATTRIBUTE_CHOICES = {
+  strength: { name: "Strength", icon: "plusstrength" },
+  dexterity: { name: "Dexterity", icon: "plusdexterity" },
+  intelligence: { name: "Intelligence", icon: "plusintelligence" },
+};
 
 function atlasIndex(atlas) {
   const frames = new Map();
@@ -290,6 +295,7 @@ export function buildTreeModel(data, atlas) {
     backgroundTile: frames.get("background:Background2") ?? null,
     bounds: { minX: data.min_x, minY: data.min_y, maxX: data.max_x, maxY: data.max_y },
     classArt: (className) => classArt(frames, className, 0),
+    attributeIcons: new Map(Object.entries(ATTRIBUTE_CHOICES).map(([choice, { icon }]) => [choice, frames.get(`normalActive:Art/2DArt/SkillIcons/passives/${icon}.png`) ?? null])),
   };
 }
 
@@ -305,6 +311,19 @@ export function classIndexFor(model, name) {
 
 export function nodeView(model, index, ascendancy) {
   return model.variants.get(ascendancy)?.swaps.get(index) ?? model.nodes[index];
+}
+
+export function attributeChoices(model, build) {
+  const choices = new Map();
+  for (const [skill, choice] of Object.entries(build?.passiveAttributes ?? {})) {
+    const index = model.bySkill.get(Number(skill));
+    if (index !== undefined && model.nodes[index].attribute && ATTRIBUTE_CHOICES[choice]) choices.set(index, choice);
+  }
+  return choices;
+}
+
+export function choiceName(choice) {
+  return ATTRIBUTE_CHOICES[choice]?.name ?? null;
 }
 
 export function drawnAscendancy(model, ascendancy) {

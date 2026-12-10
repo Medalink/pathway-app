@@ -56,6 +56,7 @@ const results = [];
 let windowLeak = false;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const LEVEL_CARD_SETTLE_MS = 7000;
 
 function fail(what, want, saw) {
   throw new Error(`${what}\n    expected ${want}\n    saw      ${saw}`);
@@ -182,7 +183,7 @@ function pobXml() {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <PathOfBuilding2>
   <Build level="40" className="Witch" ascendClassName="None"/>
-  <Tree activeSpec="1"><Spec title="Demo" nodes="44871" ascendancyInternalId="nil"/></Tree>
+  <Tree activeSpec="1"><Spec title="Demo" nodes="23570,44871" ascendancyInternalId="nil"><Overrides><AttributeOverride strNodes="" dexNodes="23570" intNodes=""/></Overrides></Spec></Tree>
   <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true"><Gem gemId="Metadata/Items/Gems/SkillGemIceNova" nameSpec="Ice Nova" enabled="true"/></Skill></SkillSet></Skills>
   <Items activeItemSet="1">
     <Item id="1">
@@ -1238,11 +1239,33 @@ async function appLane(ctx) {
         expectEqual("next point is the first step on the real tree route", await overlay.evaluate(text("#lvl-next")), "Armour");
         expectEqual("the note names the build passive the route heads to", await overlay.evaluate(text("#lvl-note")), "Heading to Relentless, 4 points away. Then Stun Threshold, Titan's Determination, Armour");
         expectTrue("the card draws the tree with WebGL2", await overlay.evaluate(`(() => { const c = document.getElementById("lvl-tree"); return c.width > 1 && c.height > 1 && Boolean(c.getContext("webgl2")); })()`));
-        if (ctx.shots) await overlay.screenshot(path.join(ctx.shots, "overlay-level-card.png"));
+        if (ctx.shots) {
+          await sleep(LEVEL_CARD_SETTLE_MS);
+          await overlay.screenshot(path.join(ctx.shots, "overlay-level-card.png"));
+        }
         const taken = logWriter();
         taken.at(Date.now() + 500, "Successfully allocated passive skill id: armour7, name: Armour");
         fs.appendFileSync(fx.clientTxt, taken.text());
         await overlay.until(`document.getElementById("lvl-card").hidden === true`, "allocating the suggested passive closes the card", 10_000);
+
+        const pickBuild = async (name) => {
+          await app.evaluate(click("#build-btn"));
+          await app.until(`document.getElementById("builds").open`, "the build dialog opens");
+          await app.evaluate(`(() => { [...document.querySelectorAll("#builds-list li")].find((li) => li.querySelector(".pw-build-main b")?.textContent === ${js(name)}).querySelector("button").click(); return true; })()`);
+          await app.until(`!document.getElementById("builds").open && ${text("#build-btn-name")} === ${js(name)}`, `${name} becomes the active build`);
+        };
+        await pickBuild(POB_NAME);
+        const choiceLevel = logWriter();
+        choiceLevel.at(Date.now() + 500, `: ${CHARACTER} (${CLASS}) is now level 14`);
+        fs.appendFileSync(fx.clientTxt, choiceLevel.text());
+        await overlay.until(`document.getElementById("lvl-card").hidden === false && ${text("#lvl-title")} === "Level 14"`, "the next level-up opens the card for the PoB2 build", 10_000);
+        expectEqual("an Attribute pick names the PoB2 build's chosen attribute", await overlay.evaluate(text("#lvl-next")), "Attribute: Dexterity");
+        expectEqual("the PoB2 card starts from the last allocation", await overlay.evaluate(text("#lvl-last")), "Armour");
+        if (ctx.shots) {
+          await sleep(LEVEL_CARD_SETTLE_MS);
+          await overlay.screenshot(path.join(ctx.shots, "overlay-level-card-choice.png"));
+        }
+        await pickBuild(BUILD_NAME);
         expectEqual("overlay page problems", overlay.problems, []);
       } finally {
         overlay.detach();
@@ -1433,9 +1456,9 @@ async function appLane(ctx) {
       await app.evaluate(click("#build-btn"));
       await app.until(`document.getElementById("builds").open`, "builds dialog opens for ZIP upload");
       const uiZipB64 = makeZip([
-        { name: "lvl 1-12 - Zip Demo.build", data: buildPlannerJson("lvl 1-12 - Zip Demo"), compress: false },
-        { name: "lvl 13-13 - Zip Demo.build", data: buildPlannerJson("lvl 13-13 - Zip Demo"), compress: true },
-        { name: "lvl 14-30 - Zip Demo.build", data: buildPlannerJson("lvl 14-30 - Zip Demo"), compress: true },
+        { name: "lvl 1-13 - Zip Demo.build", data: buildPlannerJson("lvl 1-13 - Zip Demo"), compress: false },
+        { name: "lvl 14-14 - Zip Demo.build", data: buildPlannerJson("lvl 14-14 - Zip Demo"), compress: true },
+        { name: "lvl 15-30 - Zip Demo.build", data: buildPlannerJson("lvl 15-30 - Zip Demo"), compress: true },
       ]).toString("base64");
       await app.evaluate(`(() => {
         const bin = atob(${js(uiZipB64)});
@@ -1448,12 +1471,12 @@ async function appLane(ctx) {
         input.dispatchEvent(new Event("change", { bubbles: true }));
         return true;
       })()`);
-      await app.until(`!document.getElementById("builds").open && ${text("#build-btn-name")} === "lvl 13-13 - Zip Demo"`, "ZIP upload auto-selects level 13-13 variant");
+      await app.until(`!document.getElementById("builds").open && ${text("#build-btn-name")} === "lvl 14-14 - Zip Demo"`, "ZIP upload auto-selects level 14-14 variant");
 
       const lvlStep = logWriter();
-      lvlStep.at(Date.now() + 4000, `: ${CHARACTER} (${CLASS}) is now level 14`);
+      lvlStep.at(Date.now() + 4000, `: ${CHARACTER} (${CLASS}) is now level 15`);
       fs.appendFileSync(fx.clientTxt, lvlStep.text());
-      await app.until(`${text("#build-btn-name")} === "lvl 14-30 - Zip Demo"`, "leveling up auto-advances to sibling lvl 14-30 variant", 8000);
+      await app.until(`${text("#build-btn-name")} === "lvl 15-30 - Zip Demo"`, "leveling up auto-advances to sibling lvl 15-30 variant", 8000);
 
       await app.evaluate(click("#build-btn"));
       await app.until(`${count("#builds-list li")} === 9`, "local, Maxroll, pobb.in, poe.ninja, and all three ZIP variants appear");

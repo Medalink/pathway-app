@@ -461,9 +461,19 @@ pub struct ActiveBuild {
     #[serde(default)]
     pub passive_plan_cap: u8,
     #[serde(default)]
+    pub passive_attributes: BTreeMap<u32, PassiveAttribute>,
+    #[serde(default)]
     pub vendor_regexes: Vec<VendorRegex>,
     #[serde(default)]
     pub loot_filters: Vec<LootFilterRef>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PassiveAttribute {
+    Strength,
+    Dexterity,
+    Intelligence,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
