@@ -2429,10 +2429,16 @@ function bindSettings() {
     ...snap.settings.upload,
     groups: { ...snap.settings.upload.groups },
   });
-  const uploadWithInputServer = () => ({
-    ...uploadSaved(),
-    server: $("sy-server").value.trim(),
-  });
+  let uploadQueue = Promise.resolve();
+  const saveUpload = (edit) => {
+    const run = uploadQueue.then(async () => {
+      const next = await call("set_settings", { patch: { upload: edit(uploadSaved()) } });
+      if (next) applySnapshot(next);
+      else renderSettings();
+    });
+    uploadQueue = run.catch(() => {});
+    return run;
+  };
 
   $("st-discover").addEventListener("click", async () => {
     const found = await call("discover_paths");
@@ -2482,30 +2488,24 @@ function bindSettings() {
     toast("Local progress reset", { tone: "success" });
   });
 
-  $("sy-enabled").addEventListener("change", async (event) => {
+  $("sy-enabled").addEventListener("change", (event) => {
     const wanted = event.target.checked;
+    const server = $("sy-server").value.trim();
     dirtyInputs.delete("sy-server");
-    const next = await call("set_settings", { patch: { upload: { ...uploadWithInputServer(), enabled: wanted } } });
-    if (next) applySnapshot(next);
-    else event.target.checked = !wanted;
+    return saveUpload((upload) => ({ ...upload, server, enabled: wanted }));
   });
-  $("sy-server").addEventListener("change", async (event) => {
+  $("sy-server").addEventListener("change", (event) => {
+    const server = event.target.value.trim();
     dirtyInputs.delete("sy-server");
-    const next = await call("set_settings", { patch: { upload: { ...uploadSaved(), server: event.target.value.trim() } } });
-    if (next) applySnapshot(next);
-    else renderSettings();
+    return saveUpload((upload) => ({ ...upload, server }));
   });
   $("sy-groups").append(...GROUPS.map(([key, label]) => h("label", { class: "sd-check" }, h("input", {
     type: "checkbox",
     role: "switch",
     dataset: { group: key },
-    onchange: async (event) => {
+    onchange: (event) => {
       const wanted = event.target.checked;
-      const next = uploadSaved();
-      next.groups[key] = wanted;
-      const saved = await call("set_settings", { patch: { upload: next } });
-      if (saved) applySnapshot(saved);
-      else event.target.checked = !wanted;
+      return saveUpload((upload) => ({ ...upload, groups: { ...upload.groups, [key]: wanted } }));
     },
   }), label)));
 
