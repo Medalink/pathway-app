@@ -486,7 +486,7 @@ async function cliLane(ctx) {
     expectEqual("/deaths syncs confirmed deaths", synced.run.deaths, 3);
   });
 
-  await check("cli: `wayofexile import-build` imports PoB2 share codes, Maxroll planner JSON, multi-variant ZIPs, extracts vendor regexes and filters, and rejects bad inputs", () => {
+  await check("cli: `wayofexile import-build` imports PoB2 share codes, Maxroll planner JSON, multi-variant ZIPs, GGG Build Planner files with attribute picks, extracts vendor regexes and filters, and rejects bad inputs", () => {
     const importOut = path.join(ctx.root, "cli-import");
     fs.mkdirSync(importOut, { recursive: true });
     const pobWithNotes = pobXmlWithAscendancy("Blood Mage").replace(
@@ -506,6 +506,7 @@ async function cliLane(ctx) {
     expectEqual("extracted PoB2 vendor regex", pobSnap.activeBuild.vendorRegexes[0]?.pattern, "\"movement speed|fire skills|grenade|maximum life\"");
     expectEqual("extracted PoB2 vendor source", pobSnap.activeBuild.vendorRegexes[0]?.source, "notes");
     expectEqual("extracted PoB2 loot filter", pobSnap.activeBuild.lootFilters[0]?.url, "https://www.filterblade.xyz/?game=Poe2&demo=notes");
+    expectEqual("PoB2 AttributeOverride picks", pobSnap.activeBuild.passiveAttributes, { 23570: "dexterity" });
 
     const pobSecond = pobXmlWithAscendancy("Blood Mage").replace(
       "</PathOfBuilding2>",
@@ -540,6 +541,26 @@ async function cliLane(ctx) {
     const zipRes = JSON.parse(zipRun.out);
     expectEqual("imported ZIP variant count", zipRes.builds.length, 2);
     expectEqual("imported ZIP first variant selected", zipRes.build.name, "lvl 1-14 - Flameblast");
+
+    const gggBuildPath = path.join(ctx.root, "Titan Attributes.build");
+    fs.writeFileSync(gggBuildPath, JSON.stringify({
+      name: "Titan Attributes",
+      ascendancy: "Warrior1",
+      passives: [
+        "melee17",
+        { id: "strength17", additional_text: "<m>{<red>{Strength +5 is recommended}}" },
+        { id: "strength19", additional_text: "<m>{<blue>{Intelligence +5 is recommended}}" },
+        { id: "melee18", level_interval: 12 },
+      ],
+      skills: [{ id: "Metadata/Items/Gems/SkillGemEarthquake", level_interval: 4, support_skills: ["Metadata/Items/Gems/SupportGemFastForward"] }],
+    }));
+    const gggRun = runCli(cli, ["import-build", "--out", importOut, "--file", gggBuildPath]);
+    expectEqual(`import GGG-shaped .build exit code (stderr ${gggRun.err.trim()})`, gggRun.code, 0);
+    const gggRes = JSON.parse(gggRun.out);
+    expectEqual("plain-string and object passives both count", gggRes.build.passiveCount, 4);
+    expectEqual("a skill with a single-number level_interval and string supports loads", gggRes.build.skillCount, 1);
+    const gggSnap = JSON.parse(runCli(cli, ["status", "--out", importOut]).out);
+    expectEqual("Build Planner additional_text attribute picks", gggSnap.activeBuild.passiveAttributes, { 38323: "strength", 27373: "intelligence" });
 
     const mobalytics = runCli(cli, ["import-build", "--out", importOut], "https://mobalytics.gg/poe-2/builds/fubgun-flameblast-oil-grenade");
     expectEqual("mobalytics URL exits 1", mobalytics.code, 1);

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use roxmltree::{Document, Node};
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 use crate::error::{Error, Result};
@@ -22,6 +22,7 @@ const MAX_WALK_DEPTH: u8 = 2;
 const MAX_PASSIVE_PLAN_LEVEL: u8 = 80;
 const ASCENDANCY_POINT_LEVELS: [u8; 8] = [20, 20, 30, 30, 45, 45, 60, 60];
 const BUILD_PLANNER_FOLDER: &str = "BuildPlanner";
+const GENERIC_ATTRIBUTE_NAME: &str = "Attribute";
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
@@ -31,7 +32,9 @@ struct RawBuild {
     ascendancy: Option<String>,
     name: Option<String>,
     inventory_slots: Vec<RawSlot>,
+    #[serde(deserialize_with = "id_or_object")]
     passives: Vec<RawPassive>,
+    #[serde(deserialize_with = "id_or_object")]
     skills: Vec<RawSkill>,
 }
 
@@ -40,6 +43,7 @@ struct RawBuild {
 struct RawSlot {
     additional_text: Option<String>,
     inventory_id: Option<String>,
+    #[serde(deserialize_with = "one_or_many")]
     level_interval: Vec<u32>,
     unique_name: Option<String>,
 }
@@ -48,13 +52,16 @@ struct RawSlot {
 #[serde(default)]
 struct RawPassive {
     id: String,
+    additional_text: Option<Value>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct RawSkill {
     id: String,
+    #[serde(deserialize_with = "one_or_many")]
     level_interval: Vec<u32>,
+    #[serde(deserialize_with = "id_or_object")]
     support_skills: Vec<RawSupport>,
 }
 
@@ -62,6 +69,84 @@ struct RawSkill {
 #[serde(default)]
 struct RawSupport {
     id: String,
+}
+
+impl From<String> for RawPassive {
+    fn from(id: String) -> Self {
+        Self {
+            id,
+            ..Self::default()
+        }
+    }
+}
+
+impl From<String> for RawSkill {
+    fn from(id: String) -> Self {
+        Self {
+            id,
+            ..Self::default()
+        }
+    }
+}
+
+impl From<String> for RawSupport {
+    fn from(id: String) -> Self {
+        Self { id }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, expecting = "an id string or an object with an id")]
+enum IdOrObject<T> {
+    Id(String),
+    Object(T),
+}
+
+fn id_or_object<'de, D, T>(deserializer: D) -> std::result::Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de> + From<String>,
+{
+    Ok(Vec::<IdOrObject<T>>::deserialize(deserializer)?
+        .into_iter()
+        .map(|entry| match entry {
+            IdOrObject::Id(id) => T::from(id),
+            IdOrObject::Object(value) => value,
+        })
+        .collect())
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, expecting = "a level number or a list of level numbers")]
+enum OneOrMany {
+    One(u32),
+    Many(Vec<u32>),
+}
+
+fn one_or_many<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Vec<u32>, D::Error> {
+    Ok(match OneOrMany::deserialize(deserializer)? {
+        OneOrMany::One(level) => vec![level],
+        OneOrMany::Many(levels) => levels,
+    })
+}
+
+fn attribute_named(text: &str) -> Option<PassiveAttribute> {
+    let mut found = None;
+    for word in text.split(|ch: char| !ch.is_ascii_alphabetic()) {
+        let choice = match word.to_ascii_lowercase().as_str() {
+            "strength" | "str" => PassiveAttribute::Strength,
+            "dexterity" | "dex" => PassiveAttribute::Dexterity,
+            "intelligence" | "int" => PassiveAttribute::Intelligence,
+            _ => continue,
+        };
+        if found.is_some_and(|seen| seen != choice) {
+            return None;
+        }
+        found = Some(choice);
+    }
+    found
 }
 
 struct ItemDraft {
@@ -605,6 +690,23 @@ pub fn load_planner_text(
         .filter(|passive| !passive.id.is_empty() && seen.insert(passive.id.clone()))
         .map(|passive| passive.id.clone())
         .collect();
+    let mut passive_attributes = BTreeMap::new();
+    for passive in &raw.passives {
+        let Some(node) = game.passives.get(&passive.id) else {
+            continue;
+        };
+        if node.name != GENERIC_ATTRIBUTE_NAME {
+            continue;
+        }
+        if let Some(choice) = passive
+            .additional_text
+            .as_ref()
+            .and_then(Value::as_str)
+            .and_then(attribute_named)
+        {
+            passive_attributes.entry(node.graph_id).or_insert(choice);
+        }
+    }
     let mut seen_graphs = HashSet::new();
     let passive_graph_ids: Vec<u32> = passive_ids
         .iter()
@@ -661,7 +763,7 @@ pub fn load_planner_text(
             steps,
             passive_graph_ids,
             passive_plan_cap: MAX_PASSIVE_PLAN_LEVEL,
-            passive_attributes: BTreeMap::new(),
+            passive_attributes,
             vendor_regexes,
             loot_filters: Vec::new(),
         },
