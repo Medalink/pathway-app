@@ -151,6 +151,7 @@ fn main() {
             commands::upload_link_code,
             commands::upload_unlink,
             commands::get_passive_tree,
+            commands::read_tree_sheet,
             commands::toggle_passive_node,
             commands::clear_manual_passives,
             commands::link_poeninja_character,

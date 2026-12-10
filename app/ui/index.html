@@ -283,6 +283,7 @@
       </div>
       <div class="tr-stage">
         <canvas class="tr-canvas" id="tr-canvas" role="img" aria-label="Passive tree map"></canvas>
+        <canvas class="tr-labels" id="tr-labels" aria-hidden="true"></canvas>
         <div class="tr-hover" id="tr-hover" hidden></div>
         <div class="tr-legend" aria-label="Passive node key">
           <span class="tr-leg"><i data-k="alloc"></i>Allocated</span>
@@ -421,6 +422,7 @@
               <label class="sd-check"><input type="checkbox" role="switch" id="ov-vendor-town"> Show vendor regex only in town</label>
               <label class="sd-check"><input type="checkbox" role="switch" id="ov-vendor-autocopy"> Auto-copy vendor regex when entering town</label>
               <label class="sd-check"><input type="checkbox" role="switch" id="ov-item-toast"> Show Ctrl+C item grade popup when Item widget is off</label>
+              <label class="sd-check"><input type="checkbox" role="switch" id="ov-levelup-card"> Show the next passive on the tree when you level up</label>
               <div class="sd-field">
                 <label class="sd-field-label" for="ov-opacity">Background opacity <output id="ov-opacity-out" for="ov-opacity">40%</output></label>
                 <input type="range" id="ov-opacity" min="0" max="100" step="1" value="40">

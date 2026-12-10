@@ -23,7 +23,7 @@ const CORE_CACHE_FILES: [&str; 6] = [
     "skills.webp",
     "skills.json",
     "tree-index.json",
-    "tree-graph.json",
+    tree::TREE_DATA_FILE,
     "trade-static.json",
     "trade-items.json",
 ];
@@ -145,8 +145,8 @@ fn keep_json(bytes: &[u8]) -> Option<Vec<u8>> {
 
 fn ensure_tree_data(ctx: &Ctx<'_>, force: bool, sync: &mut SyncState) -> Step<()> {
     let index_path = ctx.ggg().join("tree-index.json");
-    let graph_path = ctx.ggg().join("tree-graph.json");
-    if !force && index_path.is_file() && graph_path.is_file() {
+    let data_path = ctx.ggg().join(tree::TREE_DATA_FILE);
+    if !force && index_path.is_file() && data_path.is_file() {
         return Ok(());
     }
     let url = format!("{}/data.json", ctx.net.tree);
@@ -158,7 +158,7 @@ fn ensure_tree_data(ctx: &Ctx<'_>, force: bool, sync: &mut SyncState) -> Step<()
         }
         Err(halt) => return Err(halt),
     };
-    let Some((index, graph)) = tree::build_index_and_graph(&reply.body) else {
+    let Some(index) = tree::build_index(&reply.body) else {
         sync.all_ok = false;
         return Ok(());
     };
@@ -166,18 +166,14 @@ fn ensure_tree_data(ctx: &Ctx<'_>, force: bool, sync: &mut SyncState) -> Step<()
         sync.all_ok = false;
         return Ok(());
     };
-    let Ok(graph_bytes) = serde_json::to_vec(&graph) else {
-        sync.all_ok = false;
-        return Ok(());
-    };
-    if store::write_atomic(&index_path, &index_bytes).is_err()
-        || store::write_atomic(&graph_path, &graph_bytes).is_err()
+    if store::write_atomic(&data_path, &reply.body).is_err()
+        || store::write_atomic(&index_path, &index_bytes).is_err()
     {
         sync.all_ok = false;
         return Ok(());
     }
+    let _ = std::fs::remove_file(ctx.ggg().join("tree-graph.json"));
     sync.changed = true;
-    ctx.announce(&json!({ "kind": "tree-graph" }));
     Ok(())
 }
 
@@ -244,39 +240,13 @@ fn patch_stale(ctx: &Ctx<'_>) -> Option<String> {
     }
 }
 
-fn prune_other_backgrounds(ctx: &Ctx<'_>, keep_stem: Option<&str>) {
-    let Ok(entries) = std::fs::read_dir(ctx.ggg()) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else {
-            continue;
-        };
-        if !name.starts_with("background-") {
-            continue;
-        }
-        let matches_keep = keep_stem
-            .is_some_and(|stem| name == format!("{stem}.webp") || name == format!("{stem}.json"));
-        if !matches_keep {
-            let _ = std::fs::remove_file(entry.path());
-        }
-    }
-}
-
-fn ensure_tree(
-    ctx: &Ctx<'_>,
-    active: Option<&ActiveBuild>,
-    force: bool,
-    sync: &mut SyncState,
-) -> Step<Option<String>> {
+fn ensure_sheet(ctx: &Ctx<'_>, stem: &str, force: bool, sync: &mut SyncState) -> Step<()> {
     let base = &ctx.net.tree;
-    let before = sync.changed;
     sync.ensure(
         ctx,
         &CacheFile {
-            name: "skills.webp",
-            url: format!("{base}/assets/skills.webp"),
+            name: &format!("{stem}.webp"),
+            url: format!("{base}/assets/{stem}.webp"),
             cap: IMAGE_CAP,
             timeout: REQUEST_TIMEOUT,
             convert: keep_image,
@@ -286,52 +256,32 @@ fn ensure_tree(
     sync.ensure(
         ctx,
         &CacheFile {
-            name: "skills.json",
-            url: format!("{base}/assets/skills.json"),
+            name: &format!("{stem}.json"),
+            url: format!("{base}/assets/{stem}.json"),
             cap: JSON_CAP,
             timeout: REQUEST_TIMEOUT,
             convert: keep_json,
         },
         force,
-    )?;
+    )
+}
+
+fn ensure_tree(ctx: &Ctx<'_>, force: bool, sync: &mut SyncState) -> Step<()> {
+    ensure_sheet(ctx, tree::SKILLS_SHEET, force, sync)?;
     ensure_tree_data(ctx, force, sync)?;
-    if sync.changed != before {
+    if sync.changed {
         tree::invalidate_tree();
     }
-    let sheet = active
-        .and_then(|build| tree::ascendancy_sheet(&ctx.art_dir, &build.ascendancy))
-        .filter(|found| safe_name(&found.sheet_base));
-    if let Some(sheet) = &sheet {
-        let stem = &sheet.sheet_base;
-        let mut sheet_sync = SyncState::new();
-        sheet_sync.ensure(
-            ctx,
-            &CacheFile {
-                name: &format!("{stem}.webp"),
-                url: format!("{base}/assets/{stem}.webp"),
-                cap: IMAGE_CAP,
-                timeout: REQUEST_TIMEOUT,
-                convert: keep_image,
-            },
-            force,
-        )?;
-        sheet_sync.ensure(
-            ctx,
-            &CacheFile {
-                name: &format!("{stem}.json"),
-                url: format!("{base}/assets/{stem}.json"),
-                cap: JSON_CAP,
-                timeout: REQUEST_TIMEOUT,
-                convert: keep_json,
-            },
-            force,
-        )?;
-        if sheet_sync.changed {
-            sync.changed = true;
-            tree::invalidate_tree();
+    for stem in tree::tree_sheet_stems(&ctx.art_dir) {
+        if stem == tree::SKILLS_SHEET || !safe_name(&stem) {
+            continue;
         }
+        ensure_sheet(ctx, &stem, force, sync)?;
     }
-    Ok(sheet.map(|found| found.sheet_base))
+    if sync.changed {
+        tree::invalidate_tree();
+    }
+    Ok(())
 }
 
 fn ensure_trade(ctx: &Ctx<'_>, force: bool, sync: &mut SyncState) -> Step<()> {
@@ -541,8 +491,8 @@ fn phases(ctx: &Ctx<'_>, active: Option<&ActiveBuild>, changed: &mut bool) -> St
     let pending_patch = patch_stale(ctx);
     let force = pending_patch.is_some();
     let mut tree_sync = SyncState::new();
-    let active_sheet = ensure_tree(ctx, active, force, &mut tree_sync)?;
-    if tree_sync.changed {
+    ensure_tree(ctx, force, &mut tree_sync)?;
+    if tree_sync.changed && tree::tree_ready(&ctx.art_dir) {
         ctx.announce(&json!({ "kind": "tree" }));
         let _ = state::publish(ctx.app);
     }
@@ -551,7 +501,6 @@ fn phases(ctx: &Ctx<'_>, active: Option<&ActiveBuild>, changed: &mut bool) -> St
     if let Some(patch) = pending_patch.filter(|_| tree_sync.all_ok && trade_sync.all_ok) {
         let ggg = ctx.ggg();
         if CORE_CACHE_FILES.iter().all(|name| ggg.join(name).is_file()) {
-            prune_other_backgrounds(ctx, active_sheet.as_deref());
             let _ = store::write_atomic(&ggg.join("patch.txt"), patch.as_bytes());
         }
     }

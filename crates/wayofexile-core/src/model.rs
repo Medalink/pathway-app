@@ -667,6 +667,7 @@ pub struct OverlayConfig {
     pub auto_copy_vendor_in_town: bool,
     pub auto_hide_unfocused: bool,
     pub transient_item_toast: bool,
+    pub level_up_passive_card: bool,
     pub hotkeys: OverlayHotkeys,
     pub widgets: BTreeMap<String, WidgetPlacement>,
 }
@@ -708,6 +709,7 @@ impl Default for OverlayConfig {
             auto_copy_vendor_in_town: false,
             auto_hide_unfocused: true,
             transient_item_toast: true,
+            level_up_passive_card: true,
             hotkeys: OverlayHotkeys::default(),
             widgets,
         }

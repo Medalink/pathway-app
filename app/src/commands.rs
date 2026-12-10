@@ -1,5 +1,6 @@
 use fleet_updater::Track;
 use serde::Serialize;
+use tauri::ipc::Response;
 use tauri::{AppHandle, Emitter, Manager, State};
 use wayofexile_core::game_data::GameDataView;
 use wayofexile_core::model::{
@@ -426,13 +427,19 @@ pub struct WriteFilterResult {
 }
 
 #[tauri::command(async)]
-pub fn get_passive_tree(app: AppHandle) -> Option<art::TreeGraph> {
+pub fn get_passive_tree(app: AppHandle) -> Response {
     let art_dir = app.state::<Workspace>().paths().art_dir();
-    let loaded = art::load_graph(&art_dir).map(|graph| (*graph).clone());
-    if loaded.is_none() {
+    let payload = art::tree_payload(&art_dir);
+    if payload.is_none() || !art::tree_complete(&art_dir) {
         art::trigger();
     }
-    loaded
+    Response::new(payload.unwrap_or_else(|| b"null".to_vec()))
+}
+
+#[tauri::command(async)]
+pub fn read_tree_sheet(app: AppHandle, sheet: String) -> Response {
+    let art_dir = app.state::<Workspace>().paths().art_dir();
+    Response::new(art::tree_sheet_image(&art_dir, &sheet).unwrap_or_default())
 }
 
 #[tauri::command(async)]

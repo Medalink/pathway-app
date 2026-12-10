@@ -155,6 +155,7 @@ Each actor owns its own file (no mixed writes):
     "autoCopyVendorInTown": false,
     "autoHideUnfocused": true,
     "transientItemToast": true,
+    "levelUpPassiveCard": true,
     "hotkeys": { "toggleOverlay": null, "toggleEdit": null, "copyVendor": null },
     "widgets": {
       "where": { "enabled": true, "x": 2, "y": 3 },
@@ -252,7 +253,8 @@ Each actor owns its own file (no mixed writes):
 - `upload_sync_now() -> Result<UploadStatusView, String>` (uploads privacy-filtered `UploadPayload` `{ schemaVersion, appVersion, groups, character, sessions?, areas?, levels?, deaths?, rewards?, build? }` via `POST /api/v1/upload/sync`; switches off any groups returned in `refused` locally without modifying `enabled` or `server`; background auto-sync enforces a 30s minimum interval, exponential backoff on failure/429, and pauses on HTTP 401 until a manual check/sync)
 - `upload_link_code() -> Result<UploadStatusView, String>` (requests a one-time link code via `POST /api/v1/installs/link-code`)
 - `upload_unlink() -> Result<UploadStatusView, String>` (unlinks this install via `DELETE /api/v1/installs/me/link`)
-- `get_passive_tree() -> Option<TreeGraph>` (returns cached official GGG PoE2 passive tree coordinates, stats, and edges from `<data>/art/ggg/tree-graph.json`, queueing a download if missing)
+- `get_passive_tree() -> ArrayBuffer` (raw JSON `{ data, sheets }`: GGG's official PoE2 `data.json` cached at `<data>/art/ggg/tree-data.json` plus the frame JSON of every cached tree sheet keyed by stem; a download is queued whenever the tree data or any tree sheet is missing, and the body is `null` until the data and the `skills`, `skills-disabled`, `frame` and `line` sheets are cached)
+- `read_tree_sheet(sheet: String) -> ArrayBuffer` (raw WebP bytes of one cached tree sheet such as `skills`, `frame`, `line`, or `background-ranger`; empty when the sheet is unknown or not cached)
 - `toggle_passive_node(graph_id: u32, allocated: bool) -> AppSnapshot` (sets a manual passive allocation override for the active character)
 - `clear_manual_passives() -> AppSnapshot` (clears manual passive allocation overrides for the active character)
 - `link_poeninja_character(url: String) -> AppSnapshot` (links a `poe.ninja` PoE2 character URL for the active character, crawls its live PoB2 XML, grades equipped gear against the active build, and auto-ticks allocated passives)
@@ -269,4 +271,4 @@ Each actor owns its own file (no mixed writes):
 - `wayofexile:item-graded`: emits `ItemGrade` whenever clipboard grading parses a valid PoE2 item.
 - `wayofexile:updater`: emits `UpdaterStatus` whenever update check/install status changes.
 - `wayofexile:upload`: emits `UploadStatusView` whenever opt-in website sync status or activity changes.
-- `wayofexile:art-ready`: emits `{ kind: "tree" | "tree-graph" | "item", key?: String }` whenever cached official GGG sprite sheets, passive tree graph data, or `web.poecdn.com` icons finish downloading.
+- `wayofexile:art-ready`: emits `{ kind: "tree" | "item", key?: String }`. `tree` fires once a sweep has changed the cached official GGG passive tree and the data plus the `skills`, `skills-disabled`, `frame` and `line` sheets are cached; `item` fires per `web.poecdn.com` icon.

@@ -1,3 +1,5 @@
+import { buildTreeModel, TREE_SHEETS } from "../app/ui/tree-model.js";
+
 const TREE_BASE = "https://raw.githubusercontent.com/grindinggear/poe2-skilltree-export/main";
 const TRADE_BASE = "https://www.pathofexile.com";
 const CDN_BASE = "https://web.poecdn.com";
@@ -124,6 +126,48 @@ async function main() {
       const webp = new Uint8Array(await webpResp.arrayBuffer());
       expectTrue(`${stem}.webp is valid WebP under 4 MB (${webp.length} bytes)`, isWebp(webp) && webp.length <= IMAGE_CAP);
     }
+  });
+
+  await check("ggg tree: every drawn node, connector, and ascendancy resolves official art and geometry in the renderer model", async () => {
+    expectTrue("treeData loaded", Boolean(treeData));
+    expectTrue("edges is an array", Array.isArray(treeData.edges));
+    const stems = [...TREE_SHEETS, ...treeData.classes.filter((entry) => entry.ascendancies?.length).map((entry) => `background-${entry.name.toLowerCase()}`)];
+    const sheets = {};
+    for (const stem of stems) {
+      sheets[stem] = await (await fetchOk(`${TREE_BASE}/assets/${stem}.json`)).json();
+      expectTrue(`${stem}.json declares a numeric meta.scale`, Number.parseFloat(sheets[stem]?.meta?.scale) > 0);
+      const webp = new Uint8Array(await (await fetchOk(`${TREE_BASE}/assets/${stem}.webp`)).arrayBuffer());
+      expectTrue(`${stem}.webp is valid WebP under 4 MB (${webp.length} bytes)`, isWebp(webp) && webp.length <= IMAGE_CAP);
+    }
+    const model = buildTreeModel(treeData, sheets);
+    const drawn = model.nodes.filter((node) => !node.hidden && node.kind !== "classStart");
+    const noFrame = drawn.filter((node) => !node.frames || node.frames.some((frame) => !frame));
+    expectTrue(`drawn nodes without all three frames: ${noFrame.slice(0, 5).map((node) => `${node.skill} ${node.name}`).join(", ")}`, noFrame.length === 0);
+    const noIcon = drawn.filter((node) => ["normal", "notable", "keystone"].includes(node.kind) && !node.icon);
+    expectTrue(`drawn nodes without active and inactive icons: ${noIcon.slice(0, 5).map((node) => `${node.skill} ${node.name}`).join(", ")}`, noIcon.length === 0);
+    const noEffect = model.effects.filter((node) => !node.effect[0] || !node.effect[1]);
+    expectTrue(`group effects without art: ${noEffect.length}`, noEffect.length === 0);
+    expectTrue(`expected >= 4000 drawn connectors, saw ${model.edges.length}`, model.edges.length >= 4000);
+    const arcs = model.edges.filter((edge) => edge.arc);
+    expectTrue(`expected >= 1000 orbit arcs, saw ${arcs.length}`, arcs.length >= 1000);
+    const skewed = arcs.filter((edge) => {
+      const a = model.nodes[edge.a];
+      const b = model.nodes[edge.b];
+      return Math.abs(Math.hypot(a.x - edge.arc.cx, a.y - edge.arc.cy) - Math.hypot(b.x - edge.arc.cx, b.y - edge.arc.cy)) > 1;
+    });
+    expectTrue(`arcs whose ends sit on different radii: ${skewed.length}`, skewed.length === 0);
+    expectTrue("line connector art for all three states", model.lines.every(Boolean));
+    expectTrue("centre circle art present", model.centerCircle.every(Boolean));
+    expectTrue("background tile present", Boolean(model.backgroundTile));
+    const missingArt = model.ascendancyArt.filter((art) => !model.sheets.get(art.sheet)?.frames.get(art.key));
+    expectTrue(`expected >= 20 placed ascendancies, saw ${model.ascendancyArt.length}`, model.ascendancyArt.length >= 20);
+    expectTrue(`ascendancies without art: ${missingArt.map((art) => art.ascendancy).join(", ")}`, missingArt.length === 0);
+    expectTrue("every class with ascendancies has a start node", treeData.classes.every((entry, index) => !entry.ascendancies?.length || model.startByClass.has(index)));
+    const listed = treeData.classes.flatMap((entry) => (entry.ascendancies ?? []).map((asc, slot) => asc && { id: asc.id, key: `class${entry.name}:Class${slot + 1}` }).filter(Boolean));
+    const misplaced = listed.filter((asc) => model.ascendancyArt.find((art) => art.ascendancy === asc.id)?.key !== asc.key);
+    expectTrue(`ascendancies not placed with the art of their raw array slot: ${misplaced.map((asc) => asc.id).join(", ")}`, misplaced.length === 0);
+    const missingVariant = treeData.classes.flatMap((entry) => entry.ascendancies ?? []).filter((asc) => asc?.overridePairs && !Array.isArray(asc.overridePairs) && Object.keys(asc.overridePairs).length && model.variants.get(asc.id)?.swaps.size !== Object.keys(asc.overridePairs).length);
+    expectTrue(`alternate ascendancies whose override nodes do not all resolve: ${missingVariant.map((asc) => asc.id).join(", ")}`, missingVariant.length === 0);
   });
 
   await check("ggg trade2: static catalog returns signed /gen/image/ paths", async () => {

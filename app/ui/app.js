@@ -182,9 +182,8 @@ function onArtReady(event) {
   if (event?.kind === "item" && event.key) {
     artCache.delete(event.key);
     for (const tile of document.querySelectorAll(`.jx-noart[data-art-key="${CSS.escape(event.key)}"]`)) fillTile(tile);
-  } else if (event?.kind === "tree-graph") {
-    treeCtrl.onTreeReady();
   } else if (event?.kind === "tree") {
+    treeCtrl.onTreeReady();
     for (const key of [...artCache.keys()]) if (key.startsWith("pas-") || key.startsWith("asc-")) artCache.delete(key);
     sheetCache.clear();
     for (const tile of document.querySelectorAll('.jx-noart[data-art-key^="pas-"], .jx-noart[data-art-key^="asc-"]')) fillTile(tile);
@@ -1328,6 +1327,7 @@ function buildOverlayView() {
   $("ov-vendor-town").addEventListener("change", (event) => saveOverlay({ ...overlayState(), vendorTownOnly: event.target.checked }));
   $("ov-vendor-autocopy").addEventListener("change", (event) => saveOverlay({ ...overlayState(), autoCopyVendorInTown: event.target.checked }));
   $("ov-item-toast").addEventListener("change", (event) => saveOverlay({ ...overlayState(), transientItemToast: event.target.checked }));
+  $("ov-levelup-card").addEventListener("change", (event) => saveOverlay({ ...overlayState(), levelUpPassiveCard: event.target.checked }));
   let timer = 0;
   let pendingOverlayPatch = {};
   const scheduleOverlaySave = (patch) => {
@@ -1391,6 +1391,7 @@ function renderOverlay() {
   $("ov-vendor-town").checked = cfg.vendorTownOnly !== false;
   $("ov-vendor-autocopy").checked = Boolean(cfg.autoCopyVendorInTown);
   $("ov-item-toast").checked = cfg.transientItemToast !== false;
+  $("ov-levelup-card").checked = cfg.levelUpPassiveCard !== false;
   const hkErrors = snap.health?.hotkeyErrors ?? {};
   for (const spec of HOTKEY_SPECS) {
     const val = cfg.hotkeys?.[spec.id] ?? null;

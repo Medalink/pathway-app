@@ -11,6 +11,16 @@
 <body class="pw-overlay-window" data-edit="false">
   <div class="pw-hud" id="hud"></div>
   <div class="pw-ov-toast" id="ov-toast" role="status" aria-live="polite" hidden></div>
+  <section class="pw-lvl-card" id="lvl-card" aria-live="polite" hidden>
+    <div class="pw-lvl-head"><b id="lvl-title">Level up</b></div>
+    <canvas class="pw-lvl-tree" id="lvl-tree" aria-hidden="true"></canvas>
+    <div class="pw-lvl-steps">
+      <div class="pw-lvl-step"><span>Last taken</span><b id="lvl-last"></b></div>
+      <div class="pw-lvl-arrow" aria-hidden="true">&rarr;</div>
+      <div class="pw-lvl-step" data-next="true"><span>Take next</span><b id="lvl-next"></b></div>
+    </div>
+    <p class="pw-lvl-note" id="lvl-note" hidden></p>
+  </section>
   <div class="pw-editbar" id="edit-bar" hidden>
     <span>Edit Mode — Drag widgets ·</span>
     <button class="sd-btn sd-btn-sm" type="button" id="lock-btn">Lock HUD</button>

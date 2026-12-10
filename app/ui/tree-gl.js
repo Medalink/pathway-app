@@ -1,0 +1,925 @@
+import { drawnAscendancy, nodeView } from "./tree-model.js";
+
+const STATE_UNALLOCATED = 0;
+const STATE_PATH = 1;
+const STATE_ALLOCATED = 2;
+
+const SPRITE_FLOATS = 13;
+const EDGE_FLOATS = 24;
+const GLOW_FLOATS = 10;
+const MAX_CLASS_ART = 4;
+const CLASS_ART_MIN_PX = 96;
+const DIM_TINT = 0.28;
+
+const SPRITE_VS = `#version 300 es
+layout(location=0) in vec2 a_corner;
+layout(location=1) in vec2 a_center;
+layout(location=2) in vec2 a_size;
+layout(location=3) in vec4 a_uv;
+layout(location=4) in float a_rot;
+layout(location=5) in vec4 a_tint;
+uniform vec3 u_view;
+uniform vec2 u_res;
+out vec2 v_uv;
+out vec4 v_tint;
+void main() {
+  float c = cos(a_rot);
+  float s = sin(a_rot);
+  vec2 local = a_corner * a_size;
+  vec2 world = a_center + vec2(local.x * c - local.y * s, local.x * s + local.y * c);
+  vec2 px = (world - u_view.xy) * u_view.z;
+  gl_Position = vec4(px.x * 2.0 / u_res.x, -px.y * 2.0 / u_res.y, 0.0, 1.0);
+  v_uv = mix(a_uv.xy, a_uv.zw, a_corner + 0.5);
+  v_tint = a_tint;
+}`;
+
+const SPRITE_FS = `#version 300 es
+precision mediump float;
+uniform sampler2D u_tex;
+in vec2 v_uv;
+in vec4 v_tint;
+out vec4 o;
+void main() {
+  vec4 texel = texture(u_tex, v_uv);
+  o = vec4(texel.rgb * v_tint.rgb, texel.a) * v_tint.a;
+}`;
+
+const TILE_VS = `#version 300 es
+layout(location=0) in vec2 a_corner;
+uniform vec3 u_view;
+uniform vec2 u_res;
+out vec2 v_world;
+void main() {
+  vec2 clip = a_corner * 2.0;
+  v_world = u_view.xy + vec2(clip.x * u_res.x * 0.5, -clip.y * u_res.y * 0.5) / u_view.z;
+  gl_Position = vec4(clip, 0.0, 1.0);
+}`;
+
+const TILE_FS = `#version 300 es
+precision highp float;
+uniform sampler2D u_tex;
+uniform float u_tile;
+in vec2 v_world;
+out vec4 o;
+void main() {
+  o = texture(u_tex, v_world / u_tile);
+}`;
+
+const EDGE_VS = `#version 300 es
+layout(location=0) in vec2 a_corner;
+layout(location=1) in vec4 a_bounds;
+layout(location=2) in vec4 a_geo0;
+layout(location=3) in vec4 a_geo1;
+layout(location=4) in vec4 a_strip;
+layout(location=5) in vec4 a_glow;
+layout(location=6) in vec4 a_anim;
+uniform vec3 u_view;
+uniform vec2 u_res;
+uniform float u_width;
+uniform float u_pxWorld;
+out vec2 v_world;
+flat out vec4 v_geo0;
+flat out vec4 v_geo1;
+flat out vec4 v_strip;
+flat out vec4 v_glow;
+flat out vec4 v_anim;
+void main() {
+  float grow = max(0.0, 1.5 * u_pxWorld - 0.5 * u_width);
+  vec2 world = mix(a_bounds.xy - grow, a_bounds.zw + grow, a_corner + 0.5);
+  vec2 px = (world - u_view.xy) * u_view.z;
+  gl_Position = vec4(px.x * 2.0 / u_res.x, -px.y * 2.0 / u_res.y, 0.0, 1.0);
+  v_world = world;
+  v_geo0 = a_geo0;
+  v_geo1 = a_geo1;
+  v_strip = a_strip;
+  v_glow = a_glow;
+  v_anim = a_anim;
+}`;
+
+const EDGE_FS = `#version 300 es
+precision highp float;
+uniform sampler2D u_tex;
+uniform vec4 u_rects[3];
+uniform float u_width;
+uniform float u_stripLen;
+uniform float u_time;
+uniform float u_pxWorld;
+in vec2 v_world;
+flat in vec4 v_geo0;
+flat in vec4 v_geo1;
+flat in vec4 v_strip;
+flat in vec4 v_glow;
+flat in vec4 v_anim;
+out vec4 o;
+const float TAU = 6.28318530718;
+vec4 strip(int state, float along, float across) {
+  vec4 rect = u_rects[state];
+  vec2 uv = vec2(rect.x + fract(along / u_stripLen) * rect.z, rect.y + across * rect.w);
+  return texture(u_tex, uv);
+}
+void main() {
+  float along;
+  float across;
+  float len;
+  if (v_geo1.w < 0.5) {
+    vec2 a = v_geo0.xy;
+    vec2 d = v_geo0.zw - a;
+    len = length(d);
+    vec2 dir = d / len;
+    vec2 rel = v_world - a;
+    along = dot(rel, dir);
+    if (along < 0.0 || along > len) discard;
+    across = dot(rel, vec2(-dir.y, dir.x));
+  } else {
+    vec2 q = v_world - v_geo0.xy;
+    float r = v_geo0.z;
+    float relAngle = mod(atan(q.y, q.x) - v_geo0.w + 2.0 * TAU, TAU);
+    if (relAngle > v_geo1.x) discard;
+    along = relAngle * r;
+    len = v_geo1.x * r;
+    across = length(q) - r;
+  }
+  float width = max(u_width, 2.5 * u_pxWorld);
+  float v = across / width + 0.5;
+  if (v < 0.0 || v > 1.0) discard;
+  float f = clamp(along / len, 0.0, 1.0);
+  if (v_geo1.y < 0.0) f = 1.0 - f;
+  float progress = v_anim.y;
+  if (v_anim.z > 0.0) progress = clamp((u_time - v_anim.x) / v_anim.z, 0.0, 1.0);
+  bool lit = f <= progress && progress > 0.0;
+  int state = int(v_strip.x + 0.5);
+  if (lit) state = 2;
+  vec4 texel = strip(state, along, v);
+  float core = 1.0 - abs(v - 0.5) * 2.0;
+  vec3 rgb = texel.rgb * v_strip.y;
+  float alpha = texel.a * v_strip.y;
+  if (lit && v_glow.a > 0.0) {
+    float head = v_anim.z > 0.0 && progress < 1.0 ? exp(-pow((progress - f) * len / (width * 2.5), 2.0)) : 0.0;
+    float pulse = v_anim.w > 0.0 ? 0.75 + 0.25 * sin(u_time * 4.0 - f * 6.0) : 1.0;
+    float glow = core * core * v_glow.a * pulse + head * 1.4 * core;
+    rgb += v_glow.rgb * glow;
+    alpha = max(alpha, clamp(glow, 0.0, 1.0));
+  }
+  o = vec4(rgb, alpha);
+}`;
+
+const GLOW_VS = `#version 300 es
+layout(location=0) in vec2 a_corner;
+layout(location=1) in vec3 a_circle;
+layout(location=2) in vec4 a_color;
+layout(location=3) in vec3 a_timing;
+uniform vec3 u_view;
+uniform vec2 u_res;
+out vec2 v_local;
+flat out vec4 v_color;
+flat out vec3 v_timing;
+flat out float v_radius;
+void main() {
+  float extent = a_circle.z * 1.9;
+  vec2 world = a_circle.xy + a_corner * 2.0 * extent;
+  vec2 px = (world - u_view.xy) * u_view.z;
+  gl_Position = vec4(px.x * 2.0 / u_res.x, -px.y * 2.0 / u_res.y, 0.0, 1.0);
+  v_local = a_corner * 2.0 * extent;
+  v_color = a_color;
+  v_timing = a_timing;
+  v_radius = a_circle.z;
+}`;
+
+const GLOW_FS = `#version 300 es
+precision highp float;
+uniform float u_time;
+in vec2 v_local;
+flat in vec4 v_color;
+flat in vec3 v_timing;
+flat in float v_radius;
+out vec4 o;
+void main() {
+  float appear = v_timing.y > 0.0 ? clamp((u_time - v_timing.x) / v_timing.y, 0.0, 1.0) : 1.0;
+  if (appear <= 0.0) discard;
+  float d = length(v_local) / v_radius;
+  float ring = exp(-pow((d - 1.0) * 7.0, 2.0));
+  float halo = exp(-pow(max(d - 0.55, 0.0) * 2.2, 2.0)) * 0.55;
+  float pulse = v_timing.z > 0.0 ? 0.7 + 0.3 * sin((u_time - v_timing.x) * v_timing.z) : 1.0;
+  float burst = v_timing.y > 0.0 ? 1.0 + 1.2 * exp(-(u_time - v_timing.x - v_timing.y) * 3.0) * step(v_timing.x + v_timing.y, u_time) : 1.0;
+  float a = (ring + halo) * v_color.a * pulse * appear * burst;
+  o = vec4(v_color.rgb * a, a * 0.85);
+}`;
+
+function compile(gl, vs, fs) {
+  const program = gl.createProgram();
+  for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, src);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader) ?? "shader compile failed");
+    gl.attachShader(program, shader);
+  }
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) ?? "program link failed");
+  const uniforms = {};
+  const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < count; i += 1) {
+    const info = gl.getActiveUniform(program, i);
+    const name = info.name.replace(/\[0\]$/, "");
+    uniforms[name] = gl.getUniformLocation(program, info.name);
+  }
+  return { program, uniforms };
+}
+
+function instancedVao(gl, cornerBuffer, layout, stride) {
+  const vao = gl.createVertexArray();
+  const buffer = gl.createBuffer();
+  gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, cornerBuffer);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+  let offset = 0;
+  layout.forEach((size, i) => {
+    const loc = i + 1;
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, size, gl.FLOAT, false, stride * 4, offset * 4);
+    gl.vertexAttribDivisor(loc, 1);
+    offset += size;
+  });
+  gl.bindVertexArray(null);
+  return { vao, buffer, count: 0, capacity: 0 };
+}
+
+function upload(gl, target, data, count) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, target.buffer);
+  if (data.byteLength > target.capacity) {
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+    target.capacity = data.byteLength;
+  } else {
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
+  }
+  target.count = count;
+}
+
+function clamp(value, lo, hi) {
+  return Math.max(lo, Math.min(hi, value));
+}
+
+function hexColor(input, alpha = 1) {
+  if (Array.isArray(input)) return [input[0], input[1], input[2], input[3] ?? alpha];
+  const hex = String(input ?? "#ffd27a").replace("#", "");
+  const full = hex.length === 3 ? hex.split("").map((c) => c + c).join("") : hex;
+  const n = Number.parseInt(full, 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255, alpha];
+}
+
+export function createTreeRenderer(canvas, model, { loadSheet, onRestore, minZoom = 0.004, maxZoom = 3 } = {}) {
+  const gl = canvas.getContext("webgl2", { antialias: true, premultipliedAlpha: true, alpha: true });
+  if (!gl) throw new Error("WebGL2 is unavailable");
+
+  const corner = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, corner);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-0.5, -0.5, 0.5, -0.5, -0.5, 0.5, 0.5, 0.5]), gl.STATIC_DRAW);
+
+  const spriteProgram = compile(gl, SPRITE_VS, SPRITE_FS);
+  const tileProgram = compile(gl, TILE_VS, TILE_FS);
+  const edgeProgram = compile(gl, EDGE_VS, EDGE_FS);
+  const glowProgram = compile(gl, GLOW_VS, GLOW_FS);
+  const edgeVao = instancedVao(gl, corner, [4, 4, 4, 4, 4, 4], EDGE_FLOATS);
+  const glowVao = instancedVao(gl, corner, [3, 4, 3], GLOW_FLOATS);
+  const tileVao = gl.createVertexArray();
+  gl.bindVertexArray(tileVao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, corner);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  gl.bindVertexArray(null);
+
+  const textures = new Map();
+  const pendingSheets = new Map();
+  const failedSheets = new Set();
+  const classArtUse = new Map();
+  const batches = new Map();
+  let destroyed = false;
+  let lost = false;
+  const onLost = (event) => {
+    event.preventDefault();
+    lost = true;
+  };
+  const onRestored = () => {
+    if (!destroyed) onRestore?.();
+  };
+  canvas.addEventListener("webglcontextlost", onLost);
+  canvas.addEventListener("webglcontextrestored", onRestored);
+
+  const nodeCount = model.nodes.length;
+  const nodeState = new Uint8Array(nodeCount);
+  const nodeDim = new Uint8Array(nodeCount);
+  const edgeGlow = new Map();
+  const nodeGlows = new Map();
+  let dimming = false;
+  let centerClass = null;
+  let shownAscendancy = null;
+  let baseAscendancy = null;
+  let swaps = null;
+  let dirtySprites = true;
+  let dirtyEdges = true;
+  let dirtyGlows = true;
+  let frameQueued = false;
+  let animatingUntil = 0;
+  let camTween = null;
+  const listeners = new Set();
+  const epoch = performance.now();
+
+  const cam = { x: 0, y: 0, zoom: 0.05 };
+  let width = 1;
+  let height = 1;
+  let dpr = 1;
+
+  function drawable(node) {
+    return !node.hidden && node.kind !== "classStart" && (!node.ascendancy || node.ascendancy === baseAscendancy);
+  }
+
+  const grid = new Map();
+  const GRID = 400;
+  for (const node of model.nodes) {
+    if (node.hidden || node.kind === "classStart") continue;
+    const key = `${Math.floor(node.x / GRID)},${Math.floor(node.y / GRID)}`;
+    const cell = grid.get(key);
+    if (cell) cell.push(node.index);
+    else grid.set(key, [node.index]);
+  }
+
+  function now() {
+    return (performance.now() - epoch) / 1000;
+  }
+
+  function texture(sheet) {
+    if (textures.has(sheet)) return textures.get(sheet);
+    if (!pendingSheets.has(sheet) && !failedSheets.has(sheet) && loadSheet) {
+      const pending = Promise.resolve(loadSheet(sheet)).then((image) => {
+        pendingSheets.delete(sheet);
+        if (destroyed || lost) {
+          if (typeof image?.close === "function") image.close();
+          return;
+        }
+        if (!image) {
+          failedSheets.add(sheet);
+          return;
+        }
+        const tex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+        gl.generateMipmap(gl.TEXTURE_2D);
+        const repeat = sheet === "background";
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE);
+        const aniso = gl.getExtension("EXT_texture_filter_anisotropic");
+        if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 4);
+        textures.set(sheet, { tex, width: image.width, height: image.height });
+        if (typeof image.close === "function") image.close();
+        dirtySprites = true;
+        dirtyEdges = true;
+        requestDraw();
+      }, () => {
+        pendingSheets.delete(sheet);
+        failedSheets.add(sheet);
+      });
+      pendingSheets.set(sheet, pending);
+    }
+    return null;
+  }
+
+  function dropTexture(sheet) {
+    const entry = textures.get(sheet);
+    if (!entry) return;
+    gl.deleteTexture(entry.tex);
+    textures.delete(sheet);
+  }
+
+  function batch(layer, sheet) {
+    const key = `${layer}|${sheet}`;
+    let entry = batches.get(key);
+    if (!entry) {
+      entry = { layer, sheet, data: [], gpu: instancedVao(gl, corner, [2, 2, 4, 1, 4], SPRITE_FLOATS) };
+      batches.set(key, entry);
+    }
+    return entry;
+  }
+
+  function pushSprite(layer, frame, x, y, tint, rotation = 0, scale = 1) {
+    if (!frame) return;
+    const sheetInfo = model.sheets.get(frame.sheet);
+    if (!sheetInfo?.width) return;
+    const entry = batch(layer, frame.sheet);
+    entry.data.push(
+      x, y, frame.worldW * scale, frame.worldH * scale,
+      frame.x / sheetInfo.width, frame.y / sheetInfo.height, (frame.x + frame.w) / sheetInfo.width, (frame.y + frame.h) / sheetInfo.height,
+      rotation,
+      tint, tint, tint, 1,
+    );
+  }
+
+  function tintFor(index) {
+    return dimming && nodeDim[index] ? DIM_TINT : 1;
+  }
+
+  function rebuildSprites() {
+    for (const entry of batches.values()) entry.data.length = 0;
+
+    if (centerClass) {
+      const sheet = model.classArtSheet(centerClass);
+      const frame = model.sheets.get(sheet)?.frames.get(`class${centerClass}:Class0`);
+      if (frame && classArtUse.has(sheet)) pushSprite(0, { ...frame, sheet }, 0, 0, 1);
+    }
+    const [circle, circleActive] = model.centerCircle;
+    const startIndex = centerClass ? model.startByClass.get(model.classes.find((cls) => cls.name === centerClass)?.index) : undefined;
+    if (circleActive && startIndex !== undefined) {
+      const start = model.nodes[startIndex];
+      pushSprite(1, circleActive, 0, 0, 1, Math.PI / 2 + Math.atan2(start.y, start.x));
+    }
+    pushSprite(2, circle, 0, 0, 1);
+
+    for (const art of model.ascendancyArt) {
+      if (art.ascendancy !== shownAscendancy || !classArtUse.has(art.sheet)) continue;
+      const frames = model.sheets.get(art.sheet)?.frames;
+      const frame = frames?.get(art.key);
+      if (frame) pushSprite(3, { ...frame, sheet: art.sheet }, art.x, art.y, 1);
+    }
+
+    for (const node of model.effects) {
+      const members = model.groupMembers.get(node.group) ?? [];
+      const lit = members.some((index) => nodeState[index] === STATE_ALLOCATED);
+      const tint = dimming && members.every((index) => nodeDim[index]) ? DIM_TINT : 1;
+      pushSprite(4, node.effect[lit ? 1 : 0], node.x, node.y, tint);
+    }
+
+    for (const node of model.nodes) {
+      if (!drawable(node)) continue;
+      const state = nodeState[node.index];
+      const tint = tintFor(node.index);
+      if (node.backing) pushSprite(6, node.backing, node.x, node.y, tint);
+      const icon = swaps?.get(node.index)?.icon ?? node.icon;
+      if (icon) pushSprite(7, icon[state === STATE_ALLOCATED ? 1 : 0], node.x, node.y, tint);
+      const frame = node.frames?.[state];
+      if (frame) pushSprite(8, frame, node.x, node.y, tint);
+    }
+
+    for (const entry of batches.values()) {
+      const data = new Float32Array(entry.data);
+      upload(gl, entry.gpu, data, entry.data.length / SPRITE_FLOATS);
+    }
+    dirtySprites = false;
+  }
+
+  function edgeState(edge) {
+    const a = nodeState[edge.a];
+    const b = nodeState[edge.b];
+    if (a === STATE_ALLOCATED && b === STATE_ALLOCATED) return 2;
+    if (a !== STATE_UNALLOCATED && b !== STATE_UNALLOCATED) return 1;
+    return 0;
+  }
+
+  function rebuildEdges() {
+    const data = new Float32Array(model.edges.length * EDGE_FLOATS);
+    let o = 0;
+    for (const edge of model.edges) {
+      const a = model.nodes[edge.a];
+      const b = model.nodes[edge.b];
+      if (!drawable(a) || !drawable(b)) continue;
+      const glow = edgeGlow.get(edge.index);
+      const dim = dimming && nodeDim[edge.a] && nodeDim[edge.b] && !glow ? DIM_TINT : 1;
+      data.set(edge.bounds, o);
+      if (edge.arc) {
+        const arc = edge.arc;
+        const forward = glow ? glow.from === edge.a : true;
+        data.set([arc.cx, arc.cy, arc.r, arc.start, arc.span, forward === arc.aAtStart ? 1 : -1, 0, 1], o + 4);
+      } else {
+        const forward = glow ? glow.from === edge.a : true;
+        data.set([a.x, a.y, b.x, b.y, 0, forward ? 1 : -1, 0, 0], o + 4);
+      }
+      data.set([edgeState(edge), dim, 0, 0], o + 12);
+      if (glow) {
+        data.set([...glow.color.slice(0, 3), glow.color[3]], o + 16);
+        data.set([glow.start, glow.progress, glow.duration, glow.pulse ? 1 : 0], o + 20);
+      } else {
+        data.set([0, 0, 0, 0, 0, 0, 0, 0], o + 16);
+      }
+      o += EDGE_FLOATS;
+    }
+    upload(gl, edgeVao, data.subarray(0, o), o / EDGE_FLOATS);
+    dirtyEdges = false;
+  }
+
+  function rebuildGlows() {
+    const list = [...nodeGlows.entries()].filter(([index]) => drawable(model.nodes[index]));
+    const data = new Float32Array(list.length * GLOW_FLOATS);
+    let o = 0;
+    for (const [index, glow] of list) {
+      const node = model.nodes[index];
+      data.set([node.x, node.y, Math.max(node.radius, 40) * (glow.scale ?? 1), ...glow.color, glow.start, glow.fade, glow.pulse], o);
+      o += GLOW_FLOATS;
+    }
+    upload(gl, glowVao, data, list.length);
+    dirtyGlows = false;
+  }
+
+  function resize() {
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) return false;
+    dpr = window.devicePixelRatio || 1;
+    width = Math.max(1, Math.round(rect.width));
+    height = Math.max(1, Math.round(rect.height));
+    const pw = Math.round(width * dpr);
+    const ph = Math.round(height * dpr);
+    if (canvas.width !== pw || canvas.height !== ph) {
+      canvas.width = pw;
+      canvas.height = ph;
+    }
+    return true;
+  }
+
+  function visibleWorld() {
+    const halfW = width / 2 / cam.zoom;
+    const halfH = height / 2 / cam.zoom;
+    return [cam.x - halfW, cam.y - halfH, cam.x + halfW, cam.y + halfH];
+  }
+
+  function manageClassArt() {
+    const [x0, y0, x1, y1] = visibleWorld();
+    const wanted = new Set();
+    if (centerClass) wanted.add(model.classArtSheet(centerClass));
+    for (const art of model.ascendancyArt) {
+      if (art.ascendancy !== shownAscendancy) continue;
+      const frame = model.sheets.get(art.sheet)?.frames.get(art.key);
+      if (!frame) continue;
+      const half = frame.worldW / 2;
+      if (art.x + half < x0 || art.x - half > x1 || art.y + half < y0 || art.y - half > y1) continue;
+      if (frame.worldW * cam.zoom < CLASS_ART_MIN_PX) continue;
+      wanted.add(art.sheet);
+    }
+    const t = now();
+    let changed = false;
+    for (const sheet of wanted) {
+      if (!classArtUse.has(sheet)) changed = true;
+      classArtUse.set(sheet, t);
+      texture(sheet);
+    }
+    if (classArtUse.size > MAX_CLASS_ART) {
+      const stale = [...classArtUse.entries()].filter(([sheet]) => !wanted.has(sheet)).sort((a, b) => a[1] - b[1]);
+      while (classArtUse.size > MAX_CLASS_ART && stale.length) {
+        const [sheet] = stale.shift();
+        classArtUse.delete(sheet);
+        dropTexture(sheet);
+        changed = true;
+      }
+    }
+    if (changed) dirtySprites = true;
+  }
+
+  function stepTween(t) {
+    if (!camTween) return;
+    const k = clamp((t - camTween.start) / camTween.duration, 0, 1);
+    const e = k < 0.5 ? 4 * k * k * k : 1 - (-2 * k + 2) ** 3 / 2;
+    const lz0 = Math.log(camTween.from.zoom);
+    const lz1 = Math.log(camTween.to.zoom);
+    cam.zoom = Math.exp(lz0 + (lz1 - lz0) * e);
+    cam.x = camTween.from.x + (camTween.to.x - camTween.from.x) * e;
+    cam.y = camTween.from.y + (camTween.to.y - camTween.from.y) * e;
+    if (k >= 1) camTween = null;
+  }
+
+  function useView(program, time) {
+    gl.useProgram(program.program);
+    gl.uniform3f(program.uniforms.u_view, cam.x, cam.y, cam.zoom * dpr);
+    gl.uniform2f(program.uniforms.u_res, canvas.width, canvas.height);
+    if (program.uniforms.u_time) gl.uniform1f(program.uniforms.u_time, time);
+  }
+
+  function drawSprites(layer) {
+    for (const entry of batches.values()) {
+      if (entry.layer !== layer || !entry.gpu.count) continue;
+      const tex = textures.get(entry.sheet) ?? (texture(entry.sheet), null);
+      if (!tex) continue;
+      gl.bindTexture(gl.TEXTURE_2D, tex.tex);
+      gl.bindVertexArray(entry.gpu.vao);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, entry.gpu.count);
+    }
+  }
+
+  function render() {
+    frameQueued = false;
+    if (destroyed || lost) return;
+    const t = now();
+    stepTween(t);
+    if (!resize()) return;
+    manageClassArt();
+    if (dirtySprites) rebuildSprites();
+    if (dirtyEdges) rebuildEdges();
+    if (dirtyGlows) rebuildGlows();
+
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.clearColor(0.031, 0.035, 0.043, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+
+    const tile = model.backgroundTile;
+    const tileTex = tile ? textures.get(tile.sheet) ?? (texture(tile.sheet), null) : null;
+    if (tileTex) {
+      useView(tileProgram, t);
+      gl.uniform1f(tileProgram.uniforms.u_tile, tile.worldW);
+      gl.bindTexture(gl.TEXTURE_2D, tileTex.tex);
+      gl.bindVertexArray(tileVao);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+
+    useView(spriteProgram, t);
+    for (const layer of [0, 1, 2, 3]) drawSprites(layer);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    drawSprites(4);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+
+    const lineTex = model.lines[0] ? textures.get("line") ?? (texture("line"), null) : null;
+    if (lineTex && edgeVao.count) {
+      useView(edgeProgram, t);
+      const info = model.sheets.get("line");
+      const rects = [];
+      for (const frame of model.lines) {
+        rects.push(frame.x / info.width, frame.y / info.height, frame.w / info.width, frame.h / info.height);
+      }
+      gl.uniform4fv(edgeProgram.uniforms.u_rects, rects);
+      gl.uniform1f(edgeProgram.uniforms.u_width, model.lineWidth);
+      gl.uniform1f(edgeProgram.uniforms.u_stripLen, model.lines[0].worldW);
+      gl.uniform1f(edgeProgram.uniforms.u_pxWorld, 1 / cam.zoom);
+      gl.bindTexture(gl.TEXTURE_2D, lineTex.tex);
+      gl.bindVertexArray(edgeVao.vao);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, edgeVao.count);
+    }
+
+    useView(spriteProgram, t);
+    for (const layer of [6, 7, 8]) drawSprites(layer);
+
+    if (glowVao.count) {
+      gl.blendFunc(gl.ONE, gl.ONE);
+      useView(glowProgram, t);
+      gl.bindVertexArray(glowVao.vao);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, glowVao.count);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    }
+    gl.bindVertexArray(null);
+
+    for (const listener of listeners) listener();
+    if (camTween || t < animatingUntil) requestDraw();
+  }
+
+  function requestDraw() {
+    if (frameQueued || destroyed) return;
+    frameQueued = true;
+    requestAnimationFrame(render);
+  }
+
+  function setNodeStates(allocated, path) {
+    nodeState.fill(STATE_UNALLOCATED);
+    for (const index of path ?? []) nodeState[index] = STATE_PATH;
+    for (const index of allocated ?? []) nodeState[index] = STATE_ALLOCATED;
+    dirtySprites = true;
+    dirtyEdges = true;
+    requestDraw();
+  }
+
+  function setFocus(indices) {
+    if (!indices) {
+      dimming = false;
+    } else {
+      dimming = true;
+      nodeDim.fill(1);
+      for (const index of indices) nodeDim[index] = 0;
+    }
+    dirtySprites = true;
+    dirtyEdges = true;
+    requestDraw();
+  }
+
+  function setCenterClass(name) {
+    const next = model.classes.some((cls) => cls.name === name && cls.ascendancies.length) ? name : null;
+    if (next === centerClass) return;
+    centerClass = next;
+    dirtySprites = true;
+    requestDraw();
+  }
+
+  function setAscendancy(id) {
+    const next = id && model.ascendancyStart.has(id) ? id : null;
+    if (next === shownAscendancy) return;
+    shownAscendancy = next;
+    baseAscendancy = drawnAscendancy(model, next);
+    swaps = model.variants.get(next)?.swaps ?? null;
+    dirtySprites = true;
+    dirtyEdges = true;
+    dirtyGlows = true;
+    requestDraw();
+  }
+
+  const edgeLookup = new Map();
+  for (const edge of model.edges) {
+    edgeLookup.set(`${edge.a}:${edge.b}`, edge);
+    edgeLookup.set(`${edge.b}:${edge.a}`, edge);
+  }
+
+  function highlight(indices, { color = "#ffd27a", alpha = 1, pulse = 0, scale = 1, fadeIn = 0, delay = 0 } = {}) {
+    const start = now() + delay;
+    for (const index of indices) nodeGlows.set(index, { color: hexColor(color, alpha), start, fade: fadeIn, pulse, scale });
+    if (pulse || fadeIn || delay) animatingUntil = Infinity;
+    dirtyGlows = true;
+    requestDraw();
+  }
+
+  function unhighlight(indices) {
+    for (const index of indices) nodeGlows.delete(index);
+    dirtyGlows = true;
+    requestDraw();
+  }
+
+  function highlightEdges(pairs, { color = "#ffd27a", alpha = 1, pulse = false } = {}) {
+    for (const [a, b] of pairs) {
+      const edge = edgeLookup.get(`${a}:${b}`);
+      if (edge) edgeGlow.set(edge.index, { from: a, color: hexColor(color, alpha), start: 0, duration: 0, progress: 1, pulse });
+    }
+    if (pulse) animatingUntil = Infinity;
+    dirtyEdges = true;
+    requestDraw();
+  }
+
+  function animatePath(indices, { color = "#ffd27a", speed = 2600, delay = 0, nodeFade = 0.25, loop = false, pulse = true } = {}) {
+    const startTime = now() + delay;
+    let t = startTime;
+    const glowColor = hexColor(color, 1);
+    if (indices.length) nodeGlows.set(indices[0], { color: glowColor, start: t, fade: nodeFade, pulse: pulse ? 3 : 0, scale: 1 });
+    for (let i = 1; i < indices.length; i += 1) {
+      const from = indices[i - 1];
+      const to = indices[i];
+      const edge = edgeLookup.get(`${from}:${to}`);
+      const duration = edge ? Math.max(0.12, edge.length / speed) : 0.12;
+      if (edge) edgeGlow.set(edge.index, { from, color: glowColor, start: t, duration, progress: 0, pulse });
+      t += duration;
+      nodeGlows.set(to, { color: glowColor, start: t, fade: nodeFade, pulse: pulse ? 3 : 0, scale: i === indices.length - 1 ? 1.25 : 1 });
+    }
+    animatingUntil = loop || pulse ? Infinity : t + nodeFade + 1.5;
+    dirtyEdges = true;
+    dirtyGlows = true;
+    requestDraw();
+    return t - startTime;
+  }
+
+  function clearEffects() {
+    nodeGlows.clear();
+    edgeGlow.clear();
+    animatingUntil = 0;
+    dirtyEdges = true;
+    dirtyGlows = true;
+    requestDraw();
+  }
+
+  function fitWorld(x0, y0, x1, y1, { padding = 48, duration = 0, maxZoom: zoomCap = 0.6 } = {}) {
+    resize();
+    const spanX = Math.max(1, x1 - x0);
+    const spanY = Math.max(1, y1 - y0);
+    const zoom = clamp(Math.min((width - padding * 2) / spanX, (height - padding * 2) / spanY), minZoom, Math.min(maxZoom, zoomCap));
+    moveTo({ x: (x0 + x1) / 2, y: (y0 + y1) / 2, zoom }, duration);
+  }
+
+  function fit(indices, options = {}) {
+    const list = [...indices].map((index) => model.nodes[index]).filter(Boolean);
+    if (!list.length) return fitAll(options);
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    for (const node of list) {
+      const r = Math.max(node.radius, 60);
+      x0 = Math.min(x0, node.x - r);
+      y0 = Math.min(y0, node.y - r);
+      x1 = Math.max(x1, node.x + r);
+      y1 = Math.max(y1, node.y + r);
+    }
+    fitWorld(x0, y0, x1, y1, options);
+  }
+
+  function fitAll(options = {}) {
+    const b = model.bounds;
+    fitWorld(b.minX, b.minY, b.maxX, b.maxY, { maxZoom: 1, ...options });
+  }
+
+  function moveTo(target, duration = 0) {
+    const next = { x: target.x ?? cam.x, y: target.y ?? cam.y, zoom: clamp(target.zoom ?? cam.zoom, minZoom, maxZoom) };
+    if (duration > 0) {
+      camTween = { from: { ...cam }, to: next, start: now(), duration };
+    } else {
+      camTween = null;
+      Object.assign(cam, next);
+    }
+    requestDraw();
+  }
+
+  function zoomAt(sx, sy, factor) {
+    camTween = null;
+    const [wx, wy] = screenToWorld(sx, sy);
+    cam.zoom = clamp(cam.zoom * factor, minZoom, maxZoom);
+    cam.x = wx - (sx - width / 2) / cam.zoom;
+    cam.y = wy - (sy - height / 2) / cam.zoom;
+    requestDraw();
+  }
+
+  function panBy(dx, dy) {
+    camTween = null;
+    cam.x -= dx / cam.zoom;
+    cam.y -= dy / cam.zoom;
+    requestDraw();
+  }
+
+  function worldToScreen(wx, wy) {
+    return [(wx - cam.x) * cam.zoom + width / 2, (wy - cam.y) * cam.zoom + height / 2];
+  }
+
+  function screenToWorld(sx, sy) {
+    return [(sx - width / 2) / cam.zoom + cam.x, (sy - height / 2) / cam.zoom + cam.y];
+  }
+
+  function hitTest(sx, sy) {
+    const [wx, wy] = screenToWorld(sx, sy);
+    const slack = 6 / cam.zoom;
+    const gx = Math.floor(wx / GRID);
+    const gy = Math.floor(wy / GRID);
+    let best = null;
+    let bestDist = Infinity;
+    for (let i = -1; i <= 1; i += 1) {
+      for (let j = -1; j <= 1; j += 1) {
+        for (const index of grid.get(`${gx + i},${gy + j}`) ?? []) {
+          const node = model.nodes[index];
+          if (!drawable(node)) continue;
+          const d = Math.hypot(node.x - wx, node.y - wy);
+          if (d <= node.radius * 0.8 + slack && d < bestDist) {
+            best = index;
+            bestDist = d;
+          }
+        }
+      }
+    }
+    return best;
+  }
+
+  function onFrame(listener) {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  }
+
+  function destroy() {
+    if (destroyed) return;
+    destroyed = true;
+    canvas.removeEventListener("webglcontextlost", onLost);
+    canvas.removeEventListener("webglcontextrestored", onRestored);
+    listeners.clear();
+    if (lost || gl.isContextLost()) return;
+    for (const sheet of [...textures.keys()]) dropTexture(sheet);
+    for (const target of [edgeVao, glowVao, ...[...batches.values()].map((entry) => entry.gpu)]) {
+      gl.deleteVertexArray(target.vao);
+      gl.deleteBuffer(target.buffer);
+    }
+    gl.deleteVertexArray(tileVao);
+    gl.deleteBuffer(corner);
+    for (const { program } of [spriteProgram, tileProgram, edgeProgram, glowProgram]) {
+      for (const shader of gl.getAttachedShaders(program) ?? []) gl.deleteShader(shader);
+      gl.deleteProgram(program);
+    }
+    batches.clear();
+  }
+
+  for (const sheet of ["skills", "skills-disabled", "frame", "line", "background"]) texture(sheet);
+
+  return {
+    model,
+    camera: cam,
+    requestDraw,
+    setNodeStates,
+    setFocus,
+    setCenterClass,
+    setAscendancy,
+    isDrawn: (index) => drawable(model.nodes[index]),
+    node: (index) => nodeView(model, index, shownAscendancy),
+    highlight,
+    unhighlight,
+    highlightEdges,
+    animatePath,
+    clearEffects,
+    fit,
+    fitAll,
+    moveTo,
+    zoomAt,
+    panBy,
+    worldToScreen,
+    screenToWorld,
+    hitTest,
+    onFrame,
+    destroy,
+    size: () => ({ width, height }),
+  };
+}

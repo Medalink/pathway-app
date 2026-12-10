@@ -920,14 +920,26 @@ function mockArtServer() {
       const bySkill = Object.fromEntries(coords.map(([skill, x, y, out, stats]) => [skill, { x, y, out, stats }]));
       const nodes = Object.fromEntries(ART_PASSIVES.map(([skill, name]) => [
         String(skill),
-        { id: `n${skill}`, skill, name, icon: iconPath(skill), isNotable: true, ...bySkill[skill] },
+        { id: `n${skill}`, skill, name, icon: iconPath(skill), isNotable: true, group: 1, orbit: 0, orbitIndex: 0, ...bySkill[skill] },
       ]));
-      const ascendancies = [{ id: "Titan", name: "Titan" }, null, { id: "Smith of Kitava", name: "Smith of Kitava" }];
-      return json({ min_x: -600, min_y: -400, max_x: 600, max_y: 400, nodes, classes: [{ name: "Warrior", ascendancies }] });
+      nodes["50459"] = { id: "warrior_start", skill: 50459, name: "WARRIOR", icon: iconPath(50459), classStartIndex: [0], group: 2, orbit: 0, orbitIndex: 0, x: -720, y: -140, stats: [] };
+      nodes["44871"] = { id: "energy_shield15", skill: 44871, name: "Energy Shield", icon: iconPath(44871), group: 3, orbit: 0, orbitIndex: 0, x: -480, y: -140, stats: ["+15 to maximum Energy Shield"] };
+      const edges = [{ from: 50459, to: 44871 }, { from: 44871, to: 32151 }, ...coords.flatMap(([skill, , , out]) => out.map((to) => ({ from: skill, to: Number(to) })))];
+      const ascendancies = [{ id: "Warrior1", name: "Titan", offsetX: 0, offsetY: 0 }, null, { id: "Warrior3", name: "Smith of Kitava", offsetX: 0, offsetY: 0 }];
+      return json({ min_x: -800, min_y: -400, max_x: 600, max_y: 400, nodes, edges, classes: [{ name: "Warrior", ascendancies }] });
     }
-    if (route === "/tree/assets/skills.json") return json(artFrame(ART_PASSIVES.map(([skill]) => `notableActive:${iconPath(skill)}`)));
-    if (route === "/tree/assets/skills.webp" || route === "/tree/assets/background-warrior.webp") return bytes("image/webp", TINY_WEBP);
-    if (route === "/tree/assets/background-warrior.json") return json(artFrame(["classWarrior:Class0", "classWarrior:Class1", "classWarrior:Class2", "classWarrior:Class3"]));
+    const sheetKeys = {
+      skills: ART_PASSIVES.map(([skill]) => `notableActive:${iconPath(skill)}`),
+      "skills-disabled": ART_PASSIVES.map(([skill]) => `notableInactive:${iconPath(skill)}`),
+      frame: ["frame:NotableFrameUnallocated", "frame:NotableFrameCanAllocate", "frame:NotableFrameAllocated"],
+      line: ["line:LineConnectorNormal", "line:LineConnectorIntermediate", "line:LineConnectorActive"],
+      "group-background": ["startNode:MainCircle", "startNode:MainCircleActive"],
+      background: ["background:Background2"],
+      "background-warrior": ["classWarrior:Class0", "classWarrior:Class1", "classWarrior:Class2", "classWarrior:Class3"],
+    };
+    const sheet = /^\/tree\/assets\/([a-z-]+)\.(json|webp)$/.exec(route);
+    if (sheet?.[2] === "json") return json(artFrame(sheetKeys[sheet[1]] ?? []));
+    if (sheet?.[2] === "webp") return bytes("image/webp", TINY_WEBP);
     if (route === "/trade/api/trade2/data/static") return json({ result: [{ id: "Currency", entries: [{ id: "wisdom", text: "Scroll of Wisdom", image: "/gen/image/mock/wisdom.png" }] }] });
     if (route === "/trade/api/trade2/data/items") {
       return json({
@@ -1137,7 +1149,7 @@ async function appLane(ctx) {
       await app.until(loaded("img.jx-areaart"), "the area art loads");
       const ggg = path.join(home, "art", "ggg");
       const items = path.join(home, "art", "items");
-      for (const name of ["skills.webp", "skills.json", "tree-index.json", "tree-graph.json", "background-warrior.webp", "background-warrior.json", "trade-static.json", "trade-items.json", "url-index.json", "patch.txt"]) {
+      for (const name of ["skills.webp", "skills.json", "skills-disabled.webp", "frame.json", "line.webp", "group-background.json", "tree-index.json", "tree-data.json", "background-warrior.webp", "background-warrior.json", "trade-static.json", "trade-items.json", "url-index.json", "patch.txt"]) {
         await waitFile(() => fs.existsSync(path.join(ggg, name)), `${name} is cached under art/ggg`, 20_000);
       }
       for (const name of ["gem-ice-nova.png", "item-rattling-sceptre.png"]) {
@@ -1246,6 +1258,37 @@ async function appLane(ctx) {
       await noBanner("overlay");
       noProblems("overlay");
       noWindowOnDesktopInUse("overlay");
+    });
+
+    await check("app: leveling up shows the route from the last allocated passive to the next build passive in an overlay card", async () => {
+      await app.evaluate(click("#ov-visible"));
+      await waitFile(() => overlayFile().visible === true, "overlay.json records visible");
+      expectEqual("level-up passive card defaults on", await app.evaluate(`document.getElementById("ov-levelup-card").checked`), true);
+      const overlay = await app.attach(/overlay\.html/, 10_000);
+      try {
+        await overlay.until(`document.body.hidden === false`, "the overlay page shows");
+        expectEqual("no level card before a level-up", await overlay.evaluate(`document.getElementById("lvl-card").hidden`), true);
+        const levelUp = logWriter();
+        levelUp.at(Date.now() + 500, `: ${CHARACTER} (${CLASS}) is now level 13`);
+        fs.appendFileSync(fx.clientTxt, levelUp.text());
+        await overlay.until(`document.getElementById("lvl-card").hidden === false`, "a level-up opens the passive card", 10_000);
+        expectEqual("card title", await overlay.evaluate(text("#lvl-title")), "Level 13");
+        expectEqual("last known point is the last Client.txt allocation", await overlay.evaluate(text("#lvl-last")), "Energy Shield");
+        expectEqual("next point is the next build passive on the route", await overlay.evaluate(text("#lvl-next")), "Crystalline Resistance");
+        expectTrue("the card draws the tree with WebGL2", await overlay.evaluate(`(() => { const c = document.getElementById("lvl-tree"); return c.width > 1 && c.height > 1 && Boolean(c.getContext("webgl2")); })()`));
+        if (ctx.shots) await overlay.screenshot(path.join(ctx.shots, "overlay-level-card.png"));
+        const taken = logWriter();
+        taken.at(Date.now() + 500, "Successfully allocated passive skill id: attributes99, name: Crystalline Resistance");
+        fs.appendFileSync(fx.clientTxt, taken.text());
+        await overlay.until(`document.getElementById("lvl-card").hidden === true`, "allocating the suggested passive closes the card", 10_000);
+        expectEqual("overlay page problems", overlay.problems, []);
+      } finally {
+        overlay.detach();
+      }
+      await app.evaluate(click("#ov-visible"));
+      await waitFile(() => overlayFile().visible === false, "overlay.json records hidden");
+      await noBanner("level card");
+      noProblems("level card");
     });
 
     await check("app: Vetting shows seen signals, grades pasted item text and exports the report", async () => {
@@ -1428,9 +1471,9 @@ async function appLane(ctx) {
       await app.evaluate(click("#build-btn"));
       await app.until(`document.getElementById("builds").open`, "builds dialog opens for ZIP upload");
       const uiZipB64 = makeZip([
-        { name: "lvl 1-11 - Zip Demo.build", data: buildPlannerJson("lvl 1-11 - Zip Demo"), compress: false },
-        { name: "lvl 12-12 - Zip Demo.build", data: buildPlannerJson("lvl 12-12 - Zip Demo"), compress: true },
-        { name: "lvl 13-30 - Zip Demo.build", data: buildPlannerJson("lvl 13-30 - Zip Demo"), compress: true },
+        { name: "lvl 1-12 - Zip Demo.build", data: buildPlannerJson("lvl 1-12 - Zip Demo"), compress: false },
+        { name: "lvl 13-13 - Zip Demo.build", data: buildPlannerJson("lvl 13-13 - Zip Demo"), compress: true },
+        { name: "lvl 14-30 - Zip Demo.build", data: buildPlannerJson("lvl 14-30 - Zip Demo"), compress: true },
       ]).toString("base64");
       await app.evaluate(`(() => {
         const bin = atob(${js(uiZipB64)});
@@ -1443,12 +1486,12 @@ async function appLane(ctx) {
         input.dispatchEvent(new Event("change", { bubbles: true }));
         return true;
       })()`);
-      await app.until(`!document.getElementById("builds").open && ${text("#build-btn-name")} === "lvl 12-12 - Zip Demo"`, "ZIP upload auto-selects level 12-12 variant");
+      await app.until(`!document.getElementById("builds").open && ${text("#build-btn-name")} === "lvl 13-13 - Zip Demo"`, "ZIP upload auto-selects level 13-13 variant");
 
       const lvlStep = logWriter();
-      lvlStep.at(Date.now() + 4000, `: ${CHARACTER} (${CLASS}) is now level 13`);
+      lvlStep.at(Date.now() + 4000, `: ${CHARACTER} (${CLASS}) is now level 14`);
       fs.appendFileSync(fx.clientTxt, lvlStep.text());
-      await app.until(`${text("#build-btn-name")} === "lvl 13-30 - Zip Demo"`, "leveling up auto-advances to sibling lvl 13-30 variant", 8000);
+      await app.until(`${text("#build-btn-name")} === "lvl 14-30 - Zip Demo"`, "leveling up auto-advances to sibling lvl 14-30 variant", 8000);
 
       await app.evaluate(click("#build-btn"));
       await app.until(`${count("#builds-list li")} === 9`, "local, Maxroll, pobb.in, poe.ninja, and all three ZIP variants appear");

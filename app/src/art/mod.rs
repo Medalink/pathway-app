@@ -6,7 +6,9 @@ mod trade;
 mod tree;
 
 pub use sweep::{start, trigger};
-pub use tree::{TreeGraph, load_graph, resolve_ascendancy, resolve_passive};
+pub use tree::{
+    resolve_ascendancy, resolve_passive, tree_complete, tree_payload, tree_sheet_image,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Halt {

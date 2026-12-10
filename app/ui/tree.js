@@ -1,7 +1,18 @@
 import { h, finite } from "./shared.js";
+import { loadTreeModel, loadTreeSheet } from "./tree-loader.js";
+import { createTreeRenderer } from "./tree-gl.js";
+import { ascendancyIdFor, classIndexFor, drawnAscendancy, nodeView } from "./tree-model.js";
+import { planLevels } from "./tree-route.js";
 
-const ASCENDANCY_LEVELS = [20, 20, 30, 30, 45, 45, 60, 60];
-const NODE_RADIUS = { start: 18, keystone: 15, notable: 11, jewel: 10, small: 6 };
+const GLOW = {
+  due: { color: "#ffcf6b", alpha: 0.95 },
+  later: { color: "#7aa7ff", alpha: 0.4 },
+  extra: { color: "#ff5a4f", alpha: 0.85 },
+  search: { color: "#fff07a", alpha: 1, pulse: 5, scale: 1.15 },
+  selected: { color: "#ffffff", alpha: 1, scale: 1.1 },
+};
+const LABEL_LIMIT = 80;
+const LABEL_ZOOM = 0.42;
 
 const $ = (id) => document.getElementById(id);
 
@@ -9,11 +20,16 @@ function clamp(value, lo, hi) {
   return Math.max(lo, Math.min(hi, value));
 }
 
+const KIND_LABEL = { keystone: "keystone", notable: "notable", jewel: "jewel socket", normal: "small", ascStart: "ascendancy start" };
+
 export function createTreeController({ call, applySnapshot, toast }) {
-  let graph = null;
-  let byId = new Map();
-  let edges = [];
+  let model = null;
+  let renderer = null;
+  let rendererSig = "";
   let loading = false;
+  let reloadQueued = false;
+  let allocatedRaw = new Map();
+  let failed = false;
   let snap = null;
   let scrubLevel = 1;
   let userScrubbed = false;
@@ -27,9 +43,9 @@ export function createTreeController({ call, applySnapshot, toast }) {
   let dueSig = "";
   let extraSig = "";
   let pendingFocusId = null;
+  let labelCtx = null;
 
-  const cam = { x: 0, y: 0, zoom: 0.08 };
-  const drag = { active: false, moved: false, startX: 0, startY: 0, camX: 0, camY: 0 };
+  const drag = { active: false, moved: false, lastX: 0, lastY: 0 };
 
   let planLevelById = new Map();
   let allocatedSet = new Set();
@@ -40,377 +56,166 @@ export function createTreeController({ call, applySnapshot, toast }) {
     return Boolean(page && !page.hidden);
   }
 
-  function setGraph(next) {
-    graph = next && Array.isArray(next.nodes) && next.nodes.length ? next : null;
-    byId = new Map();
-    edges = [];
-    if (graph) {
-      for (const node of graph.nodes) byId.set(node.id, node);
-      const seen = new Set();
-      for (const node of graph.nodes) {
-        for (const target of node.out ?? []) {
-          if (!byId.has(target)) continue;
-          const a = Math.min(node.id, target);
-          const b = Math.max(node.id, target);
-          const key = `${a}:${b}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          edges.push([a, b]);
-        }
-      }
+  function nodeOf(id) {
+    const index = model?.bySkill.get(id);
+    return index === undefined ? null : nodeView(model, index, buildAscendancy());
+  }
+
+  function canonicalId(id) {
+    return nodeOf(id)?.skill ?? id;
+  }
+
+  function indexOf(id) {
+    return model?.bySkill.get(id);
+  }
+
+  function indices(ids) {
+    const out = [];
+    for (const id of ids) {
+      const index = indexOf(id);
+      if (index !== undefined) out.push(index);
     }
-    rebuildDerived();
-    updateSearch();
-    if (isVisible()) {
-      syncUi();
-      if (graph) {
-        if (pendingFocusId != null && byId.has(pendingFocusId)) {
-          const id = pendingFocusId;
-          pendingFocusId = null;
-          focusNode(id);
-          return;
-        }
-        const buildId = snap?.activeBuild?.id ?? "";
-        if (fitDoneForBuild !== buildId || cam.zoom === 0.08) {
-          if (fitBuildOrAll()) fitDoneForBuild = buildId;
-        }
-      }
-      draw();
-    }
+    return out;
   }
 
   function rebuildDerived() {
-    planLevelById = new Map();
     const build = snap?.activeBuild;
-    const ids = build?.passiveGraphIds ?? [];
-    const cap = clamp(Number(build?.passivePlanCap) || 80, 2, 100);
-    const total = ids.length;
-    let ascSlot = 0;
-    for (let i = 0; i < total; i += 1) {
-      const id = ids[i];
-      const node = byId.get(id);
-      let level;
-      if (node?.ascendancy) {
-        level = ASCENDANCY_LEVELS[ascSlot] ?? cap;
-        ascSlot += 1;
-      } else if (total <= 1) {
-        level = 1;
-      } else {
-        level = clamp(1 + Math.floor((i * (cap - 1)) / (total - 1)), 1, 100);
-      }
-      planLevelById.set(id, level);
+    const levels = planLevels(build, (id) => Boolean(nodeOf(id)?.ascendancy));
+    planLevelById = new Map();
+    for (const [id, level] of levels) {
+      const key = canonicalId(id);
+      if (!planLevelById.has(key)) planLevelById.set(key, level);
     }
-    for (const step of build?.steps ?? []) {
-      if (step.kind === "passive" && finite(step.passiveGraphId)) {
-        planLevelById.set(step.passiveGraphId, clamp(step.level, 1, 100));
-      }
-    }
-    allocatedSet = new Set(snap?.allocatedPassiveGraphIds ?? []);
+    allocatedRaw = new Map();
+    for (const id of snap?.allocatedPassiveGraphIds ?? []) allocatedRaw.set(canonicalId(id), id);
+    allocatedSet = new Set(allocatedRaw.keys());
   }
 
   function updateSearch() {
     searchMatches = new Set();
     const q = searchQuery.trim().toLowerCase();
-    if (!q || !graph) return;
-    for (const node of graph.nodes) {
-      if (node.name.toLowerCase().includes(q)
-        || (node.ascendancy && node.ascendancy.toLowerCase().includes(q))
-        || (node.stats ?? []).some((line) => line.toLowerCase().includes(q))) {
-        searchMatches.add(node.id);
-      }
+    if (!q || !model) return;
+    const ascendancy = buildAscendancy();
+    const shown = drawnAscendancy(model, ascendancy);
+    for (const base of model.nodes) {
+      if (base.hidden || base.kind === "classStart" || (base.ascendancy && base.ascendancy !== shown)) continue;
+      const node = nodeView(model, base.index, ascendancy);
+      if (node.name.toLowerCase().includes(q) || node.stats.some((line) => line.toLowerCase().includes(q))) searchMatches.add(node.skill);
     }
   }
 
-  function canvasMetrics() {
-    const canvas = $("tr-canvas");
-    const rect = canvas.getBoundingClientRect();
-    const dpr = window.devicePixelRatio || 1;
-    const width = Math.round(rect.width);
-    const height = Math.round(rect.height);
-    if (width >= 1 && height >= 1) {
-      const pw = Math.round(width * dpr);
-      const ph = Math.round(height * dpr);
-      if (canvas.width !== pw || canvas.height !== ph) {
-        canvas.width = pw;
-        canvas.height = ph;
-      }
+  function buildAscendancy() {
+    if (!model) return null;
+    return ascendancyIdFor(model, snap?.activeBuild?.ascendancy) ?? ascendancyIdFor(model, snap?.run?.characterClass);
+  }
+
+  function buildClassName() {
+    if (!model) return null;
+    const index = classIndexFor(model, snap?.activeBuild?.ascendancy) ?? classIndexFor(model, snap?.run?.characterClass);
+    return index == null ? null : model.classes[index].name;
+  }
+
+  function applyRendererState() {
+    if (!renderer) return;
+    renderer.setCenterClass(buildClassName());
+    renderer.setAscendancy(buildAscendancy());
+
+    const due = [];
+    const later = [];
+    for (const [id, level] of planLevelById) {
+      if (allocatedSet.has(id)) continue;
+      (level <= scrubLevel ? due : later).push(id);
     }
-    return { canvas, width, height, dpr };
-  }
+    const extra = planLevelById.size ? [...allocatedSet].filter((id) => !planLevelById.has(id)) : [];
+    const focus = buildOnly ? [...new Set([...planLevelById.keys(), ...allocatedSet, ...searchMatches])] : null;
+    const sig = JSON.stringify([buildClassName(), buildAscendancy(), [...allocatedSet], due, later, extra, [...searchMatches], selectedId, focus]);
+    if (sig === rendererSig) return;
+    rendererSig = sig;
+    renderer.setNodeStates(indices(allocatedSet), indices(due));
+    renderer.clearEffects();
+    renderer.highlight(indices(later), GLOW.later);
+    renderer.highlight(indices(due), GLOW.due);
+    renderer.highlight(indices(extra), GLOW.extra);
+    renderer.highlight(indices(searchMatches), GLOW.search);
+    if (selectedId != null) renderer.highlight(indices([selectedId]), GLOW.selected);
 
-  function worldToScreen(wx, wy, width, height) {
-    return [
-      (wx - cam.x) * cam.zoom + width / 2,
-      (wy - cam.y) * cam.zoom + height / 2,
-    ];
-  }
-
-  function screenToWorld(sx, sy, width, height) {
-    return [
-      (sx - width / 2) / cam.zoom + cam.x,
-      (sy - height / 2) / cam.zoom + cam.y,
-    ];
-  }
-
-  function fitNodes(nodeList) {
-    const { width, height } = canvasMetrics();
-    if (!nodeList.length || width < 10 || height < 10) return false;
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-    for (const node of nodeList) {
-      if (node.x < minX) minX = node.x;
-      if (node.y < minY) minY = node.y;
-      if (node.x > maxX) maxX = node.x;
-      if (node.y > maxY) maxY = node.y;
-    }
-    const spanX = Math.max(240, maxX - minX);
-    const spanY = Math.max(240, maxY - minY);
-    const pad = 0.82;
-    cam.x = (minX + maxX) / 2;
-    cam.y = (minY + maxY) / 2;
-    cam.zoom = clamp(Math.min((width * pad) / spanX, (height * pad) / spanY), 0.015, 0.85);
-    draw();
-    return true;
+    renderer.setFocus(focus && indices(focus));
   }
 
   function fitBuildOrAll() {
-    if (!graph) return false;
-    const focus = [];
-    for (const id of planLevelById.keys()) {
-      const node = byId.get(id);
-      if (node) focus.push(node);
-    }
-    for (const id of allocatedSet) {
-      const node = byId.get(id);
-      if (node && !planLevelById.has(id)) focus.push(node);
-    }
-    return focus.length ? fitNodes(focus) : fitNodes(graph.nodes);
+    if (!renderer) return false;
+    const focus = indices(new Set([...planLevelById.keys(), ...allocatedSet]));
+    const main = focus.filter((index) => !model.nodes[index].ascendancy);
+    if (main.length) renderer.fit(main, { padding: 40 });
+    else renderer.fitAll({ padding: 16 });
+    return true;
   }
 
   function focusNode(id) {
-    const node = byId.get(id);
-    if (!node) {
+    const node = nodeOf(id);
+    if (!node || !renderer) {
       pendingFocusId = id;
       ensureLoaded(false);
       return;
     }
     selectedId = id;
     fitDoneForBuild = snap?.activeBuild?.id ?? "";
-    cam.x = node.x;
-    cam.y = node.y;
-    if (cam.zoom < 0.22) cam.zoom = 0.28;
+    renderer.moveTo({ x: node.x, y: node.y, zoom: Math.max(renderer.camera.zoom, 0.35) }, 0.6);
+    applyRendererState();
     renderInspector();
-    draw();
   }
 
-  function nodeState(id) {
-    const allocated = allocatedSet.has(id);
-    const planLevel = planLevelById.get(id) ?? null;
-    if (allocated && (planLevel != null || planLevelById.size === 0)) return "alloc-plan";
-    if (allocated) return "alloc-extra";
-    if (planLevel != null && planLevel <= scrubLevel) return "due";
-    if (planLevel != null) return "later";
-    return "idle";
-  }
-
-  function nodeVisible(node) {
-    if (!buildOnly) return true;
-    return planLevelById.has(node.id) || allocatedSet.has(node.id) || searchMatches.has(node.id);
-  }
-
-  function draw() {
-    if (!mounted || !isVisible()) return;
-    const { canvas, width, height, dpr } = canvasMetrics();
-    if (width < 1 || height < 1) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    ctx.save();
-    ctx.scale(dpr, dpr);
-    ctx.fillStyle = "#0b0e14";
-    ctx.fillRect(0, 0, width, height);
-
-    const grad = ctx.createRadialGradient(width / 2, height / 2, 40, width / 2, height / 2, Math.max(width, height) * 0.72);
-    grad.addColorStop(0, "rgba(0, 212, 255, 0.05)");
-    grad.addColorStop(1, "rgba(0, 0, 0, 0.35)");
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, width, height);
-
-    if (!graph) {
-      ctx.restore();
-      return;
+  function drawLabels() {
+    const canvas = $("tr-labels");
+    if (!canvas || !renderer) return;
+    const { width, height } = renderer.size();
+    const dpr = window.devicePixelRatio || 1;
+    if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
     }
-
-    const padPx = 48;
-    for (const [aId, bId] of edges) {
-      const a = byId.get(aId);
-      const b = byId.get(bId);
-      if (!a || !b) continue;
-      if (buildOnly && (!nodeVisible(a) || !nodeVisible(b))) continue;
-      const [ax, ay] = worldToScreen(a.x, a.y, width, height);
-      const [bx, by] = worldToScreen(b.x, b.y, width, height);
-      if ((ax < -padPx && bx < -padPx) || (ax > width + padPx && bx > width + padPx)
-        || (ay < -padPx && by < -padPx) || (ay > height + padPx && by > height + padPx)) {
-        continue;
-      }
-      const aAlloc = allocatedSet.has(aId);
-      const bAlloc = allocatedSet.has(bId);
-      const aPlan = planLevelById.get(aId);
-      const bPlan = planLevelById.get(bId);
-      let stroke = "rgba(148, 163, 184, 0.14)";
-      let lw = 1;
-      if (aAlloc && bAlloc) {
-        stroke = "rgba(52, 211, 153, 0.85)";
-        lw = 2.8;
-      } else if (aPlan != null && bPlan != null && aPlan <= scrubLevel && bPlan <= scrubLevel) {
-        stroke = "rgba(0, 212, 255, 0.78)";
-        lw = 2.4;
-      } else if (aPlan != null && bPlan != null) {
-        stroke = "rgba(251, 191, 36, 0.42)";
-        lw = 1.9;
-      } else if (aAlloc || bAlloc) {
-        stroke = "rgba(52, 211, 153, 0.32)";
-        lw = 1.5;
-      }
-      ctx.beginPath();
-      ctx.moveTo(ax, ay);
-      ctx.lineTo(bx, by);
-      ctx.strokeStyle = stroke;
-      ctx.lineWidth = lw;
-      ctx.stroke();
-    }
-
-    const labels = [];
-    for (const node of graph.nodes) {
-      if (!nodeVisible(node)) continue;
-      const [sx, sy] = worldToScreen(node.x, node.y, width, height);
-      if (sx < -padPx || sx > width + padPx || sy < -padPx || sy > height + padPx) continue;
-
-      const state = nodeState(node.id);
-      const baseR = NODE_RADIUS[node.kind] ?? 6;
-      const screenR = clamp(baseR * cam.zoom * 2.1, state === "idle" ? 2.2 : 4.2, 22);
-
-      let fill = "#1e2633";
-      let stroke = "#3a4556";
-      let sw = 1;
-      if (state === "alloc-plan") {
-        fill = "#10b981";
-        stroke = "#a7f3d0";
-        sw = 2;
-      } else if (state === "alloc-extra") {
-        fill = "#ef4444";
-        stroke = "#fecaca";
-        sw = 2;
-      } else if (state === "due") {
-        fill = "#00d4ff";
-        stroke = "#cffafe";
-        sw = 2.2;
-      } else if (state === "later") {
-        fill = "#d97706";
-        stroke = "#fde68a";
-        sw = 1.6;
-      }
-
-      if (state === "due") {
-        ctx.beginPath();
-        ctx.arc(sx, sy, screenR + 4.5, 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(0, 212, 255, 0.22)";
-        ctx.fill();
-      }
-
-      ctx.beginPath();
-      if (node.kind === "keystone") {
-        ctx.moveTo(sx, sy - screenR * 1.15);
-        ctx.lineTo(sx + screenR * 1.15, sy);
-        ctx.lineTo(sx, sy + screenR * 1.15);
-        ctx.lineTo(sx - screenR * 1.15, sy);
-        ctx.closePath();
-      } else if (node.kind === "jewel") {
-        ctx.rect(sx - screenR * 0.85, sy - screenR * 0.85, screenR * 1.7, screenR * 1.7);
-      } else {
-        ctx.arc(sx, sy, screenR, 0, Math.PI * 2);
-      }
-      ctx.fillStyle = fill;
-      ctx.fill();
-      ctx.strokeStyle = stroke;
-      ctx.lineWidth = sw;
-      ctx.stroke();
-
-      if (searchMatches.has(node.id)) {
-        ctx.beginPath();
-        ctx.arc(sx, sy, screenR + 6, 0, Math.PI * 2);
-        ctx.strokeStyle = "#facc15";
-        ctx.lineWidth = 2.4;
-        ctx.stroke();
-      }
-
-      if (node.id === selectedId || node.id === hoveredId) {
-        ctx.beginPath();
-        ctx.arc(sx, sy, screenR + 4, 0, Math.PI * 2);
-        ctx.strokeStyle = node.id === selectedId ? "#ffffff" : "rgba(255, 255, 255, 0.65)";
-        ctx.lineWidth = node.id === selectedId ? 2.4 : 1.5;
-        ctx.stroke();
-      }
-
-      const showLabel = node.name && (
-        node.id === selectedId
-        || node.id === hoveredId
-        || (searchMatches.has(node.id) && searchMatches.size <= 35)
-        || (cam.zoom >= 0.22 && (node.kind === "keystone" || node.kind === "notable"))
-        || (cam.zoom >= 0.11 && (node.kind === "keystone" || node.kind === "notable") && state !== "idle")
-      );
-      if (showLabel) {
-        labels.push({ sx, sy: sy - screenR - 8, text: node.name, strong: node.id === selectedId || node.id === hoveredId });
+    labelCtx ??= canvas.getContext("2d");
+    const ctx = labelCtx;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    const zoom = renderer.camera.zoom;
+    const wanted = [];
+    const consider = (id, strong) => {
+      const node = nodeOf(id);
+      if (!node?.name || !renderer.isDrawn(node.index)) return;
+      const [sx, sy] = renderer.worldToScreen(node.x, node.y);
+      if (sx < -40 || sy < -40 || sx > width + 40 || sy > height + 40) return;
+      wanted.push({ sx, sy: sy - node.radius * zoom - 6, text: node.name, strong });
+    };
+    if (selectedId != null) consider(selectedId, true);
+    if (hoveredId != null && hoveredId !== selectedId) consider(hoveredId, true);
+    if (searchMatches.size <= 35) for (const id of searchMatches) consider(id, false);
+    if (zoom >= LABEL_ZOOM) {
+      for (const node of model.nodes) {
+        if (wanted.length >= LABEL_LIMIT) break;
+        if (node.kind === "keystone" || node.kind === "notable") consider(node.skill, false);
       }
     }
-
-    if (labels.length) {
-      ctx.font = "600 12px Inter, system-ui, sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "bottom";
-      for (const item of labels.slice(0, 80)) {
-        const tw = ctx.measureText(item.text).width;
-        ctx.fillStyle = item.strong ? "rgba(11, 14, 20, 0.94)" : "rgba(11, 14, 20, 0.78)";
-        ctx.fillRect(item.sx - tw / 2 - 5, item.sy - 15, tw + 10, 17);
-        ctx.fillStyle = item.strong ? "#ffffff" : "#e2e8f0";
-        ctx.fillText(item.text, item.sx, item.sy - 1);
-      }
+    if (!wanted.length) return;
+    ctx.font = "600 14px Inter, system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "bottom";
+    for (const item of wanted.slice(0, LABEL_LIMIT)) {
+      const tw = ctx.measureText(item.text).width;
+      ctx.fillStyle = item.strong ? "rgba(8, 9, 12, 0.92)" : "rgba(8, 9, 12, 0.72)";
+      ctx.fillRect(item.sx - tw / 2 - 6, item.sy - 19, tw + 12, 21);
+      ctx.fillStyle = item.strong ? "#fff6df" : "#e6dcc4";
+      ctx.fillText(item.text, item.sx, item.sy - 1);
     }
-
-    ctx.restore();
-  }
-
-  function hitTest(clientX, clientY) {
-    if (!graph) return null;
-    const { canvas, width, height } = canvasMetrics();
-    if (width < 1 || height < 1) return null;
-    const rect = canvas.getBoundingClientRect();
-    const sx = clientX - rect.left;
-    const sy = clientY - rect.top;
-    let best = null;
-    let bestDist = Infinity;
-    for (const node of graph.nodes) {
-      if (!nodeVisible(node)) continue;
-      const [nx, ny] = worldToScreen(node.x, node.y, width, height);
-      const r = clamp((NODE_RADIUS[node.kind] ?? 6) * cam.zoom * 2.1, 6, 24) + 6;
-      const d = Math.hypot(nx - sx, ny - sy);
-      if (d <= r && d < bestDist) {
-        best = node;
-        bestDist = d;
-      }
-    }
-    return best;
   }
 
   function renderInspector() {
     const box = $("tr-inspector");
     if (!box) return;
-    const node = selectedId != null ? byId.get(selectedId) : null;
-    const allocated = node ? allocatedSet.has(node.id) : false;
-    const planLevel = node ? (planLevelById.get(node.id) ?? null) : null;
-    const nextSig = node ? `${node.id}|${allocated}|${planLevel}|${scrubLevel}` : "none";
+    const node = selectedId != null ? nodeOf(selectedId) : null;
+    const allocated = node ? allocatedSet.has(node.skill) : false;
+    const planLevel = node ? (planLevelById.get(node.skill) ?? null) : null;
+    const nextSig = node ? `${node.skill}|${allocated}|${planLevel}|${scrubLevel}` : "none";
     if (nextSig === inspSig) return;
     inspSig = nextSig;
 
@@ -419,17 +224,18 @@ export function createTreeController({ call, applySnapshot, toast }) {
       return;
     }
     const badges = [
-      h("span", { class: "sd-badge", dataset: { tone: node.kind === "keystone" ? "accent" : node.kind === "notable" ? "pending" : "neutral" } }, node.kind),
+      h("span", { class: "sd-badge", dataset: { tone: node.kind === "keystone" ? "accent" : node.kind === "notable" ? "pending" : "neutral" } }, KIND_LABEL[node.kind] ?? node.kind),
     ];
     if (node.ascendancy) {
-      badges.push(h("span", { class: "sd-badge", dataset: { tone: "accent" } }, node.ascendancy));
+      const ascendancy = node.ascendancy === drawnAscendancy(model, buildAscendancy()) ? buildAscendancy() : node.ascendancy;
+      badges.push(h("span", { class: "sd-badge", dataset: { tone: "accent" } }, model.ascendancyNames.get(ascendancy) ?? ascendancy));
     }
     if (planLevel != null) {
       badges.push(h("span", { class: "sd-badge", dataset: { tone: planLevel <= scrubLevel ? "accent" : "neutral" } }, `Planned Lv ${planLevel}`));
     }
     badges.push(h("span", { class: "sd-badge", dataset: { tone: allocated ? "success" : "neutral" } }, allocated ? "Allocated" : "Not allocated"));
 
-    const stats = (node.stats ?? []).length
+    const stats = node.stats.length
       ? h("ul", { class: "tr-stats" }, node.stats.map((line) => h("li", null, line)))
       : h("p", { class: "pw-empty" }, "Travel or class start node.");
 
@@ -442,13 +248,14 @@ export function createTreeController({ call, applySnapshot, toast }) {
           class: allocated ? "sd-btn" : "sd-btn sd-btn-primary",
           type: "button",
           id: "tr-toggle-alloc",
-          onclick: () => toggleNode(node.id, !allocated),
+          onclick: () => toggleNode(node.skill, !allocated),
         }, allocated ? "Mark unallocated" : "Mark allocated"),
       ),
     );
   }
 
-  async function toggleNode(graphId, allocated) {
+  async function toggleNode(skill, allocated) {
+    const graphId = allocated ? skill : (allocatedRaw.get(skill) ?? skill);
     const next = await call("toggle_passive_node", { graphId, allocated });
     if (next) {
       applySnapshot(next);
@@ -456,16 +263,25 @@ export function createTreeController({ call, applySnapshot, toast }) {
     }
   }
 
+  function nodeButton(node, badge) {
+    return h("li", null,
+      h("button", { class: "tr-node-btn", type: "button", onclick: () => focusNode(node.skill) },
+        h("span", { class: "tr-node-name" }, node.name || `Node #${node.skill}`),
+        badge));
+  }
+
   function syncUi() {
     if (!mounted || !isVisible()) return;
     const empty = $("tr-empty");
     if (empty) {
-      empty.hidden = Boolean(graph);
+      empty.hidden = Boolean(renderer);
       const msg = $("tr-empty-msg");
       if (msg) {
         msg.textContent = loading
-          ? "Loading Path of Exile 2 passive tree graph..."
-          : "Passive tree coordinates are downloading from official PoE2 data. Click Reload once online, or enable official PoE2 icons in Settings.";
+          ? "Loading the Path of Exile 2 passive tree..."
+          : failed
+            ? "This window cannot draw the passive tree because WebGL2 is unavailable."
+            : "The passive tree is downloading from GGG's official export. Click Reload once online, or enable official PoE2 icons in Settings.";
       }
     }
 
@@ -484,7 +300,7 @@ export function createTreeController({ call, applySnapshot, toast }) {
       if (lvl <= scrubLevel) {
         dueTotal += 1;
         if (!alloc) {
-          const node = byId.get(id);
+          const node = nodeOf(id);
           if (node) dueMissing.push({ node, level: lvl });
         }
       }
@@ -492,14 +308,12 @@ export function createTreeController({ call, applySnapshot, toast }) {
     const extraNodes = [];
     for (const id of allocatedSet) {
       if (totalPlan > 0 && !planLevelById.has(id)) {
-        const node = byId.get(id);
+        const node = nodeOf(id);
         if (node) extraNodes.push(node);
       }
     }
-    dueMissing.sort((a, b) => {
-      const rank = (k) => (k === "keystone" ? 0 : k === "notable" ? 1 : k === "jewel" ? 2 : 3);
-      return rank(a.node.kind) - rank(b.node.kind) || a.level - b.level;
-    });
+    const rank = (k) => (k === "keystone" ? 0 : k === "notable" ? 1 : k === "jewel" ? 2 : 3);
+    dueMissing.sort((a, b) => rank(a.node.kind) - rank(b.node.kind) || a.level - b.level);
 
     const statAlloc = $("tr-stat-alloc");
     const statDue = $("tr-stat-due");
@@ -518,7 +332,7 @@ export function createTreeController({ call, applySnapshot, toast }) {
     }
 
     const dueList = $("tr-due-list");
-    const nextDueSig = `${totalPlan}|${scrubLevel}|${dueMissing.slice(0, 40).map((d) => `${d.node.id}:${d.level}`).join(",")}`;
+    const nextDueSig = `${totalPlan}|${scrubLevel}|${dueMissing.slice(0, 40).map((d) => `${d.node.skill}:${d.level}`).join(",")}`;
     if (dueList && nextDueSig !== dueSig) {
       dueSig = nextDueSig;
       if (!totalPlan) {
@@ -526,43 +340,119 @@ export function createTreeController({ call, applySnapshot, toast }) {
       } else if (!dueMissing.length) {
         dueList.replaceChildren(h("li", { class: "pw-empty" }, `Every planned node through Lv ${scrubLevel} is allocated.`));
       } else {
-        dueList.replaceChildren(...dueMissing.slice(0, 40).map(({ node, level }) => h(
-          "li",
-          null,
-          h("button", { class: "tr-node-btn", type: "button", onclick: () => focusNode(node.id) },
-            h("span", { class: "tr-node-name" }, node.name || `Node #${node.id}`),
-            h("span", { class: "sd-badge", dataset: { tone: node.kind === "keystone" ? "accent" : node.kind === "notable" ? "pending" : "neutral" } }, `Lv ${level}`)),
-        )));
+        dueList.replaceChildren(...dueMissing.slice(0, 40).map(({ node, level }) => nodeButton(node,
+          h("span", { class: "sd-badge", dataset: { tone: node.kind === "keystone" ? "accent" : node.kind === "notable" ? "pending" : "neutral" } }, `Lv ${level}`))));
       }
     }
 
     const extraSection = $("tr-extra-box");
     const extraList = $("tr-extra-list");
-    const nextExtraSig = extraNodes.slice(0, 30).map((n) => n.id).join(",");
+    const nextExtraSig = extraNodes.slice(0, 30).map((n) => n.skill).join(",");
     if (extraSection && extraList) {
       extraSection.hidden = extraNodes.length === 0;
       if (nextExtraSig !== extraSig) {
         extraSig = nextExtraSig;
-        extraList.replaceChildren(...extraNodes.slice(0, 30).map((node) => h(
-          "li",
-          null,
-          h("button", { class: "tr-node-btn", type: "button", onclick: () => focusNode(node.id) },
-            h("span", { class: "tr-node-name" }, node.name || `Node #${node.id}`),
-            h("span", { class: "sd-badge", dataset: { tone: "danger" } }, "Off-plan")),
-        )));
+        extraList.replaceChildren(...extraNodes.slice(0, 30).map((node) => nodeButton(node, h("span", { class: "sd-badge", dataset: { tone: "danger" } }, "Off-plan"))));
       }
     }
 
     renderInspector();
   }
 
+  function attachModel(nextModel) {
+    renderer?.destroy();
+    renderer = null;
+    rendererSig = "";
+    fitDoneForBuild = null;
+    failed = false;
+    model = nextModel;
+    if (!model) return;
+    rebuildDerived();
+    updateSearch();
+    if (isVisible()) ensureRenderer();
+  }
+
+  function ensureRenderer() {
+    if (renderer || failed || !model) return;
+    try {
+      renderer = createTreeRenderer($("tr-canvas"), model, { loadSheet: loadTreeSheet, onRestore: () => {
+        attachModel(model);
+        settleCamera();
+      } });
+    } catch {
+      failed = true;
+      return;
+    }
+    renderer.onFrame(drawLabels);
+    applyRendererState();
+  }
+
+  function settleCamera() {
+    if (!renderer || !isVisible()) return;
+    if (pendingFocusId != null && nodeOf(pendingFocusId)) {
+      const id = pendingFocusId;
+      pendingFocusId = null;
+      focusNode(id);
+      return;
+    }
+    const buildId = snap?.activeBuild?.id ?? "";
+    if (fitDoneForBuild !== buildId && fitBuildOrAll()) fitDoneForBuild = buildId;
+    renderer.requestDraw();
+  }
+
   async function ensureLoaded(force = false) {
-    if (loading || (graph && !force)) return;
+    if (loading) {
+      reloadQueued ||= force;
+      return;
+    }
+    if (model && !force) return;
     loading = true;
     syncUi();
-    const data = await call("get_passive_tree");
+    const next = await loadTreeModel(force);
     loading = false;
-    setGraph(data ?? null);
+    if (next && next !== model) attachModel(next);
+    syncUi();
+    settleCamera();
+    if (reloadQueued) {
+      reloadQueued = false;
+      ensureLoaded(true);
+    }
+  }
+
+  function stagePoint(event) {
+    const rect = $("tr-canvas").getBoundingClientRect();
+    return [event.clientX - rect.left, event.clientY - rect.top];
+  }
+
+  function setHover(id) {
+    if (id === hoveredId) return;
+    hoveredId = id;
+    const canvas = $("tr-canvas");
+    canvas.style.cursor = id != null ? "pointer" : "grab";
+    const tip = $("tr-hover");
+    const node = id != null ? nodeOf(id) : null;
+    if (tip) {
+      if (node) {
+        const planLvl = planLevelById.get(node.skill);
+        const sub = [KIND_LABEL[node.kind] ?? node.kind, planLvl != null ? `Lv ${planLvl}` : null, allocatedSet.has(node.skill) ? "Allocated" : null].filter(Boolean).join(" · ");
+        tip.replaceChildren(
+          h("b", null, node.name || `Node #${node.skill}`),
+          h("span", { class: "tr-tip-sub" }, sub),
+          ...node.stats.slice(0, 3).map((line) => h("span", { class: "tr-tip-stat" }, line)),
+        );
+        tip.hidden = false;
+      } else {
+        tip.hidden = true;
+      }
+    }
+    renderer?.requestDraw();
+  }
+
+  function hitSkill(event) {
+    if (!renderer) return null;
+    const [sx, sy] = stagePoint(event);
+    const index = renderer.hitTest(sx, sy);
+    return index == null ? null : model.nodes[index].skill;
   }
 
   function mount() {
@@ -571,137 +461,82 @@ export function createTreeController({ call, applySnapshot, toast }) {
     const canvas = $("tr-canvas");
     if (!canvas) return;
 
-    const tip = $("tr-hover");
-    const clearHover = () => {
-      if (hoveredId !== null) {
-        hoveredId = null;
-        canvas.style.cursor = "grab";
-        if (tip) tip.hidden = true;
-        draw();
-      }
-    };
-    const clearDrag = () => {
-      drag.active = false;
-    };
-
     canvas.addEventListener("pointerdown", (event) => {
       if (event.button !== 0) return;
       drag.active = true;
       drag.moved = false;
-      drag.startX = event.clientX;
-      drag.startY = event.clientY;
-      drag.camX = cam.x;
-      drag.camY = cam.y;
+      drag.lastX = event.clientX;
+      drag.lastY = event.clientY;
       canvas.setPointerCapture(event.pointerId);
     });
 
     canvas.addEventListener("pointermove", (event) => {
       if (drag.active) {
-        const dx = event.clientX - drag.startX;
-        const dy = event.clientY - drag.startY;
-        if (Math.hypot(dx, dy) > 4) drag.moved = true;
-        cam.x = drag.camX - dx / cam.zoom;
-        cam.y = drag.camY - dy / cam.zoom;
-        draw();
+        const dx = event.clientX - drag.lastX;
+        const dy = event.clientY - drag.lastY;
+        if (Math.abs(dx) + Math.abs(dy) > 0) {
+          if (Math.hypot(dx, dy) > 3) drag.moved = true;
+          drag.lastX = event.clientX;
+          drag.lastY = event.clientY;
+          renderer?.panBy(dx, dy);
+        }
         return;
       }
-      const hit = hitTest(event.clientX, event.clientY);
-      const nextHover = hit?.id ?? null;
-      if (nextHover !== hoveredId) {
-        hoveredId = nextHover;
-        canvas.style.cursor = hit ? "pointer" : "grab";
-        if (tip) {
-          if (hit) {
-            const planLvl = planLevelById.get(hit.id);
-            const sub = [hit.kind, planLvl != null ? `Lv ${planLvl}` : null, allocatedSet.has(hit.id) ? "Allocated" : null].filter(Boolean).join(" · ");
-            tip.replaceChildren(
-              h("b", null, hit.name || `Node #${hit.id}`),
-              h("span", { class: "tr-tip-sub" }, sub),
-              ...(hit.stats ?? []).slice(0, 2).map((line) => h("span", { class: "tr-tip-stat" }, line)),
-            );
-            tip.hidden = false;
-          } else {
-            tip.hidden = true;
-          }
-        }
-        draw();
-      }
+      setHover(hitSkill(event));
     });
 
     canvas.addEventListener("pointerup", (event) => {
       if (!drag.active) return;
       drag.active = false;
       if (!drag.moved) {
-        const hit = hitTest(event.clientX, event.clientY);
-        selectedId = hit?.id ?? null;
+        selectedId = hitSkill(event);
+        applyRendererState();
         renderInspector();
-        draw();
       }
     });
-    canvas.addEventListener("pointercancel", clearDrag);
-    canvas.addEventListener("lostpointercapture", clearDrag);
-    canvas.addEventListener("pointerleave", clearHover);
+    canvas.addEventListener("pointercancel", () => { drag.active = false; });
+    canvas.addEventListener("lostpointercapture", () => { drag.active = false; });
+    canvas.addEventListener("pointerleave", () => setHover(null));
 
     canvas.addEventListener("dblclick", (event) => {
-      const hit = hitTest(event.clientX, event.clientY);
-      if (hit) toggleNode(hit.id, !allocatedSet.has(hit.id));
+      const id = hitSkill(event);
+      if (id != null) toggleNode(id, !allocatedSet.has(id));
     });
 
     canvas.addEventListener("wheel", (event) => {
       event.preventDefault();
-      const { width, height } = canvasMetrics();
-      const rect = canvas.getBoundingClientRect();
-      const sx = event.clientX - rect.left;
-      const sy = event.clientY - rect.top;
-      const [wx, wy] = screenToWorld(sx, sy, width, height);
-      const factor = event.deltaY < 0 ? 1.18 : 1 / 1.18;
-      cam.zoom = clamp(cam.zoom * factor, 0.015, 1.2);
-      cam.x = wx - (sx - width / 2) / cam.zoom;
-      cam.y = wy - (sy - height / 2) / cam.zoom;
-      draw();
+      if (!renderer) return;
+      const [sx, sy] = stagePoint(event);
+      renderer.zoomAt(sx, sy, Math.exp(-event.deltaY * 0.0015));
     }, { passive: false });
 
-    $("tr-lvl").addEventListener("input", (event) => {
-      scrubLevel = clamp(Number.parseInt(event.target.value, 10) || 1, 1, 100);
+    const rescrub = (level) => {
+      scrubLevel = clamp(level, 1, 100);
       userScrubbed = true;
+      applyRendererState();
       syncUi();
-      draw();
-    });
-    $("tr-lvl-down").addEventListener("click", () => {
-      scrubLevel = clamp(scrubLevel - 1, 1, 100);
-      userScrubbed = true;
-      syncUi();
-      draw();
-    });
-    $("tr-lvl-up").addEventListener("click", () => {
-      scrubLevel = clamp(scrubLevel + 1, 1, 100);
-      userScrubbed = true;
-      syncUi();
-      draw();
-    });
+    };
+    $("tr-lvl").addEventListener("input", (event) => rescrub(Number.parseInt(event.target.value, 10) || 1));
+    $("tr-lvl-down").addEventListener("click", () => rescrub(scrubLevel - 1));
+    $("tr-lvl-up").addEventListener("click", () => rescrub(scrubLevel + 1));
     $("tr-lvl-mine").addEventListener("click", () => {
-      scrubLevel = clamp(snap?.run?.level || 1, 1, 100);
+      rescrub(snap?.run?.level || 1);
       userScrubbed = false;
-      syncUi();
-      draw();
     });
     $("tr-search").addEventListener("input", (event) => {
       searchQuery = event.target.value;
       updateSearch();
+      applyRendererState();
       syncUi();
-      draw();
     });
     $("tr-search").addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && searchMatches.size) {
-        const first = [...searchMatches][0];
-        focusNode(first);
-      }
+      if (event.key === "Enter" && searchMatches.size) focusNode([...searchMatches][0]);
     });
     $("tr-fit-build").addEventListener("click", fitBuildOrAll);
-    $("tr-fit-all").addEventListener("click", () => graph && fitNodes(graph.nodes));
+    $("tr-fit-all").addEventListener("click", () => renderer?.fitAll({ padding: 16, duration: 0.5 }));
     $("tr-build-only").addEventListener("change", (event) => {
       buildOnly = event.target.checked;
-      draw();
+      applyRendererState();
     });
     $("tr-clear-manual").addEventListener("click", async () => {
       const next = await call("clear_manual_passives");
@@ -714,55 +549,29 @@ export function createTreeController({ call, applySnapshot, toast }) {
 
     if (typeof ResizeObserver !== "undefined") {
       new ResizeObserver(() => {
-        if (isVisible()) {
-          if (graph && fitDoneForBuild !== (snap?.activeBuild?.id ?? "")) {
-            if (fitBuildOrAll()) fitDoneForBuild = snap?.activeBuild?.id ?? "";
-          } else {
-            draw();
-          }
-        }
+        if (!isVisible() || !renderer) return;
+        if (fitDoneForBuild !== (snap?.activeBuild?.id ?? "")) settleCamera();
+        else renderer.requestDraw();
       }).observe(canvas);
     }
   }
 
   function update(nextSnap) {
     snap = nextSnap;
-    if (!userScrubbed && finite(nextSnap?.run?.level)) {
-      scrubLevel = clamp(nextSnap.run.level, 1, 100);
-    }
+    if (!userScrubbed && finite(nextSnap?.run?.level)) scrubLevel = clamp(nextSnap.run.level, 1, 100);
     rebuildDerived();
+    applyRendererState();
     if (isVisible()) {
       syncUi();
-      if (graph) {
-        const buildId = snap?.activeBuild?.id ?? "";
-        if (fitDoneForBuild !== buildId) {
-          if (fitBuildOrAll()) fitDoneForBuild = buildId;
-        } else {
-          draw();
-        }
-      }
+      settleCamera();
     }
   }
 
   function activate() {
     ensureLoaded(false);
+    ensureRenderer();
     syncUi();
-    requestAnimationFrame(() => {
-      if (graph) {
-        if (pendingFocusId != null && byId.has(pendingFocusId)) {
-          const id = pendingFocusId;
-          pendingFocusId = null;
-          focusNode(id);
-          return;
-        }
-        const buildId = snap?.activeBuild?.id ?? "";
-        if (fitDoneForBuild !== buildId) {
-          if (fitBuildOrAll()) fitDoneForBuild = buildId;
-        } else {
-          draw();
-        }
-      }
-    });
+    requestAnimationFrame(settleCamera);
   }
 
   function onTreeReady() {
@@ -770,7 +579,7 @@ export function createTreeController({ call, applySnapshot, toast }) {
   }
 
   function getNode(id) {
-    return byId.get(id) ?? null;
+    return nodeOf(id);
   }
 
   function preload() {
