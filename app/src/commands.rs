@@ -1,6 +1,5 @@
 use fleet_updater::Track;
 use serde::Serialize;
-use tauri::ipc::Response;
 use tauri::{AppHandle, Emitter, Manager, State};
 use wayofexile_core::game_data::GameDataView;
 use wayofexile_core::model::{
@@ -13,21 +12,6 @@ use wayofexile_core::{GameData, Workspace};
 use crate::build_import::{self, ImportBuildResult};
 use crate::state::{apply_overlay_now, publish, snapshot, text};
 use crate::{art, clipboard, hotkey, updater, upload, watch};
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-pub enum ArtAsset {
-    DataUrl {
-        url: String,
-    },
-    Sprite {
-        sheet: String,
-        x: u32,
-        y: u32,
-        w: u32,
-        h: u32,
-    },
-}
 
 fn publish_after<T>(
     app: &AppHandle,
@@ -336,43 +320,6 @@ pub fn read_local_art(app: AppHandle, key: String) -> Option<String> {
 }
 
 #[tauri::command(async)]
-pub fn resolve_art(
-    app: AppHandle,
-    key: String,
-    passive_graph_id: Option<u32>,
-    title: Option<String>,
-    ascendancy: Option<String>,
-) -> Option<ArtAsset> {
-    let workspace = app.state::<Workspace>();
-    if let Ok(Some(url)) = workspace.read_local_art(&key) {
-        return Some(ArtAsset::DataUrl { url });
-    }
-    let art_dir = workspace.paths().art_dir();
-    let sprite = match ascendancy.as_deref() {
-        Some(name) => art::resolve_ascendancy(&art_dir, name),
-        None if key.starts_with("pas-") || passive_graph_id.is_some() => {
-            art::resolve_passive(&art_dir, passive_graph_id, title.as_deref())
-        }
-        None => None,
-    }?;
-    Some(ArtAsset::Sprite {
-        sheet: sprite.sheet,
-        x: sprite.rect.x,
-        y: sprite.rect.y,
-        w: sprite.rect.w,
-        h: sprite.rect.h,
-    })
-}
-
-#[tauri::command(async)]
-pub fn read_art_sheet(app: AppHandle, sheet: String) -> Option<String> {
-    app.state::<Workspace>()
-        .read_art_sheet(&sheet)
-        .ok()
-        .flatten()
-}
-
-#[tauri::command(async)]
 pub fn update_info(app: AppHandle) -> UpdaterStatus {
     updater::status(&app)
 }
@@ -424,22 +371,6 @@ pub async fn upload_unlink(app: AppHandle) -> Result<UploadStatusView, String> {
 pub struct WriteFilterResult {
     pub written_path: String,
     pub snapshot: Box<AppSnapshot>,
-}
-
-#[tauri::command(async)]
-pub fn get_passive_tree(app: AppHandle) -> Response {
-    let art_dir = app.state::<Workspace>().paths().art_dir();
-    let payload = art::tree_payload(&art_dir);
-    if payload.is_none() || !art::tree_complete(&art_dir) {
-        art::trigger();
-    }
-    Response::new(payload.unwrap_or_else(|| b"null".to_vec()))
-}
-
-#[tauri::command(async)]
-pub fn read_tree_sheet(app: AppHandle, sheet: String) -> Response {
-    let art_dir = app.state::<Workspace>().paths().art_dir();
-    Response::new(art::tree_sheet_image(&art_dir, &sheet).unwrap_or_default())
 }
 
 #[tauri::command(async)]

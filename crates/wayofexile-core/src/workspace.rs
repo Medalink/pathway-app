@@ -1543,24 +1543,6 @@ impl Workspace {
         Ok(path)
     }
 
-    pub fn read_art_sheet(&self, sheet: &str) -> Result<Option<String>> {
-        let Some(mime) = art_mime(sheet)
-            .filter(|mime| valid_art_key(sheet) && matches!(*mime, "image/webp" | "image/png"))
-        else {
-            return Ok(None);
-        };
-        let path = self.paths.art_dir().join("ggg").join(sheet);
-        if !fs::metadata(&path).is_ok_and(|meta| meta.is_file() && meta.len() <= MAX_ART_BYTES) {
-            return Ok(None);
-        }
-        let bytes =
-            fs::read(&path).map_err(|err| Error::io(format!("reading {}", path.display()), err))?;
-        Ok(Some(format!(
-            "data:{mime};base64,{}",
-            base64_encode(&bytes)
-        )))
-    }
-
     pub fn read_local_art(&self, key: &str) -> Result<Option<String>> {
         let Some(mime) = art_mime(key).filter(|_| valid_art_key(key)) else {
             return Ok(None);

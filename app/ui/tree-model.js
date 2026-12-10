@@ -20,33 +20,20 @@ const BACKING_KEYS = {
 };
 
 const ICON_PREFIX = { normal: "normal", notable: "notable", keystone: "keystone" };
-const LINE_KEYS = ["line:LineConnectorNormal", "line:LineConnectorIntermediate", "line:LineConnectorActive"];
 const ORACLE_ASCENDANCY = "Druid1";
 
-export const TREE_SHEETS = [
-  "skills",
-  "skills-disabled",
-  "frame",
-  "line",
-  "group-background",
-  "mastery-effect-active",
-  "mastery-effect-disabled",
-  "background",
-];
-
-function sheetIndex(raw) {
-  const scale = Number.parseFloat(raw?.meta?.scale) || 1;
+function atlasIndex(atlas) {
   const frames = new Map();
-  for (const [key, entry] of Object.entries(raw?.frames ?? {})) {
-    const { x, y, w, h } = entry.frame;
-    frames.set(key, { x, y, w, h, worldW: w / scale, worldH: h / scale });
+  for (const [key, frame] of Object.entries(atlas?.frames ?? {})) frames.set(key, { key, ...frame });
+  const sheets = new Map();
+  for (const [name, sheet] of Object.entries(atlas?.sheets ?? {})) sheets.set(name, { name, density: Number.POSITIVE_INFINITY, ...sheet });
+  for (const frame of frames.values()) {
+    const sheet = sheets.get(frame.sheet);
+    if (sheet && frame.worldW > 0) sheet.density = Math.min(sheet.density, frame.w / frame.worldW);
   }
-  return { frames, width: raw?.meta?.size?.w ?? 0, height: raw?.meta?.size?.h ?? 0, scale };
-}
-
-function sprite(sheets, sheet, key) {
-  const frame = sheets.get(sheet)?.frames.get(key);
-  return frame ? { sheet, key, ...frame } : null;
+  const line = atlas?.line && sheets.has(atlas.line.sheet) ? atlas.line : null;
+  if (line) sheets.get(line.sheet).density = Number.POSITIVE_INFINITY;
+  return { frames, sheets, line, disabled: atlas?.disabled ?? null };
 }
 
 function nodeKind(node) {
@@ -68,11 +55,9 @@ function frameFamily(node, kind) {
   return FRAME_KEYS[kind] ? kind : null;
 }
 
-function nodeIcon(sheets, kind, icon) {
+function nodeIcon(frames, kind, icon) {
   const prefix = ICON_PREFIX[kind];
-  if (!prefix || !icon) return null;
-  const pair = [sprite(sheets, "skills-disabled", `${prefix}Inactive:${icon}`), sprite(sheets, "skills", `${prefix}Active:${icon}`)];
-  return pair[0] && pair[1] ? pair : null;
+  return prefix && icon ? frames.get(`${prefix}Active:${icon}`) ?? null : null;
 }
 
 function arcGeometry(a, b, cx, cy) {
@@ -110,13 +95,12 @@ function arcBounds(arc, pad) {
   return [Math.min(...xs) - pad, Math.min(...ys) - pad, Math.max(...xs) + pad, Math.max(...ys) + pad];
 }
 
-function classArtSheet(className) {
-  return `background-${className.toLowerCase()}`;
+function classArt(frames, className, position) {
+  return frames.get(`class${className}:Class${position}`) ?? null;
 }
 
-export function buildTreeModel(data, rawSheets) {
-  const sheets = new Map();
-  for (const [name, raw] of Object.entries(rawSheets ?? {})) sheets.set(name, sheetIndex(raw));
+export function buildTreeModel(data, atlas) {
+  const { frames, sheets, line, disabled } = atlasIndex(atlas);
 
   const nodes = [];
   const bySkill = new Map();
@@ -142,27 +126,21 @@ export function buildTreeModel(data, rawSheets) {
       attribute: Boolean(raw.isGenericAttribute),
       choiceOption: Boolean(raw.isMultipleChoiceOption),
       hidden: kind === "mastery" || (Boolean(raw.ascendancyId) && !raw.name),
-      icon: nodeIcon(sheets, kind, raw.icon),
-      frames: family ? FRAME_KEYS[family].map((key) => sprite(sheets, "frame", key)) : null,
-      backing: BACKING_KEYS[family] ? sprite(sheets, "frame", BACKING_KEYS[family]) : null,
-      effect: raw.activeEffectImage
-        ? [
-          sprite(sheets, "mastery-effect-disabled", `masteryEffectInactive:${raw.activeEffectImage}`),
-          sprite(sheets, "mastery-effect-active", `masteryEffectActive:${raw.activeEffectImage}`),
-        ]
-        : null,
+      icon: nodeIcon(frames, kind, raw.icon),
+      frames: family ? FRAME_KEYS[family].map((key) => frames.get(key) ?? null) : null,
+      backing: BACKING_KEYS[family] ? frames.get(BACKING_KEYS[family]) ?? null : null,
+      effect: raw.activeEffectImage ? frames.get(`masteryEffectActive:${raw.activeEffectImage}`) ?? null : null,
       radius: 0,
       neighbors: [],
     };
-    const outer = node.frames?.[0] ?? node.icon?.[1] ?? null;
+    const outer = node.frames?.[0] ?? node.icon ?? null;
     node.radius = outer ? Math.max(outer.worldW, outer.worldH) / 2 : 0;
     nodes.push(node);
     bySkill.set(node.skill, node.index);
     if (node.key) byKey.set(node.key, node.index);
   }
 
-  const lineWidth = sheets.get("line")?.frames.get(LINE_KEYS[0])?.worldH ?? 34;
-  const lines = LINE_KEYS.map((key) => sprite(sheets, "line", key));
+  const lineWidth = line?.widthWorld ?? 43;
   const edges = [];
   const linked = new Set();
   for (const raw of data.edges ?? []) {
@@ -189,6 +167,15 @@ export function buildTreeModel(data, rawSheets) {
 
   for (const node of nodes) {
     if (!node.neighbors.length && node.kind !== "mastery") node.hidden = true;
+  }
+
+  const byName = new Map();
+  for (const strong of [true, false]) {
+    for (const node of nodes) {
+      if ((node.kind === "notable" || node.kind === "keystone") !== strong || !node.icon || !node.name) continue;
+      const name = node.name.toLowerCase();
+      if (!byName.has(name)) byName.set(name, node.index);
+    }
   }
 
   const classes = (data.classes ?? []).map((raw, classIndex) => ({
@@ -232,7 +219,7 @@ export function buildTreeModel(data, rawSheets) {
           name: raw.name || node.name,
           stats: raw.stats ?? node.stats,
           flavour: raw.flavourText ?? node.flavour,
-          icon: nodeIcon(sheets, node.kind, raw.icon) ?? node.icon,
+          icon: nodeIcon(frames, node.kind, raw.icon) ?? node.icon,
         });
         if (Number.isFinite(raw.skill) && !bySkill.has(raw.skill)) bySkill.set(raw.skill, index);
         if (raw.id && !byKey.has(raw.id)) byKey.set(raw.id, index);
@@ -255,13 +242,13 @@ export function buildTreeModel(data, rawSheets) {
     for (const asc of cls.ascendancies) {
       const start = ascendancyStart.get(asc.id);
       if (start === undefined) continue;
-      const sheet = classArtSheet(cls.name);
+      const frame = classArt(frames, cls.name, asc.position);
+      if (!frame) continue;
       ascendancyArt.push({
         ascendancy: asc.id,
         name: asc.name,
         className: cls.name,
-        sheet,
-        key: `class${cls.name}:Class${asc.position}`,
+        frame,
         x: nodes[start].x + asc.offsetX,
         y: nodes[start].y + asc.offsetY,
       });
@@ -271,7 +258,7 @@ export function buildTreeModel(data, rawSheets) {
   const ascendancyNames = new Map();
   for (const cls of classes) for (const asc of cls.ascendancies) ascendancyNames.set(asc.id, asc.name);
 
-  const effects = nodes.filter((node) => node.effect?.[0] && node.effect?.[1]);
+  const effects = nodes.filter((node) => node.effect);
   const groupMembers = new Map();
   for (const node of nodes) {
     if (node.hidden || node.kind === "classStart") continue;
@@ -284,8 +271,11 @@ export function buildTreeModel(data, rawSheets) {
     nodes,
     edges,
     sheets,
+    frames,
+    disabled,
     bySkill,
     byKey,
+    byName,
     classes,
     startByClass,
     ascendancyStart,
@@ -295,11 +285,11 @@ export function buildTreeModel(data, rawSheets) {
     effects,
     groupMembers,
     lineWidth,
-    lines,
-    centerCircle: [sprite(sheets, "group-background", "startNode:MainCircle"), sprite(sheets, "group-background", "startNode:MainCircleActive")],
-    backgroundTile: sprite(sheets, "background", "background:Background2"),
+    line,
+    centerCircle: [frames.get("startNode:MainCircle") ?? null, frames.get("startNode:MainCircleActive") ?? null],
+    backgroundTile: frames.get("background:Background2") ?? null,
     bounds: { minX: data.min_x, minY: data.min_y, maxX: data.max_x, maxY: data.max_y },
-    classArtSheet,
+    classArt: (className) => classArt(frames, className, 0),
   };
 }
 

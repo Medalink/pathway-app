@@ -4,12 +4,21 @@ const STATE_UNALLOCATED = 0;
 const STATE_PATH = 1;
 const STATE_ALLOCATED = 2;
 
-const SPRITE_FLOATS = 13;
+const SPRITE_FLOATS = 16;
 const EDGE_FLOATS = 24;
 const GLOW_FLOATS = 10;
 const MAX_CLASS_ART = 4;
 const CLASS_ART_MIN_PX = 96;
 const DIM_TINT = 0.28;
+const MIN_TIER = 1 / 8;
+const DOWNGRADE_RATIO = 8;
+const RETRY_SECONDS = 5;
+const MODE_PLAIN = 0;
+const MODE_ICON_DISABLED = 1;
+const MODE_MASTERY_DISABLED = 2;
+const MODE_FADE_IN = 3;
+const MODE_FADE_OUT = 4;
+const LIGHT_SECONDS = 0.35;
 
 const SPRITE_VS = `#version 300 es
 layout(location=0) in vec2 a_corner;
@@ -18,10 +27,14 @@ layout(location=2) in vec2 a_size;
 layout(location=3) in vec4 a_uv;
 layout(location=4) in float a_rot;
 layout(location=5) in vec4 a_tint;
+layout(location=6) in float a_mode;
+layout(location=7) in vec2 a_fx;
 uniform vec3 u_view;
 uniform vec2 u_res;
 out vec2 v_uv;
 out vec4 v_tint;
+flat out float v_mode;
+flat out vec2 v_fx;
 void main() {
   float c = cos(a_rot);
   float s = sin(a_rot);
@@ -31,17 +44,34 @@ void main() {
   gl_Position = vec4(px.x * 2.0 / u_res.x, -px.y * 2.0 / u_res.y, 0.0, 1.0);
   v_uv = mix(a_uv.xy, a_uv.zw, a_corner + 0.5);
   v_tint = a_tint;
+  v_mode = a_mode;
+  v_fx = a_fx;
 }`;
 
 const SPRITE_FS = `#version 300 es
 precision mediump float;
 uniform sampler2D u_tex;
+uniform mat3 u_disM[2];
+uniform vec3 u_disO[2];
+uniform float u_time;
 in vec2 v_uv;
 in vec4 v_tint;
+flat in float v_mode;
+flat in vec2 v_fx;
 out vec4 o;
 void main() {
   vec4 texel = texture(u_tex, v_uv);
-  o = vec4(texel.rgb * v_tint.rgb, texel.a) * v_tint.a;
+  int mode = int(v_mode + 0.5);
+  bool timed = v_fx.y > 0.0;
+  float k = timed ? clamp((u_time - v_fx.x) / v_fx.y, 0.0, 1.0) : 0.0;
+  vec3 rgb = texel.rgb;
+  if (mode == 1 || mode == 2) {
+    int i = mode - 1;
+    rgb = mix(u_disM[i] * texel.rgb + u_disO[i] * texel.a, texel.rgb, k);
+  }
+  float fade = mode == 3 ? k : (mode == 4 ? 1.0 - k : 1.0);
+  float flash = timed && u_time >= v_fx.x ? 1.0 + 0.9 * exp(-(u_time - v_fx.x) * 4.0) : 1.0;
+  o = vec4(rgb * v_tint.rgb * flash, texel.a) * v_tint.a * fade;
 }`;
 
 const TILE_VS = `#version 300 es
@@ -98,10 +128,10 @@ void main() {
 
 const EDGE_FS = `#version 300 es
 precision highp float;
-uniform sampler2D u_tex;
-uniform vec4 u_rects[3];
+precision highp sampler2DArray;
+uniform sampler2DArray u_lines;
 uniform float u_width;
-uniform float u_stripLen;
+uniform float u_tile;
 uniform float u_time;
 uniform float u_pxWorld;
 in vec2 v_world;
@@ -113,9 +143,7 @@ flat in vec4 v_anim;
 out vec4 o;
 const float TAU = 6.28318530718;
 vec4 strip(int state, float along, float across) {
-  vec4 rect = u_rects[state];
-  vec2 uv = vec2(rect.x + fract(along / u_stripLen) * rect.z, rect.y + across * rect.w);
-  return texture(u_tex, uv);
+  return texture(u_lines, vec3(along / u_tile, across, float(state)));
 }
 void main() {
   float along;
@@ -261,6 +289,20 @@ function clamp(value, lo, hi) {
   return Math.max(lo, Math.min(hi, value));
 }
 
+function packDisabled(disabled) {
+  const kinds = [disabled?.skills, disabled?.mastery];
+  if (kinds.some((kind) => !kind?.matrix || !kind?.offset)) return null;
+  const m = new Float32Array(18);
+  const o = new Float32Array(6);
+  kinds.forEach((kind, k) => {
+    for (let col = 0; col < 3; col += 1) {
+      for (let row = 0; row < 3; row += 1) m[k * 9 + col * 3 + row] = kind.matrix[row][col];
+    }
+    o.set(kind.offset, k * 3);
+  });
+  return { m, o };
+}
+
 function hexColor(input, alpha = 1) {
   if (Array.isArray(input)) return [input[0], input[1], input[2], input[3] ?? alpha];
   const hex = String(input ?? "#ffd27a").replace("#", "");
@@ -269,7 +311,7 @@ function hexColor(input, alpha = 1) {
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255, alpha];
 }
 
-export function createTreeRenderer(canvas, model, { loadSheet, onRestore, minZoom = 0.004, maxZoom = 3 } = {}) {
+export function createTreeRenderer(canvas, model, { loadSheet, onRestore, minZoom = 0.004, maxZoom = 3, maxTier = 1 } = {}) {
   const gl = canvas.getContext("webgl2", { antialias: true, premultipliedAlpha: true, alpha: true });
   if (!gl) throw new Error("WebGL2 is unavailable");
 
@@ -293,6 +335,9 @@ export function createTreeRenderer(canvas, model, { loadSheet, onRestore, minZoo
   const textures = new Map();
   const pendingSheets = new Map();
   const failedSheets = new Set();
+  const retryAt = new Map();
+  const nodeLight = new Map();
+  const disabledMatrices = packDisabled(model.disabled);
   const classArtUse = new Map();
   const batches = new Map();
   let destroyed = false;
@@ -349,43 +394,75 @@ export function createTreeRenderer(canvas, model, { loadSheet, onRestore, minZoo
     return (performance.now() - epoch) / 1000;
   }
 
+  function wantedTier(info) {
+    if (!Number.isFinite(info.density) || info.density <= 0) return 1;
+    const need = (cam.zoom * dpr) / info.density;
+    let tier = 1;
+    while (tier / 2 >= need && tier / 2 >= MIN_TIER) tier /= 2;
+    return Math.min(tier, maxTier);
+  }
+
+  function uploadSheet(info, image, tier) {
+    const tex = gl.createTexture();
+    const layers = info.layers ?? 0;
+    const target = layers ? gl.TEXTURE_2D_ARRAY : gl.TEXTURE_2D;
+    gl.bindTexture(target, tex);
+    if (layers) {
+      gl.texImage3D(target, 0, gl.RGBA8, image.width, image.height / layers, layers, 0, gl.RGBA, gl.UNSIGNED_BYTE, image);
+    } else {
+      gl.texImage2D(target, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+    }
+    if (Number.isFinite(info.maxLevel)) gl.texParameteri(target, gl.TEXTURE_MAX_LEVEL, Math.max(0, info.maxLevel - Math.round(Math.log2(1 / tier))));
+    gl.generateMipmap(target);
+    gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(target, gl.TEXTURE_WRAP_S, info.wrap === "repeat" || layers ? gl.REPEAT : gl.CLAMP_TO_EDGE);
+    gl.texParameteri(target, gl.TEXTURE_WRAP_T, info.wrap === "repeat" ? gl.REPEAT : gl.CLAMP_TO_EDGE);
+    const aniso = gl.getExtension("EXT_texture_filter_anisotropic");
+    if (aniso) gl.texParameterf(target, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 4);
+    gl.bindTexture(target, null);
+    return { tex, tier };
+  }
+
   function texture(sheet) {
-    if (textures.has(sheet)) return textures.get(sheet);
-    if (!pendingSheets.has(sheet) && !failedSheets.has(sheet) && loadSheet) {
-      const pending = Promise.resolve(loadSheet(sheet)).then((image) => {
+    const info = model.sheets.get(sheet);
+    if (!info) return null;
+    const current = textures.get(sheet) ?? null;
+    const tier = wantedTier(info);
+    const stale = !current || current.tier < tier || current.tier >= tier * DOWNGRADE_RATIO;
+    const waiting = (retryAt.get(sheet) ?? 0) > now();
+    if (stale && !waiting && !pendingSheets.has(sheet) && !failedSheets.has(sheet) && loadSheet) {
+      const failed = () => {
+        if (textures.has(sheet)) retryAt.set(sheet, now() + RETRY_SECONDS);
+        else failedSheets.add(sheet);
+      };
+      const pending = Promise.resolve(loadSheet(info, tier)).then((image) => {
         pendingSheets.delete(sheet);
-        if (destroyed || lost) {
-          if (typeof image?.close === "function") image.close();
-          return;
-        }
         if (!image) {
-          failedSheets.add(sheet);
+          failed();
           return;
         }
-        const tex = gl.createTexture();
-        gl.bindTexture(gl.TEXTURE_2D, tex);
-        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
-        gl.generateMipmap(gl.TEXTURE_2D);
-        const repeat = sheet === "background";
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE);
-        const aniso = gl.getExtension("EXT_texture_filter_anisotropic");
-        if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 4);
-        textures.set(sheet, { tex, width: image.width, height: image.height });
-        if (typeof image.close === "function") image.close();
-        dirtySprites = true;
-        dirtyEdges = true;
-        requestDraw();
+        try {
+          if (destroyed || lost) return;
+          const previous = textures.get(sheet);
+          if (previous && previous.tier >= wantedTier(info) && tier < previous.tier) return;
+          const next = uploadSheet(info, image, tier);
+          if (previous) gl.deleteTexture(previous.tex);
+          textures.set(sheet, next);
+          retryAt.delete(sheet);
+          dirtySprites = true;
+          dirtyEdges = true;
+          requestDraw();
+        } finally {
+          if (typeof image.close === "function") image.close();
+        }
       }, () => {
         pendingSheets.delete(sheet);
-        failedSheets.add(sheet);
+        failed();
       });
       pendingSheets.set(sheet, pending);
     }
-    return null;
+    return current;
   }
 
   function dropTexture(sheet) {
@@ -399,22 +476,30 @@ export function createTreeRenderer(canvas, model, { loadSheet, onRestore, minZoo
     const key = `${layer}|${sheet}`;
     let entry = batches.get(key);
     if (!entry) {
-      entry = { layer, sheet, data: [], gpu: instancedVao(gl, corner, [2, 2, 4, 1, 4], SPRITE_FLOATS) };
+      entry = { layer, sheet, data: [], bounds: [Infinity, Infinity, -Infinity, -Infinity], gpu: instancedVao(gl, corner, [2, 2, 4, 1, 4, 1, 2], SPRITE_FLOATS) };
       batches.set(key, entry);
     }
     return entry;
   }
 
-  function pushSprite(layer, frame, x, y, tint, rotation = 0, scale = 1) {
+  function pushSprite(layer, frame, x, y, tint, { rotation = 0, mode = MODE_PLAIN, light = null } = {}) {
     if (!frame) return;
     const sheetInfo = model.sheets.get(frame.sheet);
-    if (!sheetInfo?.width) return;
+    if (!sheetInfo?.w) return;
     const entry = batch(layer, frame.sheet);
+    const reach = rotation ? Math.hypot(frame.worldW, frame.worldH) / 2 : Math.max(frame.worldW, frame.worldH) / 2;
+    const b = entry.bounds;
+    b[0] = Math.min(b[0], x - reach);
+    b[1] = Math.min(b[1], y - reach);
+    b[2] = Math.max(b[2], x + reach);
+    b[3] = Math.max(b[3], y + reach);
     entry.data.push(
-      x, y, frame.worldW * scale, frame.worldH * scale,
-      frame.x / sheetInfo.width, frame.y / sheetInfo.height, (frame.x + frame.w) / sheetInfo.width, (frame.y + frame.h) / sheetInfo.height,
+      x, y, frame.worldW, frame.worldH,
+      frame.x / sheetInfo.w, frame.y / sheetInfo.h, (frame.x + frame.w) / sheetInfo.w, (frame.y + frame.h) / sheetInfo.h,
       rotation,
       tint, tint, tint, 1,
+      mode,
+      light?.start ?? 0, light ? LIGHT_SECONDS : 0,
     );
   }
 
@@ -423,44 +508,56 @@ export function createTreeRenderer(canvas, model, { loadSheet, onRestore, minZoo
   }
 
   function rebuildSprites() {
-    for (const entry of batches.values()) entry.data.length = 0;
-
-    if (centerClass) {
-      const sheet = model.classArtSheet(centerClass);
-      const frame = model.sheets.get(sheet)?.frames.get(`class${centerClass}:Class0`);
-      if (frame && classArtUse.has(sheet)) pushSprite(0, { ...frame, sheet }, 0, 0, 1);
+    for (const entry of batches.values()) {
+      entry.data.length = 0;
+      entry.bounds.fill(Infinity, 0, 2).fill(-Infinity, 2, 4);
     }
+
+    const centerArt = centerClass ? model.classArt(centerClass) : null;
+    if (centerArt && classArtUse.has(centerArt.sheet)) pushSprite(0, centerArt, 0, 0, 1);
     const [circle, circleActive] = model.centerCircle;
     const startIndex = centerClass ? model.startByClass.get(model.classes.find((cls) => cls.name === centerClass)?.index) : undefined;
     if (circleActive && startIndex !== undefined) {
       const start = model.nodes[startIndex];
-      pushSprite(1, circleActive, 0, 0, 1, Math.PI / 2 + Math.atan2(start.y, start.x));
+      pushSprite(1, circleActive, 0, 0, 1, { rotation: Math.PI / 2 + Math.atan2(start.y, start.x) });
     }
     pushSprite(2, circle, 0, 0, 1);
 
     for (const art of model.ascendancyArt) {
-      if (art.ascendancy !== shownAscendancy || !classArtUse.has(art.sheet)) continue;
-      const frames = model.sheets.get(art.sheet)?.frames;
-      const frame = frames?.get(art.key);
-      if (frame) pushSprite(3, { ...frame, sheet: art.sheet }, art.x, art.y, 1);
+      if (art.ascendancy !== shownAscendancy || !classArtUse.has(art.frame.sheet)) continue;
+      pushSprite(3, art.frame, art.x, art.y, 1);
     }
 
     for (const node of model.effects) {
       const members = model.groupMembers.get(node.group) ?? [];
-      const lit = members.some((index) => nodeState[index] === STATE_ALLOCATED);
       const tint = dimming && members.every((index) => nodeDim[index]) ? DIM_TINT : 1;
-      pushSprite(4, node.effect[lit ? 1 : 0], node.x, node.y, tint);
+      if (members.some((index) => nodeState[index] === STATE_ALLOCATED && !nodeLight.has(index))) {
+        pushSprite(4, node.effect, node.x, node.y, tint);
+        continue;
+      }
+      const lights = members.map((index) => nodeLight.get(index)).filter(Boolean);
+      const light = lights.length ? lights.reduce((a, b) => (a.start <= b.start ? a : b)) : null;
+      pushSprite(4, node.effect, node.x, node.y, tint, { mode: MODE_MASTERY_DISABLED, light });
     }
 
     for (const node of model.nodes) {
       if (!drawable(node)) continue;
       const state = nodeState[node.index];
       const tint = tintFor(node.index);
+      const light = nodeLight.get(node.index) ?? null;
       if (node.backing) pushSprite(6, node.backing, node.x, node.y, tint);
       const icon = swaps?.get(node.index)?.icon ?? node.icon;
-      if (icon) pushSprite(7, icon[state === STATE_ALLOCATED ? 1 : 0], node.x, node.y, tint);
+      if (icon) {
+        const plain = state === STATE_ALLOCATED && !light;
+        pushSprite(7, icon, node.x, node.y, tint, { mode: plain ? MODE_PLAIN : MODE_ICON_DISABLED, light });
+      }
       const frame = node.frames?.[state];
-      if (frame) pushSprite(8, frame, node.x, node.y, tint);
+      if (light && node.frames) {
+        if (state !== STATE_ALLOCATED) pushSprite(8, frame, node.x, node.y, tint, { mode: MODE_FADE_OUT, light });
+        pushSprite(8, node.frames[STATE_ALLOCATED], node.x, node.y, tint, { mode: MODE_FADE_IN, light });
+      } else if (frame) {
+        pushSprite(8, frame, node.x, node.y, tint);
+      }
     }
 
     for (const entry of batches.values()) {
@@ -546,15 +643,14 @@ export function createTreeRenderer(canvas, model, { loadSheet, onRestore, minZoo
   function manageClassArt() {
     const [x0, y0, x1, y1] = visibleWorld();
     const wanted = new Set();
-    if (centerClass) wanted.add(model.classArtSheet(centerClass));
+    const centerArt = centerClass ? model.classArt(centerClass) : null;
+    if (centerArt) wanted.add(centerArt.sheet);
     for (const art of model.ascendancyArt) {
       if (art.ascendancy !== shownAscendancy) continue;
-      const frame = model.sheets.get(art.sheet)?.frames.get(art.key);
-      if (!frame) continue;
-      const half = frame.worldW / 2;
+      const half = art.frame.worldW / 2;
       if (art.x + half < x0 || art.x - half > x1 || art.y + half < y0 || art.y - half > y1) continue;
-      if (frame.worldW * cam.zoom < CLASS_ART_MIN_PX) continue;
-      wanted.add(art.sheet);
+      if (art.frame.worldW * cam.zoom < CLASS_ART_MIN_PX) continue;
+      wanted.add(art.frame.sheet);
     }
     const t = now();
     let changed = false;
@@ -595,9 +691,12 @@ export function createTreeRenderer(canvas, model, { loadSheet, onRestore, minZoo
   }
 
   function drawSprites(layer) {
+    const [x0, y0, x1, y1] = visibleWorld();
     for (const entry of batches.values()) {
       if (entry.layer !== layer || !entry.gpu.count) continue;
-      const tex = textures.get(entry.sheet) ?? (texture(entry.sheet), null);
+      const b = entry.bounds;
+      if (b[2] < x0 || b[0] > x1 || b[3] < y0 || b[1] > y1) continue;
+      const tex = texture(entry.sheet);
       if (!tex) continue;
       gl.bindTexture(gl.TEXTURE_2D, tex.tex);
       gl.bindVertexArray(entry.gpu.vao);
@@ -623,7 +722,7 @@ export function createTreeRenderer(canvas, model, { loadSheet, onRestore, minZoo
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
     const tile = model.backgroundTile;
-    const tileTex = tile ? textures.get(tile.sheet) ?? (texture(tile.sheet), null) : null;
+    const tileTex = tile ? texture(tile.sheet) : null;
     if (tileTex) {
       useView(tileProgram, t);
       gl.uniform1f(tileProgram.uniforms.u_tile, tile.worldW);
@@ -633,26 +732,25 @@ export function createTreeRenderer(canvas, model, { loadSheet, onRestore, minZoo
     }
 
     useView(spriteProgram, t);
+    if (disabledMatrices) {
+      gl.uniformMatrix3fv(spriteProgram.uniforms.u_disM, false, disabledMatrices.m);
+      gl.uniform3fv(spriteProgram.uniforms.u_disO, disabledMatrices.o);
+    }
     for (const layer of [0, 1, 2, 3]) drawSprites(layer);
     gl.blendFunc(gl.ONE, gl.ONE);
     drawSprites(4);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
-    const lineTex = model.lines[0] ? textures.get("line") ?? (texture("line"), null) : null;
+    const lineTex = model.line ? texture(model.line.sheet) : null;
     if (lineTex && edgeVao.count) {
       useView(edgeProgram, t);
-      const info = model.sheets.get("line");
-      const rects = [];
-      for (const frame of model.lines) {
-        rects.push(frame.x / info.width, frame.y / info.height, frame.w / info.width, frame.h / info.height);
-      }
-      gl.uniform4fv(edgeProgram.uniforms.u_rects, rects);
       gl.uniform1f(edgeProgram.uniforms.u_width, model.lineWidth);
-      gl.uniform1f(edgeProgram.uniforms.u_stripLen, model.lines[0].worldW);
+      gl.uniform1f(edgeProgram.uniforms.u_tile, model.line.tileWorld);
       gl.uniform1f(edgeProgram.uniforms.u_pxWorld, 1 / cam.zoom);
-      gl.bindTexture(gl.TEXTURE_2D, lineTex.tex);
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, lineTex.tex);
       gl.bindVertexArray(edgeVao.vao);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, edgeVao.count);
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
     }
 
     useView(spriteProgram, t);
@@ -749,7 +847,7 @@ export function createTreeRenderer(canvas, model, { loadSheet, onRestore, minZoo
     requestDraw();
   }
 
-  function animatePath(indices, { color = "#ffd27a", speed = 2600, delay = 0, nodeFade = 0.25, loop = false, pulse = true } = {}) {
+  function animatePath(indices, { color = "#ffd27a", speed = 2600, delay = 0, nodeFade = 0.25, loop = false, pulse = true, light = true } = {}) {
     const startTime = now() + delay;
     let t = startTime;
     const glowColor = hexColor(color, 1);
@@ -762,8 +860,10 @@ export function createTreeRenderer(canvas, model, { loadSheet, onRestore, minZoo
       if (edge) edgeGlow.set(edge.index, { from, color: glowColor, start: t, duration, progress: 0, pulse });
       t += duration;
       nodeGlows.set(to, { color: glowColor, start: t, fade: nodeFade, pulse: pulse ? 3 : 0, scale: i === indices.length - 1 ? 1.25 : 1 });
+      if (light && nodeState[to] !== STATE_ALLOCATED) nodeLight.set(to, { start: t });
     }
     animatingUntil = loop || pulse ? Infinity : t + nodeFade + 1.5;
+    dirtySprites = true;
     dirtyEdges = true;
     dirtyGlows = true;
     requestDraw();
@@ -773,6 +873,8 @@ export function createTreeRenderer(canvas, model, { loadSheet, onRestore, minZoo
   function clearEffects() {
     nodeGlows.clear();
     edgeGlow.clear();
+    nodeLight.clear();
+    dirtySprites = true;
     animatingUntil = 0;
     dirtyEdges = true;
     dirtyGlows = true;
@@ -892,8 +994,6 @@ export function createTreeRenderer(canvas, model, { loadSheet, onRestore, minZoo
     }
     batches.clear();
   }
-
-  for (const sheet of ["skills", "skills-disabled", "frame", "line", "background"]) texture(sheet);
 
   return {
     model,

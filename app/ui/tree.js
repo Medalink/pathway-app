@@ -27,7 +27,6 @@ export function createTreeController({ call, applySnapshot, toast }) {
   let renderer = null;
   let rendererSig = "";
   let loading = false;
-  let reloadQueued = false;
   let allocatedRaw = new Map();
   let failed = false;
   let snap = null;
@@ -155,7 +154,7 @@ export function createTreeController({ call, applySnapshot, toast }) {
     const node = nodeOf(id);
     if (!node || !renderer) {
       pendingFocusId = id;
-      ensureLoaded(false);
+      ensureLoaded();
       return;
     }
     selectedId = id;
@@ -281,7 +280,7 @@ export function createTreeController({ call, applySnapshot, toast }) {
           ? "Loading the Path of Exile 2 passive tree..."
           : failed
             ? "This window cannot draw the passive tree because WebGL2 is unavailable."
-            : "The passive tree is downloading from GGG's official export. Click Reload once online, or enable official PoE2 icons in Settings.";
+            : "The passive tree could not be loaded.";
       }
     }
 
@@ -400,23 +399,15 @@ export function createTreeController({ call, applySnapshot, toast }) {
     renderer.requestDraw();
   }
 
-  async function ensureLoaded(force = false) {
-    if (loading) {
-      reloadQueued ||= force;
-      return;
-    }
-    if (model && !force) return;
+  async function ensureLoaded() {
+    if (loading || model) return;
     loading = true;
     syncUi();
-    const next = await loadTreeModel(force);
+    const next = await loadTreeModel();
     loading = false;
-    if (next && next !== model) attachModel(next);
+    if (next) attachModel(next);
     syncUi();
     settleCamera();
-    if (reloadQueued) {
-      reloadQueued = false;
-      ensureLoaded(true);
-    }
   }
 
   function stagePoint(event) {
@@ -545,7 +536,7 @@ export function createTreeController({ call, applySnapshot, toast }) {
         toast("Cleared manual passive overrides", { tone: "success" });
       }
     });
-    $("tr-reload").addEventListener("click", () => ensureLoaded(true));
+    $("tr-reload").addEventListener("click", () => ensureLoaded());
 
     if (typeof ResizeObserver !== "undefined") {
       new ResizeObserver(() => {
@@ -568,14 +559,10 @@ export function createTreeController({ call, applySnapshot, toast }) {
   }
 
   function activate() {
-    ensureLoaded(false);
+    ensureLoaded();
     ensureRenderer();
     syncUi();
     requestAnimationFrame(settleCamera);
-  }
-
-  function onTreeReady() {
-    ensureLoaded(true);
   }
 
   function getNode(id) {
@@ -583,8 +570,8 @@ export function createTreeController({ call, applySnapshot, toast }) {
   }
 
   function preload() {
-    ensureLoaded(false);
+    ensureLoaded();
   }
 
-  return { mount, update, activate, onTreeReady, getNode, focusNode, preload };
+  return { mount, update, activate, getNode, focusNode, preload };
 }

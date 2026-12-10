@@ -1,11 +1,13 @@
 import { WIDGETS, h, errorText, tauriInvoke, tauriListen, indexGame, withWidget, createWidgetNode, fillWidget, placeWidgetNode, attachDrag, applyOverlayStyle } from "./shared.js";
-import { forgetTreeModel, loadTreeModel, loadTreeSheet } from "./tree-loader.js";
+import { loadTreeModel, loadTreeSheet } from "./tree-loader.js";
 import { createTreeRenderer } from "./tree-gl.js";
 import { classIndexFor, ascendancyIdFor, nodeView } from "./tree-model.js";
 import { nextPassiveRoute, planLevels } from "./tree-route.js";
 
 const LEVEL_CARD_MS = 16000;
 const ROUTE_SPEED = 1500;
+const ROUTE_DELAY = 0.35;
+const CARD_MAX_TIER = 0.5;
 
 const hud = document.getElementById("hud");
 const editBar = document.getElementById("edit-bar");
@@ -134,7 +136,7 @@ async function showLevelCard(state) {
   const canvas = document.getElementById("lvl-tree");
   if (!lvlRenderer) {
     try {
-      lvlRenderer = createTreeRenderer(canvas, model, { loadSheet: loadTreeSheet, onRestore: hideLevelCard });
+      lvlRenderer = createTreeRenderer(canvas, model, { loadSheet: loadTreeSheet, onRestore: hideLevelCard, maxTier: CARD_MAX_TIER });
     } catch (err) {
       canvas.hidden = true;
       report("level card tree", err);
@@ -151,8 +153,9 @@ async function showLevelCard(state) {
   lvlRenderer.setFocus([...route.allocated, ...route.route, ...route.later]);
   lvlRenderer.highlight(route.later, { color: "#7aa7ff", alpha: 0.45 });
   if (!route.route.includes(route.last)) lvlRenderer.highlight([route.last], { color: "#ffffff", alpha: 0.6 });
-  lvlRenderer.fit([...route.route, route.last], { padding: 28, maxZoom: 0.5 });
-  lvlRenderer.animatePath(route.route, { color: "#ffcf6b", speed: ROUTE_SPEED, delay: 0.25 });
+  lvlRenderer.fit([route.last], { padding: 28, maxZoom: 0.8 });
+  const travel = lvlRenderer.animatePath(route.route, { color: "#ffcf6b", speed: ROUTE_SPEED, delay: ROUTE_DELAY });
+  lvlRenderer.fit([...route.route, route.last], { padding: 28, maxZoom: 0.5, duration: ROUTE_DELAY + travel * 0.9 });
 }
 
 function watchLevel(state) {
@@ -222,13 +225,6 @@ async function boot() {
     if (snap) snap = { ...snap, lastGradedItem: grade };
     render();
     showItemToast(grade);
-  });
-  await tauriListen("wayofexile:art-ready", (event) => {
-    if (event?.kind !== "tree") return;
-    lvlRequest += 1;
-    hideLevelCard();
-    forgetTreeModel();
-    if (levelCardEnabled(snap)) loadTreeModel();
   });
   await tauriListen("wayofexile:hotkey-toast", (message) => {
     showStatusToast(message);

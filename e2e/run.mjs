@@ -149,7 +149,7 @@ function appendedLog(at, { notice }) {
   const log = logWriter();
   areaLines(log, at, "G1_13_1", 12);
   log.at(at + 3000, `: ${CHARACTER} (${CLASS}) is now level 12`);
-  log.at(at + 4000, "Successfully allocated passive skill id: energy_shield15, name: Energy Shield");
+  log.at(at + 4000, "Successfully allocated passive skill id: armour6, name: Armour");
   if (notice) {
     log.at(at + 5000, `: ${CHARACTER} has received +5% to Lightning Resistance.`);
     log.at(at + 6000, `: ${NOTICE}`);
@@ -174,7 +174,7 @@ function buildPlannerJson(name = BUILD_NAME) {
         additional_text: "Rattling Sceptre\n1. 10% increased Spell Damage\n2. +20 to maximum Mana",
       },
     ],
-    passives: [{ id: "attributes99" }, { id: "strength102" }, { id: "dexterity102" }, { id: "attributes115" }],
+    passives: [{ id: "marauder_brute_notable2" }, { id: "stun_threshold7" }, { id: "stun_threshold11" }, { id: "armour14" }],
   })}`;
 }
 
@@ -323,7 +323,7 @@ async function cliLane(ctx) {
     const snap = status();
     expectEqual("level", snap.run.level, 12);
     expectEqual("areaId", snap.run.areaId, "G1_13_1");
-    expectTrue("energy_shield15 is allocated", snap.run.allocatedPassiveIds.includes("energy_shield15"));
+    expectTrue("armour6 is allocated", snap.run.allocatedPassiveIds.includes("armour6"));
     expectTrue("the permanent reward was recorded", snap.run.rewardsEarned.includes("+5% to Lightning Resistance"));
     expectTrue("the notice is listed as unmatched", snap.vetting.unmatchedSystemLines.some((line) => line.text === NOTICE));
     expectEqual("journal gained exactly the new events", lineCount(path.join(fx.out, "journal.jsonl")) - before.journal, 6);
@@ -881,16 +881,8 @@ function mockFeed() {
 }
 
 const TINY_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAACXBIWXMAAAABAAAAAQBPJcTWAAAAI0lEQVR4nGPcX2fHQApgIUk1w6gG4gALkergYFQDMYDkUAIA6HcBuRnKRLkAAAAASUVORK5CYII=", "base64");
-const TINY_WEBP = Buffer.from("UklGRh4AAABXRUJQVlA4TBEAAAAvD8ADAAdQwAI1uP+BiOh/AAA=", "base64");
-const ART_PASSIVES = [
-  [32151, "Crystalline Resistance"],
-  [25482, "Beef"],
-  [58397, "Proficiency"],
-  [5332, "Crystallised Immunities"],
-];
 const ART_GEMS = ["Ice Nova", "Molten Crash", "Chance to Freeze I"];
 const artSlug = (text) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-");
-const artFrame = (keys) => ({ frames: Object.fromEntries(keys.map((key) => [key, { frame: { x: 0, y: 0, w: 16, h: 16 } }])), meta: { scale: "0.5", size: { w: 16, h: 16 } } });
 
 function mockArtServer() {
   const requests = [];
@@ -908,38 +900,7 @@ function mockArtServer() {
     };
     const origin = `http://127.0.0.1:${server.address().port}`;
     const icon = (name) => `${origin}/cdn/gen/image/mock/${artSlug(name)}.png`;
-    const iconPath = (node) => `Art/2DArt/SkillIcons/passives/mock/${node}.png`;
     const route = url.pathname;
-    if (route === "/tree/data.json") {
-      const coords = [
-        [32151, -240, -140, ["25482"], ["+12% to all Elemental Resistances"]],
-        [25482, 0, -140, ["58397"], ["+30 to Strength"]],
-        [58397, 240, -140, ["5332"], ["+25 to Dexterity"]],
-        [5332, 240, 120, [], ["+15% to Fire Resistance", "+10% increased Attack Speed"]],
-      ];
-      const bySkill = Object.fromEntries(coords.map(([skill, x, y, out, stats]) => [skill, { x, y, out, stats }]));
-      const nodes = Object.fromEntries(ART_PASSIVES.map(([skill, name]) => [
-        String(skill),
-        { id: `n${skill}`, skill, name, icon: iconPath(skill), isNotable: true, group: 1, orbit: 0, orbitIndex: 0, ...bySkill[skill] },
-      ]));
-      nodes["50459"] = { id: "warrior_start", skill: 50459, name: "WARRIOR", icon: iconPath(50459), classStartIndex: [0], group: 2, orbit: 0, orbitIndex: 0, x: -720, y: -140, stats: [] };
-      nodes["44871"] = { id: "energy_shield15", skill: 44871, name: "Energy Shield", icon: iconPath(44871), group: 3, orbit: 0, orbitIndex: 0, x: -480, y: -140, stats: ["+15 to maximum Energy Shield"] };
-      const edges = [{ from: 50459, to: 44871 }, { from: 44871, to: 32151 }, ...coords.flatMap(([skill, , , out]) => out.map((to) => ({ from: skill, to: Number(to) })))];
-      const ascendancies = [{ id: "Warrior1", name: "Titan", offsetX: 0, offsetY: 0 }, null, { id: "Warrior3", name: "Smith of Kitava", offsetX: 0, offsetY: 0 }];
-      return json({ min_x: -800, min_y: -400, max_x: 600, max_y: 400, nodes, edges, classes: [{ name: "Warrior", ascendancies }] });
-    }
-    const sheetKeys = {
-      skills: ART_PASSIVES.map(([skill]) => `notableActive:${iconPath(skill)}`),
-      "skills-disabled": ART_PASSIVES.map(([skill]) => `notableInactive:${iconPath(skill)}`),
-      frame: ["frame:NotableFrameUnallocated", "frame:NotableFrameCanAllocate", "frame:NotableFrameAllocated"],
-      line: ["line:LineConnectorNormal", "line:LineConnectorIntermediate", "line:LineConnectorActive"],
-      "group-background": ["startNode:MainCircle", "startNode:MainCircleActive"],
-      background: ["background:Background2"],
-      "background-warrior": ["classWarrior:Class0", "classWarrior:Class1", "classWarrior:Class2", "classWarrior:Class3"],
-    };
-    const sheet = /^\/tree\/assets\/([a-z-]+)\.(json|webp)$/.exec(route);
-    if (sheet?.[2] === "json") return json(artFrame(sheetKeys[sheet[1]] ?? []));
-    if (sheet?.[2] === "webp") return bytes("image/webp", TINY_WEBP);
     if (route === "/trade/api/trade2/data/static") return json({ result: [{ id: "Currency", entries: [{ id: "wisdom", text: "Scroll of Wisdom", image: "/gen/image/mock/wisdom.png" }] }] });
     if (route === "/trade/api/trade2/data/items") {
       return json({
@@ -970,7 +931,7 @@ function mockArtServer() {
   });
   return new Promise((resolve) => server.listen(0, "127.0.0.1", () => {
     const base = `http://127.0.0.1:${server.address().port}`;
-    resolve({ server, requests, searches, env: { WAYOFEXILE_ART_TREE_BASE: `${base}/tree`, WAYOFEXILE_ART_TRADE_BASE: `${base}/trade`, WAYOFEXILE_ART_CDN_BASE: `${base}/cdn` } });
+    resolve({ server, requests, searches, env: { WAYOFEXILE_ART_TRADE_BASE: `${base}/trade`, WAYOFEXILE_ART_CDN_BASE: `${base}/cdn` } });
   }));
 }
 
@@ -1141,7 +1102,7 @@ async function appLane(ctx) {
       noProblems("journey");
     });
 
-    await check("app: bundled zone art and cached official icons show in Journey with no broken images", async () => {
+    await check("app: bundled zone and passive tree art and cached official icons show in Journey with no broken images", async () => {
       const loaded = (selector) => `(() => { const nodes = [...document.querySelectorAll(${js(selector)})]; return nodes.length > 0 && nodes.every((i) => i.complete && i.naturalWidth > 0); })()`;
       await app.until(loaded("#jx-poster:not([hidden])"), "the Journey poster loads");
       expectTrue("the poster is bundled zone art", /art\/zones\/zone-[a-z0-9]+\.webp$/.test(await app.evaluate(`document.getElementById("jx-poster").getAttribute("src")`)));
@@ -1149,27 +1110,27 @@ async function appLane(ctx) {
       await app.until(loaded("img.jx-areaart"), "the area art loads");
       const ggg = path.join(home, "art", "ggg");
       const items = path.join(home, "art", "items");
-      for (const name of ["skills.webp", "skills.json", "skills-disabled.webp", "frame.json", "line.webp", "group-background.json", "tree-index.json", "tree-data.json", "background-warrior.webp", "background-warrior.json", "trade-static.json", "trade-items.json", "url-index.json", "patch.txt"]) {
+      for (const name of ["trade-static.json", "trade-items.json", "url-index.json", "patch.txt"]) {
         await waitFile(() => fs.existsSync(path.join(ggg, name)), `${name} is cached under art/ggg`, 20_000);
       }
       for (const name of ["gem-ice-nova.png", "item-rattling-sceptre.png"]) {
         await waitFile(() => fs.existsSync(path.join(items, name)), `${name} is cached under art/items`, 20_000);
       }
       const tileLoaded = (lane, title) => `(() => { const step = [...document.querySelectorAll('[data-lane="${lane}"] .jx-step')].find((s) => s.querySelector(".jx-sname")?.textContent.includes(${js(title)})); const img = step?.querySelector("img.jx-ico"); return Boolean(img && img.complete && img.naturalWidth > 0); })()`;
-      await app.until(loaded('[data-lane="passives"] .jx-step img.jx-ico'), "passive tiles swap to cropped sprite images");
+      await app.until(loaded('[data-lane="passives"] .jx-step img.jx-ico'), "passive tiles show icons cropped from the bundled tree atlas");
       await app.until(tileLoaded("skills", "Ice Nova"), "the Ice Nova tile swaps to its cached icon");
       await app.until(tileLoaded("items", "Rattling Sceptre"), "the Rattling Sceptre tile swaps to its cached icon");
       await app.until(loaded("#build-btn-art:not([hidden])"), "the ascendancy portrait shows on the build button");
       expectEqual("pending tiles with a cached icon", await app.evaluate(`[...document.querySelectorAll('[data-lane="passives"] .jx-noart[data-art-key]')].length`), 0);
       expectEqual("broken images", await app.evaluate(`[...document.images].filter((i) => i.getAttribute("src") && i.complete && i.naturalWidth === 0).map((i) => i.getAttribute("src").slice(0, 60))`), []);
-      for (const request of ["GET /tree/data.json", "GET /tree/assets/skills.webp", "GET /tree/assets/background-warrior.webp", "GET /trade/api/trade2/data/items", "POST /trade/api/trade2/search/poe2/Standard", "GET /cdn/gen/image/mock/ice-nova.png"]) {
+      for (const request of ["GET /trade/api/trade2/data/items", "POST /trade/api/trade2/search/poe2/Standard", "GET /cdn/gen/image/mock/ice-nova.png"]) {
         expectTrue(`the art mock saw ${request}`, art.requests.includes(request));
       }
       const sceptreSearch = art.searches.find((query) => query.type === "Rattling Sceptre");
       expectEqual("base item search filters out uniques", sceptreSearch?.filters?.type_filters?.filters?.rarity?.option ?? null, "nonunique");
       const gemSearch = art.searches.find((query) => query.type === "Ice Nova");
       expectEqual("gem search omits rarity filter", gemSearch?.filters ?? null, null);
-      expectEqual("art requests outside the mock", art.requests.filter((request) => !/ \/(tree|trade|cdn)\//.test(request)), []);
+      expectEqual("art requests outside the mock", art.requests.filter((request) => !/ \/(trade|cdn)\//.test(request)), []);
       await noBanner("art");
       noProblems("art");
       await shot("journey-art");
@@ -1273,12 +1234,13 @@ async function appLane(ctx) {
         fs.appendFileSync(fx.clientTxt, levelUp.text());
         await overlay.until(`document.getElementById("lvl-card").hidden === false`, "a level-up opens the passive card", 10_000);
         expectEqual("card title", await overlay.evaluate(text("#lvl-title")), "Level 13");
-        expectEqual("last known point is the last Client.txt allocation", await overlay.evaluate(text("#lvl-last")), "Energy Shield");
-        expectEqual("next point is the next build passive on the route", await overlay.evaluate(text("#lvl-next")), "Crystalline Resistance");
+        expectEqual("last known point is the last Client.txt allocation", await overlay.evaluate(text("#lvl-last")), "Armour");
+        expectEqual("next point is the first step on the real tree route", await overlay.evaluate(text("#lvl-next")), "Armour");
+        expectEqual("the note names the build passive the route heads to", await overlay.evaluate(text("#lvl-note")), "Heading to Relentless, 4 points away. Then Stun Threshold, Titan's Determination, Armour");
         expectTrue("the card draws the tree with WebGL2", await overlay.evaluate(`(() => { const c = document.getElementById("lvl-tree"); return c.width > 1 && c.height > 1 && Boolean(c.getContext("webgl2")); })()`));
         if (ctx.shots) await overlay.screenshot(path.join(ctx.shots, "overlay-level-card.png"));
         const taken = logWriter();
-        taken.at(Date.now() + 500, "Successfully allocated passive skill id: attributes99, name: Crystalline Resistance");
+        taken.at(Date.now() + 500, "Successfully allocated passive skill id: armour7, name: Armour");
         fs.appendFileSync(fx.clientTxt, taken.text());
         await overlay.until(`document.getElementById("lvl-card").hidden === true`, "allocating the suggested passive closes the card", 10_000);
         expectEqual("overlay page problems", overlay.problems, []);

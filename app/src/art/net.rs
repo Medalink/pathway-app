@@ -8,16 +8,12 @@ use reqwest::redirect::Policy;
 use super::sweep::nap;
 use super::{Halt, Step};
 
-const TREE_ENV: &str = "WAYOFEXILE_ART_TREE_BASE";
 const TRADE_ENV: &str = "WAYOFEXILE_ART_TRADE_BASE";
 const CDN_ENV: &str = "WAYOFEXILE_ART_CDN_BASE";
 const OFFLINE_ENV: &str = "WAYOFEXILE_ART_OFFLINE";
-const TREE_DEFAULT: &str =
-    "https://raw.githubusercontent.com/grindinggear/poe2-skilltree-export/main";
 const TRADE_DEFAULT: &str = "https://www.pathofexile.com";
 const CDN_DEFAULT: &str = "https://web.poecdn.com";
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
-pub const TREE_DATA_TIMEOUT: Duration = Duration::from_secs(60);
 const SEARCH_GAP: Duration = Duration::from_millis(2100);
 const FETCH_GAP: Duration = Duration::from_millis(1000);
 const INLINE_WAIT: Duration = Duration::from_secs(15);
@@ -25,10 +21,8 @@ const DEFAULT_RETRY: Duration = Duration::from_secs(30);
 
 pub const IMAGE_CAP: usize = 4 * 1024 * 1024;
 pub const JSON_CAP: usize = 4 * 1024 * 1024;
-pub const TREE_DATA_CAP: usize = 12 * 1024 * 1024;
 
 pub struct Endpoints {
-    pub tree: String,
     pub trade: String,
     pub cdn: String,
     pub offline: bool,
@@ -63,7 +57,6 @@ fn is_loopback(url: &str) -> bool {
 impl Endpoints {
     pub fn from_env() -> Self {
         Self {
-            tree: base_from(TREE_ENV, TREE_DEFAULT),
             trade: base_from(TRADE_ENV, TRADE_DEFAULT),
             cdn: base_from(CDN_ENV, CDN_DEFAULT),
             offline: std::env::var_os(OFFLINE_ENV).is_some_and(|value| value == "1"),

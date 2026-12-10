@@ -6,6 +6,8 @@ import {
 import { initTitlebar } from "./titlebar.js";
 import { initTelemetry } from "./telemetry.js";
 import { createTreeController } from "./tree.js";
+import { loadTreeModel, treeSpriteUrl } from "./tree-loader.js";
+import { ascendancyIdFor } from "./tree-model.js";
 
 const PITCH = 124;
 const LANES = [
@@ -55,7 +57,6 @@ let posterKey = null;
 let detailSpec = null;
 const sigs = new Map();
 const artCache = new Map();
-const sheetCache = new Map();
 const tileInfo = new WeakMap();
 const graders = [];
 let lastGradeSig = "";
@@ -98,55 +99,23 @@ async function call(cmd, args) {
 
 const stepMeta = (step) => ({ passiveGraphId: step.passiveGraphId ?? null, title: step.title });
 
-function loadSheet(sheet) {
-  if (!sheetCache.has(sheet)) {
-    const loaded = tauriInvoke("read_art_sheet", { sheet }).then(
-      (url) => new Promise((resolve) => {
-        if (typeof url !== "string" || !url) return resolve(null);
-        const image = new Image();
-        image.onload = () => resolve(image);
-        image.onerror = () => resolve(null);
-        image.src = url;
-      }),
-      () => null,
-    );
-    sheetCache.set(sheet, loaded);
-    loaded.then((image) => {
-      if (!image && sheetCache.get(sheet) === loaded) sheetCache.delete(sheet);
-    });
+async function treeArt(key, meta) {
+  const model = await loadTreeModel();
+  if (!model) return null;
+  if (meta?.ascendancy) {
+    const id = ascendancyIdFor(model, meta.ascendancy);
+    const art = model.ascendancyArt.find((entry) => entry.ascendancy === id);
+    return art ? treeSpriteUrl(model, art.frame, 256) : null;
   }
-  return sheetCache.get(sheet);
-}
-
-async function cropSprite({ sheet, x, y, w, h: height }, size) {
-  const image = await loadSheet(sheet);
-  if (!image) return null;
-  const canvas = document.createElement("canvas");
-  canvas.width = size;
-  canvas.height = size;
-  const context = canvas.getContext("2d");
-  if (!context) return null;
-  context.imageSmoothingQuality = "high";
-  context.drawImage(image, x, y, w, height, 0, 0, size, size);
-  const url = canvas.toDataURL("image/png");
-  if (sheet.startsWith("background-")) sheetCache.delete(sheet);
-  return url;
+  const index = model.bySkill.get(meta?.passiveGraphId) ?? model.byName.get(meta?.title?.toLowerCase() ?? "");
+  const icon = index === undefined ? null : model.nodes[index].icon;
+  return icon ? treeSpriteUrl(model, icon, 64) : null;
 }
 
 async function resolveArt(key, meta) {
-  let asset = null;
-  try {
-    asset = await tauriInvoke("resolve_art", {
-      key,
-      passiveGraphId: meta?.passiveGraphId ?? null,
-      title: meta?.title ?? null,
-      ascendancy: meta?.ascendancy ?? null,
-    });
-  } catch {
-    return null;
-  }
-  if (asset?.kind === "dataUrl" && asset.url) return asset.url;
-  if (asset?.kind === "sprite") return cropSprite(asset, meta?.ascendancy || key.startsWith("asc-") ? 256 : 64);
+  const local = await tauriInvoke("read_local_art", { key }).catch(() => null);
+  if (local) return local;
+  if (meta?.ascendancy || key.startsWith("pas-") || Number.isFinite(meta?.passiveGraphId)) return treeArt(key, meta);
   return null;
 }
 
@@ -182,12 +151,6 @@ function onArtReady(event) {
   if (event?.kind === "item" && event.key) {
     artCache.delete(event.key);
     for (const tile of document.querySelectorAll(`.jx-noart[data-art-key="${CSS.escape(event.key)}"]`)) fillTile(tile);
-  } else if (event?.kind === "tree") {
-    treeCtrl.onTreeReady();
-    for (const key of [...artCache.keys()]) if (key.startsWith("pas-") || key.startsWith("asc-")) artCache.delete(key);
-    sheetCache.clear();
-    for (const tile of document.querySelectorAll('.jx-noart[data-art-key^="pas-"], .jx-noart[data-art-key^="asc-"]')) fillTile(tile);
-    renderPortrait(true);
   }
 }
 

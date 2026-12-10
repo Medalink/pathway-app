@@ -8,25 +8,14 @@ use tauri::{AppHandle, Emitter, Manager};
 use wayofexile_core::model::{ActiveBuild, StepKind};
 use wayofexile_core::{Workspace, store};
 
-use super::net::{
-    self, Endpoints, IMAGE_CAP, JSON_CAP, Kind, REQUEST_TIMEOUT, Reply, TREE_DATA_CAP,
-    TREE_DATA_TIMEOUT,
-};
+use super::net::{self, Endpoints, IMAGE_CAP, JSON_CAP, Kind, REQUEST_TIMEOUT, Reply};
 use super::trade::{self, Catalog};
-use super::tree::{self, ggg_dir};
 use super::{Halt, Step, safe_name};
 use crate::state;
 
 const MAX_RESUME_WAIT: Duration = Duration::from_secs(600);
 const RESUME_PAD: Duration = Duration::from_millis(50);
-const CORE_CACHE_FILES: [&str; 6] = [
-    "skills.webp",
-    "skills.json",
-    "tree-index.json",
-    tree::TREE_DATA_FILE,
-    "trade-static.json",
-    "trade-items.json",
-];
+const CORE_CACHE_FILES: [&str; 2] = ["trade-static.json", "trade-items.json"];
 
 static GENERATION: Mutex<u64> = Mutex::new(0);
 static WAKE: Condvar = Condvar::new();
@@ -105,7 +94,7 @@ impl Ctx<'_> {
     }
 
     fn ggg(&self) -> PathBuf {
-        ggg_dir(&self.art_dir)
+        self.art_dir.join("ggg")
     }
 
     fn download(&self, url: &str, cap: usize) -> Step<Reply> {
@@ -131,50 +120,6 @@ impl Ctx<'_> {
 fn is_image(bytes: &[u8]) -> bool {
     bytes.starts_with(b"\x89PNG\r\n\x1a\n")
         || (bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP")
-}
-
-fn keep_image(bytes: &[u8]) -> Option<Vec<u8>> {
-    is_image(bytes).then(|| bytes.to_vec())
-}
-
-fn keep_json(bytes: &[u8]) -> Option<Vec<u8>> {
-    serde_json::from_slice::<serde::de::IgnoredAny>(bytes)
-        .ok()
-        .map(|_| bytes.to_vec())
-}
-
-fn ensure_tree_data(ctx: &Ctx<'_>, force: bool, sync: &mut SyncState) -> Step<()> {
-    let index_path = ctx.ggg().join("tree-index.json");
-    let data_path = ctx.ggg().join(tree::TREE_DATA_FILE);
-    if !force && index_path.is_file() && data_path.is_file() {
-        return Ok(());
-    }
-    let url = format!("{}/data.json", ctx.net.tree);
-    let reply = match ctx.download_with_timeout(&url, TREE_DATA_CAP, TREE_DATA_TIMEOUT) {
-        Ok(reply) => reply,
-        Err(Halt::Failed) => {
-            sync.all_ok = false;
-            return Ok(());
-        }
-        Err(halt) => return Err(halt),
-    };
-    let Some(index) = tree::build_index(&reply.body) else {
-        sync.all_ok = false;
-        return Ok(());
-    };
-    let Ok(index_bytes) = serde_json::to_vec_pretty(&index) else {
-        sync.all_ok = false;
-        return Ok(());
-    };
-    if store::write_atomic(&data_path, &reply.body).is_err()
-        || store::write_atomic(&index_path, &index_bytes).is_err()
-    {
-        sync.all_ok = false;
-        return Ok(());
-    }
-    let _ = std::fs::remove_file(ctx.ggg().join("tree-graph.json"));
-    sync.changed = true;
-    Ok(())
 }
 
 struct CacheFile<'a> {
@@ -238,50 +183,6 @@ fn patch_stale(ctx: &Ctx<'_>) -> Option<String> {
     } else {
         Some(patch.to_owned())
     }
-}
-
-fn ensure_sheet(ctx: &Ctx<'_>, stem: &str, force: bool, sync: &mut SyncState) -> Step<()> {
-    let base = &ctx.net.tree;
-    sync.ensure(
-        ctx,
-        &CacheFile {
-            name: &format!("{stem}.webp"),
-            url: format!("{base}/assets/{stem}.webp"),
-            cap: IMAGE_CAP,
-            timeout: REQUEST_TIMEOUT,
-            convert: keep_image,
-        },
-        force,
-    )?;
-    sync.ensure(
-        ctx,
-        &CacheFile {
-            name: &format!("{stem}.json"),
-            url: format!("{base}/assets/{stem}.json"),
-            cap: JSON_CAP,
-            timeout: REQUEST_TIMEOUT,
-            convert: keep_json,
-        },
-        force,
-    )
-}
-
-fn ensure_tree(ctx: &Ctx<'_>, force: bool, sync: &mut SyncState) -> Step<()> {
-    ensure_sheet(ctx, tree::SKILLS_SHEET, force, sync)?;
-    ensure_tree_data(ctx, force, sync)?;
-    if sync.changed {
-        tree::invalidate_tree();
-    }
-    for stem in tree::tree_sheet_stems(&ctx.art_dir) {
-        if stem == tree::SKILLS_SHEET || !safe_name(&stem) {
-            continue;
-        }
-        ensure_sheet(ctx, &stem, force, sync)?;
-    }
-    if sync.changed {
-        tree::invalidate_tree();
-    }
-    Ok(())
 }
 
 fn ensure_trade(ctx: &Ctx<'_>, force: bool, sync: &mut SyncState) -> Step<()> {
@@ -490,15 +391,9 @@ fn phases(ctx: &Ctx<'_>, active: Option<&ActiveBuild>, changed: &mut bool) -> St
     ctx.alive()?;
     let pending_patch = patch_stale(ctx);
     let force = pending_patch.is_some();
-    let mut tree_sync = SyncState::new();
-    ensure_tree(ctx, force, &mut tree_sync)?;
-    if tree_sync.changed && tree::tree_ready(&ctx.art_dir) {
-        ctx.announce(&json!({ "kind": "tree" }));
-        let _ = state::publish(ctx.app);
-    }
     let mut trade_sync = SyncState::new();
     ensure_trade(ctx, force, &mut trade_sync)?;
-    if let Some(patch) = pending_patch.filter(|_| tree_sync.all_ok && trade_sync.all_ok) {
+    if let Some(patch) = pending_patch.filter(|_| trade_sync.all_ok) {
         let ggg = ctx.ggg();
         if CORE_CACHE_FILES.iter().all(|name| ggg.join(name).is_file()) {
             let _ = store::write_atomic(&ggg.join("patch.txt"), patch.as_bytes());
