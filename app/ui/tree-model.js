@@ -11,12 +11,14 @@ const FRAME_KEYS = {
   oracleNotable: ["frame:OracleFrameNotableUnallocated", "frame:OracleFrameNotableCanAllocate", "frame:OracleFrameNotableAllocated"],
   ascNormal: ["frame:AscendancyFrameNormalUnallocated", "frame:AscendancyFrameNormalCanAllocate", "frame:AscendancyFrameNormalAllocated"],
   ascNotable: ["frame:AscendancyFrameNotableUnallocated", "frame:AscendancyFrameNotableCanAllocate", "frame:AscendancyFrameNotableAllocated"],
+  ascMultichoice: ["frame:AscendancyFrameMultichoiceUnallocated", "frame:AscendancyFrameMultichoiceCanAllocate", "frame:AscendancyFrameMultichoiceAllocated"],
   ascStart: ["frame:AscendancyStartNode", "frame:AscendancyStartNode", "frame:AscendancyStartNode"],
 };
 
 const BACKING_KEYS = {
   ascNormal: "frame:AscendancyFrameNormalBacking",
   ascNotable: "frame:AscendancyFrameNotableBacking",
+  ascMultichoice: "frame:AscendancyFrameNotableBacking",
 };
 
 const ICON_PREFIX = { normal: "normal", notable: "notable", keystone: "keystone" };
@@ -53,6 +55,7 @@ function nodeKind(node) {
 
 function frameFamily(node, kind) {
   if (kind === "ascStart") return "ascStart";
+  if (node.ascendancyId && (node.isMultipleChoice || node.isMultipleChoiceVariant)) return "ascMultichoice";
   if (node.ascendancyId) return kind === "notable" ? "ascNotable" : "ascNormal";
   if (kind === "jewel") return node.isBlighted ? "blightedJewel" : "jewel";
   if (node.isBlighted && kind === "notable") return "blightedNotable";
