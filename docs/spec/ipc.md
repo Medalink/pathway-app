@@ -14,7 +14,7 @@ Each actor owns its own file (no mixed writes):
 - `vetting.jsonl`: Append-only `VettingEntry` records (matched gameplay signal categories + unmatched `: ` system lines for beta testing on new patches; chat channels and instance server lines are excluded).
 - `upload-state.json`: `UploadState` (`server`, `installId`, `token`, `linked`, `accountName`, `lastPayloadHash`, `lastSyncMs`, `totalUploads`, `log`; credentials clear automatically when switching servers and `token` is never returned over IPC).
 - `progress.json`: `ProgressState` (`selectedBuildId`, `pinnedCharacter`, `tickedStepIds`, `claimedBonuses`, `atlasCounts`, `manualLevelOverride`, `recentKeys`).
-- `overlay.json`: `OverlayConfig` (`visible`, `editMode`, `opacity`, `snapGrid`, `widgets` map of `id -> { enabled, x, y, width, ignoreClicks }`, `layout`). `x`/`y` are screen percentages of each widget's anchor: top-left for most, bottom-centre for `xp`, bottom-left for `gems`, bottom-right for `gear`. When `layout` is below the current layout (2), loading resets every widget's position to the defaults, keeps its on/off and click settings, and drops widgets that no longer exist.
+- `overlay.json`: `OverlayConfig` (`visible`, `editMode`, `opacity`, `snapGrid`, `widgets` map of `id -> { enabled, x, y, width, ignoreClicks }`, `layout`, `fittedHeight`). `x`/`y` are screen percentages of each widget's anchor: top-left for most, bottom-centre for `xp`, bottom-left for `gems`, bottom-right for `gear`. When `layout` is below the current layout (2), loading resets every widget's position to the defaults, keeps its on/off and click settings, and drops widgets that no longer exist. The first time the overlay is shown and `fittedHeight` is null, the app sets `fontScale` from the screen height (1440 logical px = 100%, rounded to 5, clamped to 75–150) and records that height in `fittedHeight`; it never refits after that. The height comes from `[DISPLAY] resolution_height` in `poe2_production_Config.ini` (divided by the Windows display scale) when the game is not in borderless windowed mode, otherwise from the primary monitor. A `fontScale` other than 100 counts as the player's own choice and is kept.
 - `art/`: Cached official PoE2 icons (`ggg/` trade data and signed URL index, `items/` cached `web.poecdn.com` PNGs) plus optional local overrides. Dark-masked zone banners live in `app/ui/art/zones/`; passive tree data and art are bundled in `app/ui/art/tree/` (`data.json`, `atlas.json`, WebP sheets) and read by the UI directly.
 - `builds/`: Imported builds (`.xml` PoB2 exports, `.build` Build Planner files, `.maxroll.json` Maxroll profiles) plus `cache/` (24h local cache for fetched Maxroll guides/planners, `poe.ninja` characters/PoBs, and `pobb.in` pastes).
 
@@ -169,7 +169,8 @@ Each actor owns its own file (no mixed writes):
       "item": { "enabled": true, "x": 44, "y": 10 },
       "vendor": { "enabled": true, "x": 38, "y": 2 }
     },
-    "layout": 2
+    "layout": 2,
+    "fittedHeight": 1440
   },
   "lastGradedItem": {
     "name": "string",

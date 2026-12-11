@@ -302,8 +302,34 @@ impl Workspace {
         Ok(config.with_current_layout())
     }
 
-    pub fn set_overlay_config(&self, config: OverlayConfig) -> Result<OverlayConfig> {
+    pub fn set_overlay_config(&self, mut config: OverlayConfig) -> Result<OverlayConfig> {
         let _guard = self.guard();
+        if config.fitted_height.is_none() {
+            config.fitted_height = self.load_overlay()?.fitted_height;
+        }
+        store::write_json(&self.paths.overlay(), &config)?;
+        Ok(config)
+    }
+
+    pub fn fit_overlay_to_screen(
+        &self,
+        monitor_height: f64,
+        scale_factor: f64,
+    ) -> Result<OverlayConfig> {
+        let _guard = self.guard();
+        let mut config = self.load_overlay()?;
+        if !config.needs_screen_fit() {
+            return Ok(config);
+        }
+        let game_height = self
+            .load_settings()?
+            .docs_dir
+            .as_deref()
+            .and_then(|dir| tail::read_config_ini(Path::new(dir)).game_height);
+        let height = game_height.map_or(monitor_height, |height| {
+            f64::from(height) / scale_factor.max(1.0)
+        });
+        config.fit_to_screen(height);
         store::write_json(&self.paths.overlay(), &config)?;
         Ok(config)
     }

@@ -34,7 +34,7 @@ pub fn grade_and_publish(app: &AppHandle, raw: &str) -> Result<Option<ItemGrade>
 }
 
 fn apply_overlay(app: &AppHandle, config: OverlayConfig) -> Result<OverlayConfig, String> {
-    apply_overlay_now(app, &config)?;
+    let config = apply_overlay_now(app, config)?;
     let _ = app.emit("wayofexile:overlay", &config);
     publish(app)?;
     Ok(config)

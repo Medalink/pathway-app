@@ -4,7 +4,7 @@ use std::sync::{Mutex, PoisonError};
 
 use tauri::{AppHandle, Emitter, Manager};
 use wayofexile_core::Workspace;
-use wayofexile_core::model::AppSnapshot;
+use wayofexile_core::model::{AppSnapshot, OverlayConfig};
 
 use crate::{clipboard, hotkey, overlay, updater, upload, watch};
 
@@ -52,10 +52,18 @@ fn sync_overlay_focus(app: &AppHandle) {
     }
 }
 
-pub fn apply_overlay_now(
-    app: &AppHandle,
-    config: &wayofexile_core::model::OverlayConfig,
-) -> Result<(), String> {
+fn fit_overlay_once(app: &AppHandle, config: OverlayConfig) -> OverlayConfig {
+    if !config.needs_screen_fit() {
+        return config;
+    }
+    let (height, scale) = overlay::screen_height_and_scale(app);
+    app.state::<Workspace>()
+        .fit_overlay_to_screen(height, scale)
+        .unwrap_or(config)
+}
+
+pub fn apply_overlay_now(app: &AppHandle, config: OverlayConfig) -> Result<OverlayConfig, String> {
+    let config = fit_overlay_once(app, config);
     let _guard = OVERLAY_SYNC_LOCK
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
@@ -64,16 +72,16 @@ pub fn apply_overlay_now(
         .run_state()
         .map(|run| run.game_focused)
         .unwrap_or(true);
-    overlay::apply(app, config, focused)?;
+    overlay::apply(app, &config, focused)?;
     OVERLAY_SHOWN.store(
-        if overlay::should_show(config, focused) {
+        if overlay::should_show(&config, focused) {
             2
         } else {
             1
         },
         Ordering::Release,
     );
-    Ok(())
+    Ok(config)
 }
 
 pub fn snapshot(app: &AppHandle) -> Result<AppSnapshot, String> {

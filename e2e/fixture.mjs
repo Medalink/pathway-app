@@ -155,7 +155,7 @@ export function writeFixture(root, customLog = null) {
   const clientTxt = path.join(dirs.game, "logs", "Client.txt");
   fs.writeFileSync(clientTxt, log.text);
   fs.writeFileSync(path.join(dirs.docs, "BuildPlanner", "Demo.build"), buildPlannerJson());
-  fs.writeFileSync(path.join(dirs.docs, "poe2_production_Config.ini"), "[UI]\noutput_all_dialogue_to_chat=true\nitem_filter=DemoConfigFilter\n");
+  fs.writeFileSync(path.join(dirs.docs, "poe2_production_Config.ini"), "[DISPLAY]\nborderless_windowed_fullscreen=false\nresolution_width=1920\nresolution_height=1080\n[UI]\noutput_all_dialogue_to_chat=true\nitem_filter=DemoConfigFilter\n");
   fs.writeFileSync(path.join(dirs.docs, "DemoLocal.filter"), "Show\n  Rarity Unique\n");
   fs.writeFileSync(path.join(dirs.pob, `${POB_NAME}.xml`), pobXml());
   return { ...dirs, clientTxt, lastMs: log.lastMs };

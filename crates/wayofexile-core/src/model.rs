@@ -674,6 +674,9 @@ pub struct OverlayHotkeys {
 }
 
 pub const OVERLAY_LAYOUT: u8 = 2;
+const DESIGN_HEIGHT: f64 = 1440.0;
+const FONT_SCALE_STEP: f64 = 5.0;
+const FONT_SCALE_RANGE: (f64, f64) = (75.0, 150.0);
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -698,6 +701,8 @@ pub struct OverlayConfig {
     pub widgets: BTreeMap<String, WidgetPlacement>,
     #[serde(default)]
     pub layout: u8,
+    #[serde(default)]
+    pub fitted_height: Option<u32>,
 }
 
 impl OverlayConfig {
@@ -716,6 +721,22 @@ impl OverlayConfig {
         }
         self.layout = OVERLAY_LAYOUT;
         self
+    }
+
+    pub fn needs_screen_fit(&self) -> bool {
+        self.visible && self.fitted_height.is_none()
+    }
+
+    pub fn fit_to_screen(&mut self, logical_height: f64) {
+        if self.fitted_height.is_some() {
+            return;
+        }
+        if self.font_scale == 100 {
+            let scale = (logical_height / DESIGN_HEIGHT * 100.0 / FONT_SCALE_STEP).round()
+                * FONT_SCALE_STEP;
+            self.font_scale = scale.clamp(FONT_SCALE_RANGE.0, FONT_SCALE_RANGE.1) as u8;
+        }
+        self.fitted_height = Some(logical_height.round().max(1.0) as u32);
     }
 }
 
@@ -765,6 +786,7 @@ impl Default for OverlayConfig {
             hotkeys: OverlayHotkeys::default(),
             widgets,
             layout: OVERLAY_LAYOUT,
+            fitted_height: None,
         }
     }
 }

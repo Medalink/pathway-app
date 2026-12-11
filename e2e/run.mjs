@@ -1048,6 +1048,7 @@ async function appLane(ctx) {
       await app.evaluate(click("#ov-visible"));
       await app.until(`document.getElementById("ov-visible").checked`, "Show Overlay stays on");
       await waitFile(() => overlayFile().visible === true, "overlay.json records visible");
+      await waitFile(() => overlayFile().fontScale === 75 && overlayFile().fittedHeight > 0 && overlayFile().fittedHeight <= 1080, "first show fits the overlay to the game's 1080p config resolution (75% font)");
       const overlay = await app.attach(/overlay\.html/, 10_000);
       try {
         await overlay.until(`document.body.hidden === false && Boolean(document.querySelector('#hud [data-widget="vendor"]'))`, "the overlay page shows");

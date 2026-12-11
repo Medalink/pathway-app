@@ -43,6 +43,7 @@ pub struct ConfigIniStatus {
     pub found: bool,
     pub dialogue_to_chat: bool,
     pub item_filter: Option<String>,
+    pub game_height: Option<u32>,
 }
 
 struct Batch {
@@ -250,6 +251,8 @@ pub fn read_config_ini(docs_dir: &Path) -> ConfigIniStatus {
     let mut dialogue_to_chat = false;
     let mut active_filter: Option<String> = None;
     let mut loaded_filter: Option<String> = None;
+    let mut borderless = false;
+    let mut resolution_height: Option<u32> = None;
     for line in text.lines() {
         let Some((key, value)) = line.split_once('=') else {
             continue;
@@ -262,11 +265,16 @@ pub fn read_config_ini(docs_dir: &Path) -> ConfigIniStatus {
             active_filter = Some(value.to_owned());
         } else if key.eq_ignore_ascii_case("item_filter_loaded_successfully") && !value.is_empty() {
             loaded_filter = Some(value.to_owned());
+        } else if key.eq_ignore_ascii_case("borderless_windowed_fullscreen") {
+            borderless = value.eq_ignore_ascii_case("true");
+        } else if key.eq_ignore_ascii_case("resolution_height") {
+            resolution_height = value.parse().ok().filter(|height| *height > 0);
         }
     }
     ConfigIniStatus {
         found: true,
         dialogue_to_chat,
         item_filter: active_filter.or(loaded_filter),
+        game_height: resolution_height.filter(|_| !borderless),
     }
 }

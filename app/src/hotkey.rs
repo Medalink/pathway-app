@@ -224,7 +224,7 @@ fn dispatch_hotkey(app: &AppHandle, id: i32) {
             if let Ok(current) = workspace.load_overlay()
                 && let Ok(saved) = workspace.set_overlay_visible(!current.visible)
             {
-                let _ = state::apply_overlay_now(app, &saved);
+                let saved = state::apply_overlay_now(app, saved.clone()).unwrap_or(saved);
                 let _ = app.emit("wayofexile:overlay", &saved);
                 let _ = state::publish(app);
             }
@@ -236,7 +236,7 @@ fn dispatch_hotkey(app: &AppHandle, id: i32) {
                     current.visible = true;
                 }
                 if let Ok(saved) = workspace.set_overlay_config(current) {
-                    let _ = state::apply_overlay_now(app, &saved);
+                    let saved = state::apply_overlay_now(app, saved.clone()).unwrap_or(saved);
                     let _ = app.emit("wayofexile:overlay", &saved);
                     let _ = state::publish(app);
                 }

@@ -27,6 +27,15 @@ fn monitor_bounds(app: &AppHandle) -> (f64, f64, f64, f64) {
     (position.x, position.y, size.width, size.height)
 }
 
+pub fn screen_height_and_scale(app: &AppHandle) -> (f64, f64) {
+    let scale = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .map_or(1.0, |monitor| monitor.scale_factor());
+    (monitor_bounds(app).3, scale)
+}
+
 fn window(app: &AppHandle) -> Result<WebviewWindow, String> {
     let _creating = CREATING.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(existing) = app.get_webview_window(LABEL) {

@@ -167,8 +167,9 @@ fn main() {
                 overlay_config.edit_mode = false;
                 best_effort(workspace.set_overlay_edit_mode(false));
             }
-            best_effort(state::apply_overlay_now(app.handle(), &overlay_config));
-            let _ = hotkey::sync(app.handle(), &overlay_config.hotkeys);
+            let hotkeys = overlay_config.hotkeys.clone();
+            best_effort(state::apply_overlay_now(app.handle(), overlay_config));
+            let _ = hotkey::sync(app.handle(), &hotkeys);
             watch::start(app.handle().clone());
             clipboard::start(app.handle().clone());
             art::start(app.handle().clone());
