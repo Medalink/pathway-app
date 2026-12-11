@@ -130,7 +130,7 @@ async function connect(port, wanted, giveUpAfter, fail) {
         const text = await evaluate(`document.body.innerText.replace(/\\s+/g, " ").slice(0, 300)`).catch(() => "");
         throw new Error(`${what}\n  not true after ${ms} ms\n  last value ${JSON.stringify(seen)?.slice(0, 200)}\n  page text  ${JSON.stringify(text)}`);
       }
-      await pause(20);
+      await pause(performance.now() - started < 100 ? 5 : 20);
     }
   };
 

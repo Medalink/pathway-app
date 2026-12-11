@@ -41,8 +41,7 @@ function startServer(cli, port) {
   return { ready, stop, stderr: () => stderr };
 }
 
-async function stateEvents(base, wanted) {
-  const response = await fetch(`${base}/events`);
+async function stateEvents(response, wanted) {
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   return within(
@@ -52,7 +51,9 @@ async function stateEvents(base, wanted) {
         const { value, done } = await reader.read();
         if (done) throw new Error("the event stream ended");
         buffer += decoder.decode(value, { stream: true });
-        for (const frame of buffer.split("\n\n").slice(0, -1)) {
+        const frames = buffer.split("\n\n");
+        buffer = frames.pop();
+        for (const frame of frames) {
           const data = frame.split("\n").find((line) => line.startsWith("data: "));
           const message = data ? JSON.parse(data.slice(6)) : null;
           if (message?.event === "wayofexile:state" && wanted(message.payload)) {
@@ -60,7 +61,6 @@ async function stateEvents(base, wanted) {
             return message.payload;
           }
         }
-        buffer = buffer.slice(buffer.lastIndexOf("\n\n") + 2);
       }
     })(),
     "the state event",
@@ -84,12 +84,11 @@ export async function devhostSmoke({ cli }) {
     const refused = await ipc("update_install");
     if (refused.ok || !/desktop app only/.test(refused.error)) throw new Error(`a desktop-only command should say so: ${JSON.stringify(refused)}`);
 
-    const levelled = stateEvents(base, (snapshot) => snapshot.run.level === 12);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    const events = await fetch(`${base}/events`, { signal: AbortSignal.timeout(SMOKE_MS) });
     const log = logWriter();
     log.at(Date.now(), `: ${CHARACTER} (${CLASS}) is now level 12`);
     fs.appendFileSync(state.value.health.clientLogPath, log.text());
-    await levelled;
+    await stateEvents(events, (snapshot) => snapshot.run.level === 12);
 
     const problems = driftProblems(commandDrift(cli));
     if (problems.length) throw new Error(problems.join("\n"));

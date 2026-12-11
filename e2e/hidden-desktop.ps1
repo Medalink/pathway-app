@@ -6,7 +6,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-Add-Type -TypeDefinition @'
+$source = @'
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -225,17 +225,40 @@ public static class HiddenDesktop
         if (watched != IntPtr.Zero) CloseHandle(watched);
         CloseHandle(job);
         CloseDesktop(desktop);
-        if (result != 0)
-        {
-            TryPrintCapturedOutput(log, logPath, result);
-            File.Delete(logPath);
-        }
+        if (result != 0) TryPrintCapturedOutput(log, logPath, result);
         if (referenced) log.SafeFileHandle.DangerousRelease();
         log.Dispose();
+        File.Delete(logPath);
         return result;
     }
 }
 '@
+
+$key = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes("$($PSVersionTable.PSVersion) $source")))
+$cache = [IO.Directory]::CreateDirectory((Join-Path (Split-Path -Parent $Exe) 'e2e'))
+$assembly = Join-Path $cache.FullName "HiddenDesktop-$key.dll"
+if (-not [IO.File]::Exists($assembly)) {
+    $lock = [Threading.Mutex]::new($false, "WayOfExile-Launcher-$key")
+    try {
+        try { $null = $lock.WaitOne() } catch [Threading.AbandonedMutexException] {}
+        try {
+            if (-not [IO.File]::Exists($assembly)) {
+                $part = "$assembly.$PID.dll"
+                try {
+                    Add-Type -TypeDefinition $source -OutputAssembly $part
+                    [IO.File]::Move($part, $assembly)
+                } finally {
+                    [IO.File]::Delete($part)
+                }
+            }
+        } finally {
+            $lock.ReleaseMutex()
+        }
+    } finally {
+        $lock.Dispose()
+    }
+}
+Add-Type -LiteralPath $assembly
 
 $quoted = @($Exe) + $Arguments | ForEach-Object { '"' + ($_ -replace '"', '\"') + '"' }
 exit [HiddenDesktop]::Run(($quoted -join ' '), $Parent, $CloseFile)
