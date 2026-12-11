@@ -38,7 +38,8 @@ export function noteSlowWait(started, what) {
 
 export const js = (value) => (JSON.stringify(value) ?? "undefined").replace(/[<>/]/g, (c) => UNSAFE_IN_CODE[c]);
 
-const ATTACH_MS = 20000;
+export const STARTUP_MS = 20000;
+const ATTACH_MS = STARTUP_MS;
 const ANSWER_MS = 2000;
 const CLOSE_MS = 10000;
 

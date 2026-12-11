@@ -6,7 +6,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import zlib from "node:zlib";
-import { EXIT_WINDOW_ON_ACTIVE_DESKTOP, js, launch, noteSlowWait } from "./cdp.mjs";
+import { EXIT_WINDOW_ON_ACTIVE_DESKTOP, STARTUP_MS, js, launch, noteSlowWait } from "./cdp.mjs";
 import { devhostSmoke } from "./devhost.mjs";
 import { CHARACTER, CLASS, BUILD_NAME, POB_NAME, CHAT_MARKERS, SERVER_IP, NOTICE, AREAS, SCENES, MINUTE, stamp, logWriter, areaLines, clientLog, appendedLog, buildPlannerJson, pobXml, writeFixture, cleanEnv } from "./fixture.mjs";
 
@@ -1022,7 +1022,7 @@ async function appLane(ctx) {
         const startup = path.join(home, "startup-error.txt");
         throw new Error(`${error.message}${fs.existsSync(startup) ? `\n    startup-error.txt: ${readText(startup)}` : ""}`);
       }
-      await app.until(`document.body.dataset.view === "journey" && ${count("#jx-tape .jx-tick")} === 100`, "the Journey ruler is drawn");
+      await app.until(`document.body.dataset.view === "journey" && ${count("#jx-tape .jx-tick")} === 100`, "the Journey ruler is drawn", STARTUP_MS);
       noWindowOnDesktopInUse("start");
     });
     if (!app) return;
@@ -1689,7 +1689,7 @@ async function catchUpAppLane(ctx) {
   try {
     await check("app: mid-campaign Act 2 hides fake level 1, syncs manually, and hands off on level-up", async () => {
       app = await launch({ exe: ctx.appExe, home, env: { WAYOFEXILE_ART_OFFLINE: "1" } });
-      await app.until(`document.body.dataset.view === "journey" && ${text("#jx-zone")} === "Mawdun Quarry"`, "Act 2 Mawdun Quarry loads");
+      await app.until(`document.body.dataset.view === "journey" && ${text("#jx-zone")} === "Mawdun Quarry"`, "Act 2 Mawdun Quarry loads", STARTUP_MS);
       expectEqual("unconfirmed level shows dash", await app.evaluate(text("#jx-level")), "-");
       expectTrue("act header shows Act 2", (await app.evaluate(text("#jx-part"))).startsWith("Act 2"));
       expectTrue("pips label shows Act 2", (await app.evaluate(text("#jx-pips-label"))).startsWith("Act 2"));
