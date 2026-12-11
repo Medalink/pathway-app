@@ -220,6 +220,8 @@ Each actor owns its own file (no mixed writes):
 }
 ```
 
+A `suggested` vendor regex has two quoted groups, and the game shows only items that match both: what to buy (`"(Glass Shank|ss: (Helmets|Rings))"`: weapon and off-hand base names from the build plus `ss: (<item class>)` for armour and jewellery slots), then which mods to look for (`"ss: (Amulets|Rings)|movement speed|maximum life"`; repeating the jewellery classes keeps every ring, amulet and belt visible). A build without known item classes gets only the mods group.
+
 ## Tauri Commands
 
 - `get_game_data() -> GameDataView`

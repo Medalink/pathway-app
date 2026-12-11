@@ -790,7 +790,7 @@ pub fn load_planner_text(
         .link
         .clone()
         .filter(|link| link.trim().to_ascii_lowercase().starts_with("https://"));
-    let vendor_regexes = suggest_vendor_regex(&steps).into_iter().collect();
+    let vendor_regexes = suggest_vendor_regex(game, &steps).into_iter().collect();
     Ok(LoadedBuild {
         summary: BuildSummary {
             id: id.clone(),
@@ -1097,7 +1097,7 @@ pub fn load_pob_text(
     let notes_text = child(root, "Notes").map(pob_item_text).unwrap_or_default();
     let (mut vendor_regexes, loot_filters) = extract_text_resources(&notes_text, "notes");
     if vendor_regexes.is_empty()
-        && let Some(suggested) = suggest_vendor_regex(&steps)
+        && let Some(suggested) = suggest_vendor_regex(game, &steps)
     {
         vendor_regexes.push(suggested);
     }
@@ -1547,7 +1547,7 @@ pub fn load_maxroll_value(
 
     let mut vendor_regexes = imported.vendor_regexes.clone();
     if vendor_regexes.is_empty()
-        && let Some(suggested) = suggest_vendor_regex(&steps)
+        && let Some(suggested) = suggest_vendor_regex(game, &steps)
     {
         vendor_regexes.push(suggested);
     }

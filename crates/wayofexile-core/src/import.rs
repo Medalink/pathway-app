@@ -1373,7 +1373,117 @@ pub fn extract_maxroll_block_resources(blocks: &Value) -> (Vec<VendorRegex>, Vec
     (regexes, filters)
 }
 
-pub fn suggest_vendor_regex(steps: &[BuildStep]) -> Option<VendorRegex> {
+const CLASS_MATCHED_SLOTS: [&str; 7] = [
+    "Helmets",
+    "Body Armours",
+    "Gloves",
+    "Boots",
+    "Belts",
+    "Amulets",
+    "Rings",
+];
+const ALWAYS_SHOWN_CLASSES: [&str; 3] = ["Amulets", "Rings", "Belts"];
+const SKIPPED_VENDOR_CLASSES: [&str; 4] = ["Life Flasks", "Mana Flasks", "Charms", "Jewels"];
+const MAX_VENDOR_BASES_GROUP_LEN: usize = 130;
+
+fn item_class_for_title<'a>(game: &'a GameData, title: &str) -> Option<&'a str> {
+    if let Some(base) = game.base_items.get(title) {
+        return Some(base.item_class.as_str());
+    }
+    let singular = title.strip_prefix("Unique ").unwrap_or(title);
+    let plurals = [
+        singular.to_owned(),
+        format!("{singular}s"),
+        singular
+            .replace("Staff", "Staves")
+            .replace("staff", "staves"),
+        singular.replace("Focus", "Foci"),
+    ];
+    game.base_items
+        .values()
+        .map(|base| base.item_class.as_str())
+        .find(|class| plurals.iter().any(|plural| plural == class))
+}
+
+fn class_alternation(classes: &[&str]) -> Option<String> {
+    match classes {
+        [] => None,
+        [one] => Some(format!("ss: {one}")),
+        many => Some(format!("ss: ({})", many.join("|"))),
+    }
+}
+
+fn push_alternative(body: &mut String, term: &str, limit: usize) -> bool {
+    let extra = if body.is_empty() {
+        term.len()
+    } else {
+        term.len() + 1
+    };
+    if body.len() + extra > limit {
+        return false;
+    }
+    if !body.is_empty() {
+        body.push('|');
+    }
+    body.push_str(term);
+    true
+}
+
+fn vendor_bases_group(game: &GameData, steps: &[BuildStep]) -> (String, Vec<&'static str>) {
+    let mut bases: Vec<&str> = Vec::new();
+    let mut classes: Vec<&'static str> = Vec::new();
+    let mut other_classes: Vec<String> = Vec::new();
+    let rares = steps
+        .iter()
+        .filter(|step| step.kind == StepKind::Item && !step.title.starts_with("Unique "));
+    for step in rares {
+        let Some(class) = item_class_for_title(game, &step.title) else {
+            continue;
+        };
+        if SKIPPED_VENDOR_CLASSES.contains(&class) {
+            continue;
+        }
+        if let Some(slot) = CLASS_MATCHED_SLOTS.iter().find(|slot| **slot == class) {
+            if !classes.contains(slot) {
+                classes.push(slot);
+            }
+        } else if game.base_items.contains_key(&step.title) {
+            if !bases.contains(&step.title.as_str()) {
+                bases.push(&step.title);
+            }
+        } else if !other_classes.iter().any(|known| known == class) {
+            other_classes.push(class.to_owned());
+        }
+    }
+    let mut all_classes: Vec<&str> = other_classes.iter().map(String::as_str).collect();
+    all_classes.extend(classes.iter().copied());
+    let mut body = String::new();
+    let class_part = class_alternation(&all_classes).unwrap_or_default();
+    let base_limit = MAX_VENDOR_BASES_GROUP_LEN.saturating_sub(class_part.len() + 1);
+    let mut alternatives = 0;
+    for base in bases {
+        if push_alternative(&mut body, base, base_limit) {
+            alternatives += 1;
+        }
+    }
+    if !class_part.is_empty()
+        && push_alternative(&mut body, &class_part, MAX_VENDOR_BASES_GROUP_LEN)
+    {
+        alternatives += 1;
+    }
+    let quoted = match alternatives {
+        0 => String::new(),
+        1 => format!("\"{body}\" "),
+        _ => format!("\"({body})\" "),
+    };
+    let jewellery = ALWAYS_SHOWN_CLASSES
+        .into_iter()
+        .filter(|class| classes.contains(class))
+        .collect();
+    (quoted, jewellery)
+}
+
+pub fn suggest_vendor_regex(game: &GameData, steps: &[BuildStep]) -> Option<VendorRegex> {
     let mut terms: Vec<&'static str> = Vec::new();
     let mut all_mods = String::new();
     for step in steps.iter().filter(|step| step.kind == StepKind::Item) {
@@ -1426,27 +1536,31 @@ pub fn suggest_vendor_regex(steps: &[BuildStep]) -> Option<VendorRegex> {
             }
         }
     }
+    let (bases_quoted, jewellery) = vendor_bases_group(game, steps);
+    let all_terms = terms.clone();
+    terms.retain(|term| {
+        !all_terms
+            .iter()
+            .any(|other| other != term && term.contains(other))
+    });
+    let mods_limit = MAX_VENDOR_REGEX_LEN - bases_quoted.len() - 2;
     let mut body = String::new();
+    if !bases_quoted.is_empty()
+        && let Some(always) = class_alternation(&jewellery)
+    {
+        push_alternative(&mut body, &always, mods_limit);
+    }
     for term in terms {
-        let extra = if body.is_empty() {
-            term.len()
-        } else {
-            term.len() + 1
-        };
-        if body.len() + extra + 2 > MAX_VENDOR_REGEX_LEN {
+        if !push_alternative(&mut body, term, mods_limit) {
             break;
         }
-        if !body.is_empty() {
-            body.push('|');
-        }
-        body.push_str(term);
     }
     if body.is_empty() {
         return None;
     }
     Some(VendorRegex {
         label: "Vendor regex".to_owned(),
-        pattern: format!("\"{body}\""),
+        pattern: format!("{bases_quoted}\"{body}\""),
         source: "suggested".to_owned(),
     })
 }

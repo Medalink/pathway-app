@@ -458,6 +458,7 @@ async function cliLane(ctx) {
     expectTrue("imported Maxroll has skills, items, passives", maxRes.build.skillCount >= 1 && maxRes.build.itemCount >= 1 && maxRes.build.passiveCount >= 3);
     const maxSnap = JSON.parse(runCli(cli, ["status", "--out", importOut]).out);
     expectEqual("Maxroll fallback suggested vendor regex", maxSnap.activeBuild.vendorRegexes[0]?.source, "suggested");
+    expectEqual("suggested vendor regex has a bases group and a mods group", maxSnap.activeBuild.vendorRegexes[0]?.pattern, "\"ss: Sceptres\" \"movement speed|minion|spirit\"");
 
     const zipPath = path.join(ctx.root, "demo-bundle.zip");
     fs.writeFileSync(zipPath, makeZip([
