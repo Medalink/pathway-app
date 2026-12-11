@@ -662,6 +662,8 @@ pub struct OverlayHotkeys {
     pub copy_vendor: Option<String>,
 }
 
+pub const GEMS_WIDGET: (&str, f64, f64) = ("gems", 1.0, 62.0);
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct OverlayConfig {
@@ -678,6 +680,8 @@ pub struct OverlayConfig {
     pub auto_hide_unfocused: bool,
     pub transient_item_toast: bool,
     pub level_up_passive_card: bool,
+    pub level_up_gem_card: bool,
+    pub upcoming_gem_count: u8,
     pub hotkeys: OverlayHotkeys,
     pub widgets: BTreeMap<String, WidgetPlacement>,
 }
@@ -691,6 +695,7 @@ impl Default for OverlayConfig {
             ("next", 82.0, 40.0),
             ("item", 82.0, 53.0),
             ("vendor", 38.0, 2.0),
+            GEMS_WIDGET,
         ];
         let widgets = placements
             .into_iter()
@@ -720,6 +725,8 @@ impl Default for OverlayConfig {
             auto_hide_unfocused: true,
             transient_item_toast: true,
             level_up_passive_card: true,
+            level_up_gem_card: true,
+            upcoming_gem_count: 4,
             hotkeys: OverlayHotkeys::default(),
             widgets,
         }

@@ -167,6 +167,7 @@ function buildPlannerJson(name = BUILD_NAME) {
     skills: [
       { id: `${gems}SkillGemIceNova`, level_interval: [1, 20], support_skills: [{ id: `${gems}SupportGemChanceToFreeze` }] },
       { id: `${gems}SkillGemMoltenCrash`, level_interval: [4, 30], support_skills: [] },
+      { id: `${gems}SkillGemEarthquake`, level_interval: [13, 40], support_skills: [{ id: `${gems}SupportGemFastForward` }] },
     ],
     inventory_slots: [
       {
@@ -903,7 +904,7 @@ function mockFeed() {
 }
 
 const TINY_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAACXBIWXMAAAABAAAAAQBPJcTWAAAAI0lEQVR4nGPcX2fHQApgIUk1w6gG4gALkergYFQDMYDkUAIA6HcBuRnKRLkAAAAASUVORK5CYII=", "base64");
-const ART_GEMS = ["Ice Nova", "Molten Crash", "Chance to Freeze I"];
+const ART_GEMS = ["Ice Nova", "Molten Crash", "Chance to Freeze I", "Earthquake", "Compressed Duration I"];
 const artSlug = (text) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-");
 
 function mockArtServer() {
@@ -1248,10 +1249,14 @@ async function appLane(ctx) {
       await app.evaluate(click("#ov-visible"));
       await waitFile(() => overlayFile().visible === true, "overlay.json records visible");
       expectEqual("level-up passive card defaults on", await app.evaluate(`document.getElementById("ov-levelup-card").checked`), true);
+      expectEqual("level-up gem card defaults on", await app.evaluate(`document.getElementById("ov-levelup-gems").checked`), true);
+      expectEqual("upcoming gems shown defaults to 4", await app.evaluate(`document.getElementById("ov-gem-count").value`), "4");
       const overlay = await app.attach(/overlay\.html/, 10_000);
       try {
         await overlay.until(`document.body.hidden === false`, "the overlay page shows");
         expectEqual("no level card before a level-up", await overlay.evaluate(`document.getElementById("lvl-card").hidden`), true);
+        expectEqual("no gem card before a level-up", await overlay.evaluate(`document.getElementById("gem-card").hidden`), true);
+        expectEqual("the Upcoming gems widget lists the level 13 gem with its support", await overlay.evaluate(`[...document.querySelectorAll('[data-widget="gems"] .pw-gems li')].map((li) => li.textContent)`), ["Lv 13 Earthquake+ Compressed Duration I"]);
         const levelUp = logWriter();
         levelUp.at(Date.now() + 500, `: ${CHARACTER} (${CLASS}) is now level 13`);
         fs.appendFileSync(fx.clientTxt, levelUp.text());
@@ -1260,11 +1265,19 @@ async function appLane(ctx) {
         expectEqual("last known point is the last Client.txt allocation", await overlay.evaluate(text("#lvl-last")), "Armour");
         expectEqual("next point is the first step on the real tree route", await overlay.evaluate(text("#lvl-next")), "Armour");
         expectEqual("the note names the build passive the route heads to", await overlay.evaluate(text("#lvl-note")), "Heading to Relentless, 4 points away. Then Stun Threshold, Titan's Determination, Armour");
+        await overlay.until(`document.getElementById("gem-card").hidden === false`, "the same level-up opens the gem card", 10_000);
+        expectEqual("gem card title", await overlay.evaluate(text("#gem-title")), "Level 13: new gem");
+        expectEqual("gem card names the unlocked gem and its supports", await overlay.evaluate(`[...document.querySelectorAll("#gem-list li")].map((li) => li.textContent)`), ["EarthquakeLink Compressed Duration I"]);
+        await overlay.until(`Boolean(document.querySelector("#gem-list img")?.naturalWidth)`, "the gem card shows the cached gem icon", 10_000);
+        expectEqual("the widget marks the unlocked gem as due", await overlay.evaluate(`[...document.querySelectorAll('[data-widget="gems"] .pw-gems li')].map((li) => li.textContent)`), ["Now Earthquake+ Compressed Duration I"]);
         expectTrue("the card draws the tree with WebGL2", await overlay.evaluate(`(() => { const c = document.getElementById("lvl-tree"); return c.width > 1 && c.height > 1 && Boolean(c.getContext("webgl2")); })()`));
         if (ctx.shots) {
           await sleep(LEVEL_CARD_SETTLE_MS);
           await overlay.screenshot(path.join(ctx.shots, "overlay-level-card.png"));
         }
+        await app.evaluate(click('#jx-donow input[aria-label="Tick Earthquake"]'));
+        await overlay.until(`document.getElementById("gem-card").hidden === true`, "ticking the gem step closes the gem card", 10_000);
+        await overlay.until(`${text('[data-widget="gems"] .pw-body')}.includes("No more gems planned")`, "the widget drops the ticked gem");
         const taken = logWriter();
         taken.at(Date.now() + 500, "Successfully allocated passive skill id: armour7, name: Armour");
         fs.appendFileSync(fx.clientTxt, taken.text());

@@ -1,6 +1,6 @@
 import { init, openDialog, closeDialog, place, toast } from "./signal/signal.js";
 import {
-  WIDGETS, PRESETS, h, icon, choiceItem, errorText, tauriInvoke, tauriListen, num, finite, compact, duration,
+  WIDGETS, PRESETS, gemCount, h, icon, choiceItem, errorText, tauriInvoke, tauriListen, num, finite, compact, duration,
   indexGame, partForRun, stepLists, primaryVendorRegex, filterAdvice, applyPreset, applyOverlayStyle, withWidget, createWidgetNode, fillWidget, placeWidgetNode, attachDrag,
 } from "./shared.js";
 import { initTitlebar } from "./titlebar.js";
@@ -1297,6 +1297,7 @@ function buildOverlayView() {
   $("ov-vendor-autocopy").addEventListener("change", (event) => saveOverlay({ ...overlayState(), autoCopyVendorInTown: event.target.checked }));
   $("ov-item-toast").addEventListener("change", (event) => saveOverlay({ ...overlayState(), transientItemToast: event.target.checked }));
   $("ov-levelup-card").addEventListener("change", (event) => saveOverlay({ ...overlayState(), levelUpPassiveCard: event.target.checked }));
+  $("ov-levelup-gems").addEventListener("change", (event) => saveOverlay({ ...overlayState(), levelUpGemCard: event.target.checked }));
   let timer = 0;
   let pendingOverlayPatch = {};
   const scheduleOverlaySave = (patch) => {
@@ -1320,6 +1321,12 @@ function buildOverlayView() {
     const fontScale = Number(event.target.value);
     setText($("ov-font-scale-out"), `${fontScale}%`);
     scheduleOverlaySave({ fontScale });
+  });
+  $("ov-gem-count").addEventListener("input", (event) => {
+    const upcomingGemCount = gemCount({ upcomingGemCount: event.target.value });
+    setText($("ov-gem-count-out"), String(upcomingGemCount));
+    scheduleOverlaySave({ upcomingGemCount });
+    renderOverlay();
   });
   $("ov-bg-color").addEventListener("input", (event) => scheduleOverlaySave({ bgColor: event.target.value }));
   $("ov-fg-color").addEventListener("input", (event) => scheduleOverlaySave({ textColor: event.target.value }));
@@ -1348,7 +1355,7 @@ function renderOverlay() {
     node.hidden = !state.enabled;
     if (state.enabled) shown += 1;
     if (!stageDrag.isDragging(widget.id)) placeWidgetNode(node, state);
-    fillWidget(node, widget.id, snap, game);
+    fillWidget(node, widget.id, { ...snap, overlay: cfg }, game);
     const toggle = document.querySelector(`#ov-toggles input[data-widget="${widget.id}"]`);
     if (toggle) toggle.checked = Boolean(state.enabled);
   }
@@ -1361,6 +1368,10 @@ function renderOverlay() {
   $("ov-vendor-autocopy").checked = Boolean(cfg.autoCopyVendorInTown);
   $("ov-item-toast").checked = cfg.transientItemToast !== false;
   $("ov-levelup-card").checked = cfg.levelUpPassiveCard !== false;
+  $("ov-levelup-gems").checked = cfg.levelUpGemCard !== false;
+  const shownGems = gemCount(cfg);
+  if (document.activeElement !== $("ov-gem-count")) $("ov-gem-count").value = String(shownGems);
+  setText($("ov-gem-count-out"), String(shownGems));
   const hkErrors = snap.health?.hotkeyErrors ?? {};
   for (const spec of HOTKEY_SPECS) {
     const val = cfg.hotkeys?.[spec.id] ?? null;

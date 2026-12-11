@@ -721,13 +721,18 @@ html[data-surface="overlay"], html[data-surface="overlay"] body { background: tr
   pointer-events: none;
 }
 .pw-ov-toast[hidden] { display: none; }
-.pw-lvl-card {
+.pw-lvl-stack {
   position: fixed;
   inset-block-start: 68px;
   inset-inline-start: 50%;
   transform: translateX(-50%);
   z-index: 20;
   inline-size: min(26rem, calc(100vw - 48px));
+  display: grid;
+  gap: 10px;
+  pointer-events: none;
+}
+.pw-lvl-card {
   display: grid;
   gap: 10px;
   padding: 12px 14px 14px;
@@ -739,7 +744,7 @@ html[data-surface="overlay"], html[data-surface="overlay"] body { background: tr
   animation: pw-lvl-in 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 .pw-lvl-card[hidden] { display: none; }
-@keyframes pw-lvl-in { from { opacity: 0; transform: translate(-50%, -8px); } }
+@keyframes pw-lvl-in { from { opacity: 0; transform: translateY(-8px); } }
 @media (prefers-reduced-motion: reduce) { .pw-lvl-card { animation: none; } }
 .pw-lvl-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .pw-lvl-head b { font-size: var(--text-base); color: #ffe7b0; }
@@ -754,6 +759,15 @@ html[data-surface="overlay"], html[data-surface="overlay"] body { background: tr
 .pw-lvl-arrow { color: #ffcf6b; font-size: var(--text-base); }
 .pw-lvl-note { margin: 0; font-size: var(--text-sm); color: var(--sd-fg-muted); }
 .pw-lvl-note[hidden] { display: none; }
+.pw-gem-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.pw-gem-list li { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); align-items: center; gap: 10px; }
+.pw-gem-list img, .pw-gem-icon { inline-size: 2.5rem; block-size: 2.5rem; object-fit: contain; }
+.pw-gem-icon { display: block; background: color-mix(in oklab, #ffcf6b 12%, transparent); }
+.pw-gem-text { display: grid; gap: 2px; min-inline-size: 0; }
+.pw-gem-text b { font-size: var(--text-base); color: #ffcf6b; }
+.pw-gem-text span { font-size: var(--text-sm); color: var(--sd-fg-muted); overflow-wrap: anywhere; }
+.pw-gems li { display: grid; gap: 1px; }
+.pw-gems li[data-due="true"] b { color: var(--ov-accent, var(--sd-accent)); }
 .pw-ov-toast[data-tone="success"] { border-block-start-color: var(--sd-success); }
 .pw-ov-toast[data-tone="pending"] { border-block-start-color: var(--sd-pending); }
 .pw-ov-toast[data-tone="danger"] { border-block-start-color: var(--sd-danger); }

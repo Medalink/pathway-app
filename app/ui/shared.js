@@ -122,11 +122,39 @@ export function stepLists(snap) {
   return { steps, ticked, stateOf, due, upcoming, done };
 }
 
+const GEM_COUNT_RANGE = { min: 1, max: 10, fallback: 4 };
+
+export function gemCount(cfg) {
+  const value = Number(cfg?.upcomingGemCount);
+  if (!Number.isFinite(value)) return GEM_COUNT_RANGE.fallback;
+  return Math.max(GEM_COUNT_RANGE.min, Math.min(GEM_COUNT_RANGE.max, Math.round(value)));
+}
+
+export function gemSteps(snap) {
+  const { stateOf } = stepLists(snap);
+  return (snap?.activeBuild?.steps ?? [])
+    .filter((step) => step.kind === "skill" && stateOf(step) !== "done")
+    .map((step) => ({ step, due: stateOf(step) === "due" }))
+    .sort((a, b) => a.step.level - b.step.level);
+}
+
+function gemRows(all, count) {
+  const due = all.filter((entry) => entry.due).reverse();
+  const upcoming = all.filter((entry) => !entry.due);
+  const dueRows = due.slice(0, upcoming.length ? count - 1 : count);
+  return [...dueRows, ...upcoming.slice(0, count - dueRows.length)];
+}
+
+export function supportNames(step) {
+  return (step.supports ?? []).map((support) => support.name).filter(Boolean);
+}
+
 export const WIDGETS = [
   { id: "where", label: "Zone & objective" },
   { id: "xp", label: "Level, XP/hr & safe band" },
   { id: "donow", label: "Due build steps" },
   { id: "next", label: "Upcoming unlock" },
+  { id: "gems", label: "Upcoming gems" },
   { id: "item", label: "Ctrl+C item grade" },
   { id: "vendor", label: "Vendor regex (town)" },
 ];
@@ -136,6 +164,7 @@ const DEFAULT_POSITIONS = {
   xp: { x: 1, y: 25 },
   donow: { x: 1, y: 45 },
   next: { x: 82, y: 40 },
+  gems: { x: 1, y: 62 },
   item: { x: 82, y: 53 },
   vendor: { x: 38, y: 2 },
 };
@@ -145,15 +174,16 @@ const TOP_STRIP_POSITIONS = {
   xp: { x: 48, y: 1 },
   donow: { x: 1, y: 12 },
   next: { x: 82, y: 40 },
+  gems: { x: 1, y: 62 },
   item: { x: 82, y: 53 },
   vendor: { x: 38, y: 2 },
 };
 
 export const PRESETS = {
-  edges: { label: "Edges (Default)", opacity: 40, positions: DEFAULT_POSITIONS, widgets: { where: true, xp: true, donow: true, next: true, item: true, vendor: true } },
-  top: { label: "Top Strip", opacity: 35, positions: TOP_STRIP_POSITIONS, widgets: { where: true, xp: true, donow: false, next: false, item: false, vendor: true } },
-  minimal: { label: "Minimal", opacity: 25, positions: DEFAULT_POSITIONS, widgets: { where: true, xp: true, donow: false, next: false, item: false, vendor: false } },
-  ghost: { label: "Transparent Text", opacity: 0, positions: DEFAULT_POSITIONS, widgets: { where: true, xp: true, donow: true, next: false, item: false, vendor: true } },
+  edges: { label: "Edges (Default)", opacity: 40, positions: DEFAULT_POSITIONS, widgets: { where: true, xp: true, donow: true, next: true, gems: true, item: true, vendor: true } },
+  top: { label: "Top Strip", opacity: 35, positions: TOP_STRIP_POSITIONS, widgets: { where: true, xp: true, donow: false, next: false, gems: false, item: false, vendor: true } },
+  minimal: { label: "Minimal", opacity: 25, positions: DEFAULT_POSITIONS, widgets: { where: true, xp: true, donow: false, next: false, gems: false, item: false, vendor: false } },
+  ghost: { label: "Transparent Text", opacity: 0, positions: DEFAULT_POSITIONS, widgets: { where: true, xp: true, donow: true, next: false, gems: true, item: false, vendor: true } },
 };
 
 export function applyPreset(config, key) {
@@ -251,6 +281,24 @@ function nextContent(snap) {
   ];
 }
 
+function gemsContent(snap) {
+  const all = gemSteps(snap);
+  const shown = gemRows(all, gemCount(snap?.overlay));
+  const emptyText = snap?.activeBuild ? "No more gems planned" : "Select a build to see its gems";
+  return [
+    h("p", { class: "pw-label" }, "Upcoming gems"),
+    shown.length
+      ? h("ul", { class: "pw-list pw-gems" }, shown.map(({ step, due }) => {
+          const supports = supportNames(step);
+          return h("li", { dataset: { due: String(due) } },
+            h("span", null, h("b", null, due ? "Now" : `Lv ${step.level}`), ` ${step.title}`),
+            supports.length ? h("span", { class: "pw-meta" }, `+ ${supports.join(", ")}`) : null);
+        }))
+      : row(emptyText),
+    all.length > shown.length ? h("p", { class: "pw-meta" }, `${all.length - shown.length} more`) : null,
+  ];
+}
+
 function itemContent(snap) {
   const grade = snap?.lastGradedItem;
   if (!grade) return [h("p", { class: "pw-label" }, "Item check"), row("Copy an item with Ctrl+C")];
@@ -311,7 +359,7 @@ function vendorContent(snap) {
   ];
 }
 
-const CONTENT = { where: whereContent, xp: xpContent, donow: donowContent, next: nextContent, item: itemContent, vendor: vendorContent };
+const CONTENT = { where: whereContent, xp: xpContent, donow: donowContent, next: nextContent, gems: gemsContent, item: itemContent, vendor: vendorContent };
 
 export function widgetContent(id, snap, game) {
   return CONTENT[id](snap, game).filter(Boolean);

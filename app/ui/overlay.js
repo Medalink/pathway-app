@@ -1,4 +1,4 @@
-import { WIDGETS, h, errorText, tauriInvoke, tauriListen, indexGame, withWidget, createWidgetNode, fillWidget, placeWidgetNode, attachDrag, applyOverlayStyle } from "./shared.js";
+import { WIDGETS, h, errorText, gemSteps, supportNames, stepLists, tauriInvoke, tauriListen, indexGame, withWidget, createWidgetNode, fillWidget, placeWidgetNode, attachDrag, applyOverlayStyle } from "./shared.js";
 import { loadTreeModel, loadTreeSheet } from "./tree-loader.js";
 import { createTreeRenderer } from "./tree-gl.js";
 import { classIndexFor, ascendancyIdFor, attributeChoices, choiceName, nodeView } from "./tree-model.js";
@@ -27,6 +27,12 @@ let lvlTimer = 0;
 let lvlRenderer = null;
 let lvlShownNext = null;
 let lvlRequest = 0;
+const gemCard = document.getElementById("gem-card");
+let gemTimer = 0;
+let gemShownIds = [];
+let gemShownFor = null;
+const GEM_CARD_ROWS = 4;
+const gemArt = new Map();
 
 for (const widget of WIDGETS) {
   const node = createWidgetNode(widget.id, widget.label);
@@ -171,15 +177,81 @@ async function showLevelCard(state) {
   }
 }
 
+function hideGemCard() {
+  clearTimeout(gemTimer);
+  gemTimer = 0;
+  gemShownIds = [];
+  gemShownFor = null;
+  gemCard.hidden = true;
+}
+
+function gemOwner(state) {
+  return `${state?.run?.characterName ?? ""}|${state?.activeBuild?.id ?? ""}`;
+}
+
+function gemCardEnabled() {
+  return cfg?.levelUpGemCard !== false && effectiveVisible();
+}
+
+function gemIcon(key) {
+  const tile = h("span", { class: "pw-gem-icon", "aria-hidden": "true" });
+  if (!key) return tile;
+  const cached = gemArt.get(key);
+  const load = cached ? Promise.resolve(cached) : tauriInvoke("read_local_art", { key }).catch(() => null);
+  load.then((url) => {
+    if (!url) return;
+    gemArt.set(key, url);
+    if (tile.isConnected) tile.replaceWith(h("img", { src: url, alt: "" }));
+  });
+  return tile;
+}
+
+function showGemCard(state, fromLevel) {
+  const level = state.run.level;
+  const pending = gemSteps(state);
+  const unlocked = pending.filter(({ step }) => step.level > fromLevel && step.level <= level);
+  if (!unlocked.length) return;
+  const earlier = pending.filter(({ step, due }) => due && step.level <= fromLevel).length;
+  const next = pending.find(({ due }) => !due);
+  document.getElementById("gem-title").textContent = `Level ${level}: ${unlocked.length === 1 ? "new gem" : `${unlocked.length} new gems`}`;
+  document.getElementById("gem-list").replaceChildren(...unlocked.slice(0, GEM_CARD_ROWS).map(({ step }) => {
+    const supports = supportNames(step);
+    return h("li", null,
+      gemIcon(step.artKey),
+      h("div", { class: "pw-gem-text" },
+        h("b", null, step.title),
+        supports.length ? h("span", null, `Link ${supports.join(", ")}`) : null));
+  }));
+  const parts = [];
+  if (unlocked.length > GEM_CARD_ROWS) parts.push(`${unlocked.length - GEM_CARD_ROWS} more due now`);
+  if (earlier) parts.push(`${earlier} earlier ${earlier === 1 ? "gem is" : "gems are"} still due`);
+  if (next) parts.push(`Next: ${next.step.title} at level ${next.step.level}`);
+  const note = document.getElementById("gem-note");
+  note.textContent = parts.join(". ");
+  note.hidden = parts.length === 0;
+  gemShownIds = unlocked.map(({ step }) => step.id);
+  gemShownFor = gemOwner(state);
+  gemCard.hidden = false;
+  clearTimeout(gemTimer);
+  gemTimer = setTimeout(hideGemCard, LEVEL_CARD_MS);
+}
+
 function watchLevel(state) {
   const name = state?.run?.characterName ?? null;
   const level = state?.run?.level;
   const previous = levelSeen;
   levelSeen = { name, level };
   if (lvlShownNext != null && (state?.allocatedPassiveGraphIds ?? []).includes(lvlShownNext)) hideLevelCard();
+  if (gemShownFor != null && gemShownFor !== gemOwner(state)) hideGemCard();
+  if (gemShownIds.length) {
+    const { stateOf } = stepLists(state);
+    const steps = new Map((state?.activeBuild?.steps ?? []).map((step) => [step.id, step]));
+    if (gemShownIds.every((id) => !steps.has(id) || stateOf(steps.get(id)) === "done")) hideGemCard();
+  }
   if (!previous || !name || previous.name !== name) return;
   if (!Number.isFinite(level) || !Number.isFinite(previous.level) || level <= previous.level) return;
   if (levelCardEnabled(state)) showLevelCard(state);
+  if (gemCardEnabled()) showGemCard(state, previous.level);
 }
 
 async function save(next) {
@@ -199,6 +271,7 @@ function render() {
   document.body.hidden = !shownWindow;
   if (!shownWindow || cfg.widgets?.item?.enabled) hideToast();
   if ((!shownWindow || cfg.levelUpPassiveCard === false) && !lvlCard.hidden) hideLevelCard();
+  if ((!shownWindow || cfg.levelUpGemCard === false) && !gemCard.hidden) hideGemCard();
   document.body.dataset.edit = String(Boolean(cfg.editMode));
   editBar.hidden = !cfg.editMode;
   applyOverlayStyle(hud, cfg);
@@ -210,7 +283,7 @@ function render() {
     node.hidden = !shown;
     if (!shown) continue;
     if (!drag.isDragging(widget.id)) placeWidgetNode(node, state);
-    if (snap && game) fillWidget(node, widget.id, snap, game);
+    if (snap && game) fillWidget(node, widget.id, { ...snap, overlay: cfg }, game);
   }
 }
 

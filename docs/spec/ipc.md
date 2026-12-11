@@ -156,6 +156,8 @@ Each actor owns its own file (no mixed writes):
     "autoHideUnfocused": true,
     "transientItemToast": true,
     "levelUpPassiveCard": true,
+    "levelUpGemCard": true,
+    "upcomingGemCount": 4,
     "hotkeys": { "toggleOverlay": null, "toggleEdit": null, "copyVendor": null },
     "widgets": {
       "where": { "enabled": true, "x": 2, "y": 3 },
@@ -163,7 +165,8 @@ Each actor owns its own file (no mixed writes):
       "donow": { "enabled": true, "x": 2, "y": 56 },
       "next": { "enabled": true, "x": 70, "y": 3 },
       "item": { "enabled": true, "x": 70, "y": 29 },
-      "vendor": { "enabled": true, "x": 70, "y": 55 }
+      "vendor": { "enabled": true, "x": 70, "y": 55 },
+      "gems": { "enabled": true, "x": 1, "y": 62 }
     }
   },
   "lastGradedItem": {

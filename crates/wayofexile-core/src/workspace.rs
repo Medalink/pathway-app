@@ -12,9 +12,10 @@ use crate::grader;
 use crate::import::{self, ImportSource, ImportedMaxrollBuild};
 use crate::model::{
     ActiveBuild, AppSnapshot, BuildFormat, BuildSummary, CharacterProfile, CharacterSummary,
-    DiscoveredPaths, HealthInfo, ItemGrade, LinkedCharacter, LogEvent, LogEventKind, LootFilterRef,
-    LootFilterReport, OverlayConfig, ProgressState, RunState, Settings, SettingsPatch,
-    UnmatchedLine, UpdaterStatus, VendorRegex, VettingEntry, VettingReport, WidgetPlacement,
+    DiscoveredPaths, GEMS_WIDGET, HealthInfo, ItemGrade, LinkedCharacter, LogEvent, LogEventKind,
+    LootFilterRef, LootFilterReport, OverlayConfig, ProgressState, RunState, Settings,
+    SettingsPatch, UnmatchedLine, UpdaterStatus, VendorRegex, VettingEntry, VettingReport,
+    WidgetPlacement,
 };
 use crate::reducer;
 use crate::store::{self, Paths};
@@ -306,6 +307,16 @@ impl Workspace {
                 enabled: true,
                 x: 70.0,
                 y: 55.0,
+                width: None,
+            });
+        let (id, x, y) = GEMS_WIDGET;
+        config
+            .widgets
+            .entry(id.to_owned())
+            .or_insert(WidgetPlacement {
+                enabled: true,
+                x,
+                y,
                 width: None,
             });
         Ok(config)
