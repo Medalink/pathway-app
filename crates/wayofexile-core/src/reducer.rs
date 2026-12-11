@@ -242,6 +242,9 @@ struct Machine<'a> {
     area_level: Option<u8>,
     scene_name: Option<String>,
     visited: Vec<String>,
+    session_visits: Vec<String>,
+    session_own: bool,
+    session_foreign: bool,
     load_secs: f64,
     deaths: u32,
     deaths_confirmed: bool,
@@ -294,6 +297,9 @@ impl<'a> Machine<'a> {
             area_level: None,
             scene_name: None,
             visited: Vec::new(),
+            session_visits: Vec::new(),
+            session_own: false,
+            session_foreign: false,
             load_secs: 0.0,
             deaths: 0,
             deaths_confirmed: false,
@@ -518,7 +524,7 @@ impl<'a> Machine<'a> {
             return Some(stop.id.clone());
         }
         if rank > 0
-            && let Some(stop) = self.visited.iter().rev().find_map(|area_id| {
+            && let Some(stop) = self.visits().rev().find_map(|area_id| {
                 unclaimed
                     .iter()
                     .find(|stop| stop.id == *area_id && self.game.group_rank(&stop.group) == rank)
@@ -527,8 +533,7 @@ impl<'a> Machine<'a> {
             return Some(stop.id.clone());
         }
         if let Some(stop) = self
-            .visited
-            .iter()
+            .visits()
             .rev()
             .find_map(|area_id| unclaimed.iter().find(|stop| stop.id == *area_id))
         {
@@ -590,6 +595,7 @@ impl<'a> Machine<'a> {
     }
 
     fn start_session(&mut self, ts_ms: i64) {
+        self.settle_session_visits();
         self.finish_active_map();
         self.session_active_ms = 0;
         self.marker_active_ms = 0;
@@ -662,6 +668,7 @@ impl<'a> Machine<'a> {
             self.trial_since_class = true;
         }
         if area_id == CHARACTER_SELECT_AREA {
+            self.settle_session_visits();
             self.pending_reset = true;
             self.detected_in_session = false;
             self.latest_session_ts_ms = self.latest_session_ts_ms.max(ts_ms);
@@ -669,10 +676,42 @@ impl<'a> Machine<'a> {
             self.marker_deaths = None;
             self.active_is_foreign = false;
         }
-        let known = self.visited.iter().any(|seen| seen == area_id);
-        if !known && !self.is_safe_or_blank_area(area_id) && area_id != CHARACTER_SELECT_AREA {
-            self.visited.push(area_id.to_owned());
+        if !self.is_safe_or_blank_area(area_id) && area_id != CHARACTER_SELECT_AREA {
+            self.record_visit(area_id.to_owned());
         }
+    }
+
+    fn record_visit(&mut self, area_id: String) {
+        if self.pinned.is_some() && !self.session_own {
+            push_unique(&mut self.session_visits, area_id);
+        } else {
+            push_unique(&mut self.visited, area_id);
+        }
+    }
+
+    fn keep_session_visits(&mut self) {
+        for area_id in std::mem::take(&mut self.session_visits) {
+            push_unique(&mut self.visited, area_id);
+        }
+    }
+
+    fn confirm_pinned_session(&mut self) {
+        self.session_own = true;
+        self.keep_session_visits();
+    }
+
+    fn settle_session_visits(&mut self) {
+        if self.session_foreign && !self.session_own {
+            self.session_visits.clear();
+        } else {
+            self.keep_session_visits();
+        }
+        self.session_own = false;
+        self.session_foreign = false;
+    }
+
+    fn visits(&self) -> impl DoubleEndedIterator<Item = &String> {
+        self.visited.iter().chain(self.session_visits.iter())
     }
 
     fn level_up(&mut self, ts_ms: i64, name: &str, class: &str, level: u8) -> bool {
@@ -682,12 +721,14 @@ impl<'a> Machine<'a> {
                     self.foreign_seen = true;
                 }
                 self.active_is_foreign = true;
+                self.session_foreign = true;
                 return false;
             }
             self.character = Some(pinned.clone());
             if !self.identified && self.foreign_seen {
                 self.reset_character_stats();
             }
+            self.confirm_pinned_session();
         } else {
             let known_name = self.character.as_deref() == Some(name);
             let ours = self.character.is_none() || known_name || self.pending_reset;
@@ -777,6 +818,7 @@ impl<'a> Machine<'a> {
             if !self.identified && self.foreign_seen {
                 self.reset_character_stats();
             }
+            self.confirm_pinned_session();
         } else {
             let known_name = self.character.as_deref() == Some(name);
             let same_area = self.matches_current_area(area);
@@ -879,6 +921,7 @@ pub fn reduce(
     for event in events {
         machine.apply(event);
     }
+    machine.settle_session_visits();
 
     let manual = manual_override_active(&machine, progress);
     let level = manual.or(machine.level);
@@ -1252,5 +1295,11 @@ pub fn build_vetting(events: &[LogEvent], unmatched: &[UnmatchedLine]) -> Vettin
         patch,
         signals,
         unmatched_system_lines,
+    }
+}
+
+fn push_unique(list: &mut Vec<String>, area_id: String) {
+    if !list.contains(&area_id) {
+        list.push(area_id);
     }
 }

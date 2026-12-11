@@ -375,6 +375,41 @@ async function cliLane(ctx) {
     expectEqual("a Ranger whose log starts in the Act 3 town is reminded about the Act 2 trial only", JSON.parse(town.out).run.ascensionTrials.map((trial) => trial.stopId), ["G2_13"]);
   });
 
+  await check("cli: a pinned character's visited zones leave out zones another character played on the same install", () => {
+    const pinFx = writeFixture(path.join(ctx.root, "cli-pin-visits"), (now) => {
+      const log = logWriter();
+      let t = now - 30 * MINUTE;
+      log.raw(t, "***** LOG FILE OPENING *****");
+      areaLines(log, t + 1000, "G2_town", 22);
+      log.at(t + 5000, ": PinExile (Ranger) is now level 25");
+      areaLines(log, t + 10_000, "G2_4_3", 23);
+      t += 5 * MINUTE;
+      log.raw(t, "***** LOG FILE OPENING *****");
+      areaLines(log, t + 1000, "CharacterSelect", 1);
+      areaLines(log, t + 5000, "G3_1", 33);
+      log.at(t + 10_000, ": OtherExile (Witch) is now level 34");
+      areaLines(log, t + 15_000, "G3_3", 34);
+      t += 5 * MINUTE;
+      log.raw(t, "***** LOG FILE OPENING *****");
+      areaLines(log, t + 1000, "CharacterSelect", 1);
+      areaLines(log, t + 5000, "G2_8", 28);
+      log.at(t + 10_000, ": PartyMate (Monk) is now level 30");
+      areaLines(log, t + 15_000, "G2_9_1", 29);
+      log.at(t + 20_000, ": PinExile (Ranger) is now level 26");
+      return log.text();
+    });
+    expectEqual("pin scan exit code", runCli(cli, ["scan", "--game", pinFx.game, "--docs", pinFx.docs, "--pob", pinFx.pob, "--out", pinFx.out]).code, 0);
+    const progressPath = path.join(pinFx.out, "progress.json");
+    const saved = readJson(progressPath);
+    saved.pinnedCharacter = "PinExile";
+    fs.writeFileSync(progressPath, JSON.stringify(saved, null, 2));
+    const run = runCli(cli, ["status", "--out", pinFx.out]);
+    expectEqual("pin status exit code", run.code, 0);
+    const snap = JSON.parse(run.out);
+    expectEqual("the pinned character is active", snap.run.characterName, "PinExile");
+    expectEqual("visited zones are the pinned character's own, including those before a party member levelled", snap.run.visitedAreas, ["G2_4_3", "G2_8", "G2_9_1"]);
+  });
+
   await check("cli: `wayofexile import-build` imports PoB2 share codes, Maxroll planner JSON, multi-variant ZIPs, GGG Build Planner files with attribute picks, extracts vendor regexes and filters, and rejects bad inputs", () => {
     const importOut = path.join(ctx.root, "cli-import");
     fs.mkdirSync(importOut, { recursive: true });
