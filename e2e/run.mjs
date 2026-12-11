@@ -1137,6 +1137,8 @@ async function appLane(ctx) {
         areaLines(manor, Date.now() + 500, "G1_15", 15);
         fs.appendFileSync(fx.clientTxt, manor.text());
         await overlay.until(`${text('[data-widget="where"] .pw-body')}.includes("Ogham Manor")`, "the hidden overlay learns about Ogham Manor", 10_000);
+        const manorStop = JSON.parse(fs.readFileSync(path.join(REPO, "crates/wayofexile-core/data/poe2_data.json"), "utf8")).stops.find((stop) => stop.id === "G1_15");
+        expectEqual("the zone widget says whether Ogham Manor has a waypoint", (await overlay.evaluate(text('[data-widget="where"] .pw-body'))).includes("Waypoint"), manorStop.waypoint);
         expectEqual("no bonus reminder while the overlay is off", await overlay.evaluate(`document.getElementById("bonus-card").hidden`), true);
         await app.evaluate(click("#ov-visible"));
         await waitFile(() => overlayFile().visible === true, "overlay.json records the overlay on again");

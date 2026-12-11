@@ -230,7 +230,16 @@ function whereContent(snap, game) {
     h("p", { class: "pw-title" }, run.areaName ?? "No area yet"),
     row(objective),
     h("p", { class: "pw-meta" }, [run.areaLevel ? `Area level ${run.areaLevel}` : null, part?.name].filter(Boolean).join(" · ")),
+    stop?.waypoint || stop?.trial ? h("p", { class: "pw-meta" }, [stop.waypoint ? "Waypoint" : null, stop.trial ? "Trial of Ascendancy" : null].filter(Boolean).join(" · ")) : null,
   ];
+}
+
+function penaltyText(run) {
+  if (!finite(run.xpPenaltyPct) || run.xpPenaltyPct >= 100) return null;
+  const level = finite(run.level) ? run.level : null;
+  const area = finite(run.areaLevel) ? run.areaLevel : null;
+  if (level == null || area == null) return `${run.xpPenaltyPct}% XP here`;
+  return `${run.xpPenaltyPct}% XP here: ${level > area ? "over-levelled, move on" : "under-levelled"}`;
 }
 
 function xpContent(snap) {
@@ -249,7 +258,7 @@ function xpContent(snap) {
   const ratio = needed > 0 && have != null ? Math.min(1, Math.max(0, have / needed)) : 0;
   const rate = finite(run.xpPerHour) ? `${compact(run.xpPerHour)} XP/h` : "-";
   const band = finite(run.safeRangeMin) && finite(run.safeRangeMax) ? `Full experience ${run.safeRangeMin} to ${run.safeRangeMax}` : null;
-  const penalty = finite(run.xpPenaltyPct) && run.xpPenaltyPct < 100 ? `${run.xpPenaltyPct}% XP here` : null;
+  const penalty = penaltyText(run);
   return [
     h("p", { class: "pw-label" }, `Level ${level}`),
     h("p", { class: "pw-title" }, rate),
