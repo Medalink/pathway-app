@@ -224,27 +224,6 @@ impl GameData {
             .is_some_and(|area| area.is_town || area.is_hideout)
     }
 
-    pub fn part_name_for_area(&self, id: &str) -> Option<&'static str> {
-        if matches!(id, "CharacterSelect" | "NULL" | "G_login") || id.contains("Hideout") {
-            return None;
-        }
-        let area = self.areas.get(id)?;
-        if area.is_hideout || (area.level == 0 && !area.is_town && !area.is_map) {
-            return None;
-        }
-        if area.is_map || area.act == 10 || area.level >= 65 {
-            return Some("Maps");
-        }
-        match area.act {
-            1 => Some("Act 1"),
-            2 => Some("Act 2"),
-            3 => Some("Act 3"),
-            4 => Some("Act 4"),
-            6 => Some("Interlude"),
-            _ => None,
-        }
-    }
-
     pub fn area_part(&self, id: &str) -> Option<&Part> {
         if matches!(id, "CharacterSelect" | "NULL" | "G_login") || id.contains("Hideout") {
             return None;
