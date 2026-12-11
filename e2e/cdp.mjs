@@ -29,6 +29,13 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const UNSAFE_IN_CODE = { "<": "\\u003C", ">": "\\u003E", "/": "\\u002F" };
 
+export const SLOW_WAIT_MS = 300;
+
+export function noteSlowWait(started, what) {
+  const took = performance.now() - started;
+  if (took >= SLOW_WAIT_MS) process.stdout.write(`     wait ${String(Math.round(took)).padStart(5)}ms  ${what.split("\n")[0]}\n`);
+}
+
 export const js = (value) => (JSON.stringify(value) ?? "undefined").replace(/[<>/]/g, (c) => UNSAFE_IN_CODE[c]);
 
 const ATTACH_MS = 20000;
@@ -105,12 +112,16 @@ async function connect(port, wanted, giveUpAfter, fail) {
   };
 
   const until = async (expression, what, ms = 5000) => {
-    const end = performance.now() + ms;
+    const started = performance.now();
+    const end = started + ms;
     let seen;
     for (;;) {
       try {
         seen = await evaluate(expression);
-        if (seen) return seen;
+        if (seen) {
+          noteSlowWait(started, what);
+          return seen;
+        }
       } catch (error) {
         seen = error.message;
       }

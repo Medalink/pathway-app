@@ -4,8 +4,9 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import zlib from "node:zlib";
-import { EXIT_WINDOW_ON_ACTIVE_DESKTOP, js, launch } from "./cdp.mjs";
+import { EXIT_WINDOW_ON_ACTIVE_DESKTOP, js, launch, noteSlowWait } from "./cdp.mjs";
 import { CHARACTER, CLASS, BUILD_NAME, POB_NAME, CHAT_MARKERS, SERVER_IP, NOTICE, AREAS, SCENES, MINUTE, stamp, logWriter, areaLines, clientLog, appendedLog, buildPlannerJson, pobXml, writeFixture, cleanEnv } from "./fixture.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "..");
@@ -59,14 +60,17 @@ function expectAbsent(what, text, needles) {
   if (found.length) fail(what, "none of the private strings", JSON.stringify(found));
 }
 
+const ms = (since) => `${Math.round(performance.now() - since)}ms`.padStart(7);
+
 async function check(name, run) {
+  const started = performance.now();
   try {
     await run();
     results.push({ name, ok: true });
-    process.stdout.write(`ok   ${name}\n`);
+    process.stdout.write(`ok   ${ms(started)}  ${name}\n`);
   } catch (error) {
     results.push({ name, ok: false });
-    process.stdout.write(`FAIL ${name}\n    ${String(error.message ?? error).replace(/\n/g, "\n    ")}\n`);
+    process.stdout.write(`FAIL ${ms(started)}  ${name}\n    ${String(error.message ?? error).replace(/\n/g, "\n    ")}\n`);
   }
 }
 
@@ -1647,9 +1651,7 @@ async function appLane(ctx) {
       const pid = app.pid;
       const code = await app.close();
       expectEqual("launcher exit code (null means it had to be killed)", code, 0);
-      await sleep(500);
-      expectEqual("the app process is gone", processAlive(pid), false);
-      expectEqual("any copy of the app under test left", exeRunning(path.resolve(ctx.appExe)), false);
+      await waitFile(() => !processAlive(pid), "the app process is gone", 2000);
       const winPath = path.join(home, "window.json");
       expectTrue("window.json saved on close", fs.existsSync(winPath));
       const winGeo = readJson(winPath);
@@ -1741,8 +1743,7 @@ async function catchUpAppLane(ctx) {
       const pid = app.pid;
       const code = await app.close();
       expectEqual("catch-up app closes with exit 0", code, 0);
-      await sleep(300);
-      expectEqual("catch-up app process is gone", processAlive(pid), false);
+      await waitFile(() => !processAlive(pid), "catch-up app process is gone", 2000);
       app = null;
     });
   } finally {
@@ -1761,7 +1762,7 @@ function processAlive(pid) {
 
 function exeRunning(exe) {
   const script = "@(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $env:WAYOFEXILE_E2E_EXE }).Count";
-  const run = spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", env: { ...process.env, WAYOFEXILE_E2E_EXE: exe }, windowsHide: true });
+  const run = spawnSync("pwsh", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", env: { ...process.env, WAYOFEXILE_E2E_EXE: exe }, windowsHide: true });
   const out = (run.stdout ?? "").trim();
   if (run.status !== 0 || !/^\d+$/.test(out)) {
     throw new Error(`process check failed (exit ${run.status}): ${out} ${(run.stderr ?? "").trim()}`);
@@ -1770,11 +1771,15 @@ function exeRunning(exe) {
 }
 
 async function waitFile(predicate, what, ms = 5000) {
+  const started = performance.now();
   const end = Date.now() + ms;
   let last = "";
   while (Date.now() < end) {
     try {
-      if (predicate()) return;
+      if (predicate()) {
+        noteSlowWait(started, what);
+        return;
+      }
     } catch (error) {
       last = error.message;
     }
@@ -1816,20 +1821,42 @@ async function main() {
   if (shots) fs.mkdirSync(shots, { recursive: true });
   const ctx = { root, cli: exe("wayofexile"), appExe: exe("wayofexile-app"), shots };
 
+  const started = performance.now();
   try {
-    if (runCliLane) await cliLane(ctx);
+    const lanes = [];
+    if (runCliLane) lanes.push(cliLaneInWorker(ctx));
+    if (runAppLane) lanes.push(appLane(ctx), catchUpAppLane(ctx));
+    await Promise.all(lanes);
     if (runAppLane) {
-      await appLane(ctx);
-      await catchUpAppLane(ctx);
+      await check("app: no copy of the app under test is left once both app lanes close", () => {
+        expectEqual("copies of the app under test still running", exeRunning(path.resolve(ctx.appExe)), false);
+      });
     }
   } finally {
     if (!values.keep) removeTree(root);
   }
 
   const failed = results.filter((r) => !r.ok);
-  process.stdout.write(`${results.length - failed.length} of ${results.length} checks passed${failed.length ? `, ${failed.length} failed` : ""}\n`);
+  process.stdout.write(`${results.length - failed.length} of ${results.length} checks passed${failed.length ? `, ${failed.length} failed` : ""} in ${ms(started).trim()} (${Math.round(performance.now())}ms since node started)\n`);
   if (windowLeak) return EXIT_WINDOW_ON_ACTIVE_DESKTOP;
   return failed.length ? 1 : 0;
 }
 
-process.exitCode = await main();
+function cliLaneInWorker(ctx) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL(import.meta.url), { workerData: { ctx } });
+    worker.once("message", (laneResults) => {
+      results.push(...laneResults);
+      resolve();
+    });
+    worker.once("error", reject);
+  });
+}
+
+if (isMainThread) {
+  process.on("exit", () => fs.writeSync(1, `e2e: node exited ${Math.round(performance.now())}ms after it started\n`));
+  process.exitCode = await main();
+} else {
+  await cliLane(workerData.ctx);
+  parentPort.postMessage(results);
+}
