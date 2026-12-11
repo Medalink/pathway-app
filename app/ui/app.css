@@ -365,6 +365,9 @@ body { margin: 0; background: var(--sd-canvas); overflow: hidden; }
 .jx-bonus[data-status="earned"] .jx-txt b { color: var(--sd-fg-muted); }
 .jx-bonus .jx-hit { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 6px 10px 6px 0; min-block-size: 48px; }
 .jx-bonus .jx-txt b, .jx-bonus .jx-txt > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jx-bonus .jx-txt > .jx-bonus-choices { display: grid; gap: 2px; white-space: normal; color: #ffcf6b; }
+.jx-bonus-choices > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jx-bonus[data-status="earned"] .jx-bonus-choices { color: var(--sd-fg-muted); }
 .jx-bonus-meta { display: inline-flex; align-items: center; gap: 6px; font-family: var(--sd-font-mono); font-size: var(--text-sm); color: var(--sd-fg-muted); white-space: nowrap; }
 .jx-maprun { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px 10px; min-block-size: 48px; background: var(--sd-tone-1); }
 .jx-maprun[data-active="true"] { box-shadow: inset 2px 0 0 var(--sd-accent); }
@@ -762,6 +765,8 @@ html[data-surface="overlay"], html[data-surface="overlay"] body { background: tr
 .pw-bonus-how { margin: 0; font-size: var(--text-base); color: var(--sd-fg-muted); }
 .pw-bonus-how[hidden] { display: none; }
 .pw-bonus-reward { margin: 0; font-size: var(--text-lg); font-weight: var(--font-weight-semibold); color: #ffcf6b; }
+.pw-bonus-choices { margin: 0; padding-inline-start: 1.1em; display: grid; gap: 2px; font-size: var(--text-base); }
+.pw-bonus-choices[hidden] { display: none; }
 .pw-gem-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .pw-gem-list li { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); align-items: center; gap: 10px; }
 .pw-gem-list img, .pw-gem-icon { inline-size: 2.5rem; block-size: 2.5rem; object-fit: contain; }

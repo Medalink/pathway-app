@@ -959,6 +959,13 @@ async function appLane(ctx) {
       expectTrue("missed Hunting Grounds bonus appears", (await app.evaluate(text("#jx-bonuses-list"))).includes("Hunting Grounds"));
       await app.evaluate(click("#jx-bonuses-all"));
       await app.until(`${count("#jx-bonuses-list li")} === ${bonusCount}`, `Show all lists all ${bonusCount} PoE2 campaign bonuses`);
+      const venom = gameData.stops.find((stop) => stop.id === "G3_4");
+      expectEqual("the Venom Draught bonus lists its 1.0 options one per line", await app.evaluate(`[...document.querySelectorAll('#jx-bonuses-list li[data-stop-id="G3_4"] .jx-bonus-choices > span')].map((line) => line.textContent)`), venom.choices);
+      expectTrue("each Venom Draught option line has its own row", await app.evaluate(`(() => { const lines = [...document.querySelectorAll('#jx-bonuses-list li[data-stop-id="G3_4"] .jx-bonus-choices > span')].map((line) => Math.round(line.getBoundingClientRect().top)); return lines.length === 3 && new Set(lines).size === 3; })()`));
+      if (ctx.shots) {
+        await app.evaluate(`document.querySelector('#jx-bonuses-list li[data-stop-id="G3_4"]').scrollIntoView({ block: "center" })`);
+        await app.screenshot(path.join(ctx.shots, "journey-bonus-choices.png"));
+      }
       expectEqual("Clearfell Cold Resistance auto-detected with Auto badge and overrideable checkbox", await app.evaluate(`(() => { const li = document.querySelector('#jx-bonuses-list li[data-stop-id="G1_2"]'); return Boolean(li && li.querySelector("input").checked && !li.querySelector("input").disabled && li.textContent.includes("Auto")); })()`), true);
       await app.evaluate(click('#jx-bonuses-list li[data-stop-id="G1_11"] input'));
       await waitFile(() => progress().claimedBonuses?.[CHARACTER]?.G1_11 === true, "progress.json records per-character campaign bonus claim");

@@ -304,6 +304,7 @@ function fillDetail() {
     const lines = [
       stop.boss ? `Boss: ${stop.boss}` : null,
       stop.reward ? `Permanent reward: ${stop.reward}` : null,
+      ...(stop.choices ?? []).map((choice) => `Option: ${choice}`),
       stop.waypoint ? "Waypoint in this area" : null,
       stop.trial ? "Trial of Ascendancy here" : null,
       ...(stop.quest ?? []).map((quest) => `Quest: ${quest}`),
@@ -819,6 +820,7 @@ function renderBonuses(run) {
       );
       const subParts = [bonus.areaName, bonus.group];
       if (bonus.boss) subParts.push(bonus.boss);
+      const choices = game?.stopById?.get(bonus.stopId)?.choices ?? [];
       const tag = bonus.autoDetected
         ? h("span", { class: "sd-badge", dataset: { tone: "success" } }, "Auto")
         : bonus.status === "missed"
@@ -827,7 +829,13 @@ function renderBonuses(run) {
       const main = h(
         "button",
         { class: "jx-hit", type: "button", onclick: (event) => showDetail({ type: "area", id: bonus.stopId }, event.currentTarget) },
-        h("span", { class: "jx-txt" }, h("b", null, bonus.reward), h("span", null, subParts.join(" · "))),
+        h(
+          "span",
+          { class: "jx-txt" },
+          h("b", null, bonus.reward),
+          choices.length ? h("span", { class: "jx-bonus-choices", title: choices.join("\n") }, ...choices.map((choice) => h("span", null, choice))) : null,
+          h("span", null, subParts.join(" · ")),
+        ),
         tag,
       );
       return h("li", { class: "jx-bonus", dataset: { stopId: bonus.stopId, status: bonus.status } }, lead, main);

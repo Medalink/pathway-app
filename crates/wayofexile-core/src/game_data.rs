@@ -52,6 +52,8 @@ pub struct Stop {
     pub art_key: Option<String>,
     pub waypoint: bool,
     pub reward: Option<String>,
+    #[serde(default)]
+    pub choices: Vec<String>,
     pub boss: Option<String>,
     pub trial: bool,
     pub quest: Vec<String>,

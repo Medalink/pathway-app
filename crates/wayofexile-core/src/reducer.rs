@@ -156,6 +156,7 @@ fn is_map_sub_area(area_id: &str) -> bool {
 
 fn normalize_reward_text(raw: &str) -> String {
     raw.to_ascii_lowercase()
+        .replace('+', "")
         .replace(" to ", " ")
         .replace("increased ", "")
         .replace("maximum ", "")
@@ -165,38 +166,39 @@ fn normalize_reward_text(raw: &str) -> String {
         .join(" ")
 }
 
+fn contains_phrase(text: &str, phrase: &str) -> bool {
+    let is_word = |ch: Option<char>| ch.is_some_and(char::is_alphanumeric);
+    text.match_indices(phrase).any(|(start, _)| {
+        let end = start + phrase.len();
+        !is_word(text[..start].chars().next_back()) && !is_word(text[end..].chars().next())
+    })
+}
+
 fn reward_matches_stop(bonus: &str, stop_reward: &str) -> bool {
     let norm_bonus = normalize_reward_text(bonus);
     let norm_stop = normalize_reward_text(stop_reward);
     if norm_bonus.is_empty() || norm_stop.is_empty() {
         return false;
     }
-    if norm_bonus == norm_stop || norm_bonus.contains(&norm_stop) || norm_stop.contains(&norm_bonus)
-    {
-        return true;
-    }
-    if norm_stop.contains("venom draught") {
-        return norm_bonus.contains("stun threshold")
-            || norm_bonus.contains("elemental ailment threshold")
-            || norm_bonus.contains("mana regeneration rate");
-    }
-    if norm_stop.contains("flask life or mana recovery") {
-        return norm_bonus.contains("recovery from flasks")
-            || (norm_bonus.contains("flask")
-                && (norm_bonus.contains("life") || norm_bonus.contains("mana")));
-    }
-    if norm_stop.contains("ancient vows") {
-        return norm_bonus.contains("charm");
-    }
-    if norm_stop.contains("ancestral tattoo") {
-        return norm_bonus.contains("+5% fire resistance")
-            || norm_bonus.contains("+5% cold resistance")
-            || norm_bonus.contains("+5% lightning resistance")
-            || norm_bonus.contains("+5 strength")
-            || norm_bonus.contains("+5 dexterity")
-            || norm_bonus.contains("+5 intelligence");
-    }
-    false
+    contains_phrase(&norm_bonus, &norm_stop) || contains_phrase(&norm_stop, &norm_bonus)
+}
+
+fn choice_clauses(choice: &str) -> impl Iterator<Item = &str> {
+    let stats = choice.split_once(": ").map_or(choice, |(_, stats)| stats);
+    stats
+        .split(", ")
+        .flat_map(|part| part.split(" or "))
+        .filter(|clause| !clause.is_empty())
+}
+
+fn stop_grants(stop: &Stop, bonus: &str) -> bool {
+    stop.reward
+        .as_deref()
+        .is_some_and(|reward| reward_matches_stop(bonus, reward))
+        || stop.choices.iter().any(|choice| {
+            reward_matches_stop(bonus, choice)
+                || choice_clauses(choice).any(|clause| reward_matches_stop(bonus, clause))
+        })
 }
 
 fn is_campaign_area_id(area_id: &str) -> bool {
@@ -556,11 +558,7 @@ impl<'a> Machine<'a> {
             .game
             .stops
             .iter()
-            .filter(|stop| {
-                stop.reward
-                    .as_deref()
-                    .is_some_and(|reward| reward_matches_stop(bonus, reward))
-            })
+            .filter(|stop| stop_grants(stop, bonus))
             .collect();
         if let Some(stop_id) = self.pick_bonus_stop(candidates, false) {
             self.auto_bonuses.insert(stop_id);

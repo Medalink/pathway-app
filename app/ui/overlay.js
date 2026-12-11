@@ -262,6 +262,10 @@ const bonusKey = (state, bonus) => `${state?.run?.characterName ?? ""}|${bonus.s
 function showBonusCard(state, bonus) {
   document.getElementById("bonus-title").textContent = `Campaign bonus in ${bonus.areaName}`;
   document.getElementById("bonus-reward").textContent = bonus.reward;
+  const choices = game?.stopById?.get(bonus.stopId)?.choices ?? [];
+  const choiceList = document.getElementById("bonus-choices");
+  choiceList.replaceChildren(...choices.map((choice) => Object.assign(document.createElement("li"), { textContent: choice })));
+  choiceList.hidden = choices.length === 0;
   const note = document.getElementById("bonus-how");
   note.textContent = bonus.boss ?? "";
   note.hidden = !bonus.boss;
@@ -273,7 +277,7 @@ function showBonusCard(state, bonus) {
 }
 
 function showPendingBonus(state) {
-  if (!bonusPending || cfg?.zoneBonusReminder === false || !effectiveVisible()) return;
+  if (!bonusPending || !game || cfg?.zoneBonusReminder === false || !effectiveVisible()) return;
   const bonus = zoneBonus(state);
   if (!bonus || bonusKey(state, bonus) !== bonusPending) {
     bonusPending = null;

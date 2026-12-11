@@ -28,7 +28,7 @@ Each actor owns its own file (no mixed writes):
 - `atlasFrom: number` (65)
 - `atlas: { id, name, notables }[]`
 - `parts: { name, note, from, to, artKey?, acts: number[], linear: boolean }[]`: `acts` lists the game act numbers (`WorldAreas.Act`) shown in that part, `linear` marks acts played zone by zone in order; endgame parts start at `atlasFrom`
-- `stops: { id, kind, name, level, group, artKey?, waypoint, reward?, boss?, trial, quest: string[] }[]`
+- `stops: { id, kind, name, level, group, artKey?, waypoint, reward?, choices: string[], boss?, trial, quest: string[] }[]` (`choices` lists a campaign bonus's options when the player picks one, empty otherwise)
 
 ## Snapshot (`AppSnapshot`, returned by `app_state` and emitted on `wayofexile:state`)
 
