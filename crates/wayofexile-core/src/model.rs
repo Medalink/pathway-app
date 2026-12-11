@@ -684,7 +684,7 @@ pub struct OverlayHotkeys {
     pub copy_vendor: Option<String>,
 }
 
-pub const OVERLAY_LAYOUT: u8 = 2;
+pub const OVERLAY_LAYOUT: u8 = 3;
 const DESIGN_HEIGHT: f64 = 1440.0;
 const FONT_SCALE_STEP: f64 = 5.0;
 const FONT_SCALE_RANGE: (f64, f64) = (75.0, 150.0);
@@ -704,11 +704,7 @@ pub struct OverlayConfig {
     pub auto_copy_vendor_in_town: bool,
     pub auto_hide_unfocused: bool,
     pub transient_item_toast: bool,
-    pub level_up_passive_card: bool,
-    pub level_up_gem_card: bool,
     pub upcoming_gem_count: u8,
-    pub zone_bonus_reminder: bool,
-    pub ascension_reminder: bool,
     pub hotkeys: OverlayHotkeys,
     pub widgets: BTreeMap<String, WidgetPlacement>,
     #[serde(default)]
@@ -760,8 +756,11 @@ impl Default for OverlayConfig {
             ("donow", 1.0, 12.0),
             ("gems", 0.5, 74.0),
             ("gear", 99.5, 72.0),
-            ("item", 44.0, 10.0),
-            ("vendor", 38.0, 2.0),
+            ("item", 0.5, 30.0),
+            ("vendor", 88.5, 2.0),
+            ("passive", 88.5, 8.5),
+            ("bonus", 0.5, 14.0),
+            ("trial", 0.5, 22.0),
         ];
         let widgets = placements
             .into_iter()
@@ -791,11 +790,7 @@ impl Default for OverlayConfig {
             auto_copy_vendor_in_town: false,
             auto_hide_unfocused: true,
             transient_item_toast: true,
-            level_up_passive_card: true,
-            level_up_gem_card: true,
             upcoming_gem_count: 4,
-            zone_bonus_reminder: true,
-            ascension_reminder: true,
             hotkeys: OverlayHotkeys::default(),
             widgets,
             layout: OVERLAY_LAYOUT,

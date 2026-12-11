@@ -165,3 +165,9 @@ export function nextPassiveRoute(model, { allocatedSkills, plannedSkills, levels
     later: reachable.slice(1, 1 + upcoming).map((entry) => entry.index),
   };
 }
+
+export function passiveChain(model, route, classIndex, taken = 3) {
+  const start = classIndex == null ? undefined : model.startByClass.get(classIndex);
+  const fromStart = start === undefined ? null : trailWithin(model, route.allocated, start, route.attach);
+  return [...(fromStart ?? [route.attach]).slice(-taken), route.next];
+}

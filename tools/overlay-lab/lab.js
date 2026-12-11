@@ -39,10 +39,11 @@ const COMMANDS = {
   set_overlay_visible: ({ visible }) => setConfig({ ...cfg, visible }),
   read_local_art: () => null,
   set_overlay_cursor_capture: () => null,
+  copy_text: ({ text }) => navigator.clipboard?.writeText(text).then(() => null, () => null) ?? null,
 };
 
 window.overlayLab = {
-  HOLD_FROM_MS: 15_000,
+  HOLD_FROM_MS: 10_000,
   holdCards: true,
   async invoke(cmd, args) {
     const run = COMMANDS[cmd];

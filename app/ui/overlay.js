@@ -1,16 +1,18 @@
-import { WIDGETS, h, artIcon, ignoresClicks, tips, errorText, gemSteps, supportNames, stepLists, tauriInvoke, tauriListen, indexGame, withWidget, createWidgetNode, fillWidget, placeWidgetNode, attachDrag, applyOverlayStyle } from "./shared.js";
-import { loadTreeModel, loadTreeSheet } from "./tree-loader.js";
-import { createTreeRenderer } from "./tree-gl.js";
+import { WIDGETS, MOMENT_WIDGETS, h, ignoresClicks, tips, errorText, stepLists, tauriInvoke, tauriListen, indexGame, withWidget, createWidgetNode, fillWidget, placeWidgetNode, attachDrag, applyOverlayStyle } from "./shared.js";
+import { loadTreeModel, treeSpriteUrl } from "./tree-loader.js";
 import { classIndexFor, ascendancyIdFor, attributeChoices, choiceName, nodeView } from "./tree-model.js";
-import { nextPassiveRoute, planLevels } from "./tree-route.js";
+import { nextPassiveRoute, passiveChain, planLevels } from "./tree-route.js";
 
-const LEVEL_CARD_MS = 16000;
-const ROUTE_SPEED = 650;
-const ROUTE_DELAY = 0.7;
-const TRAIL_FADE_DELAY = 0.9;
-const RETURN_SECONDS = 1.6;
-const MAX_TRAVEL_SECONDS = 4.5;
-const CARD_MAX_TIER = 0.5;
+const PASSIVE_LAND_MS = 1600;
+const PASSIVE_HOLD_MS = 10000;
+const BONUS_HOLD_MS = 20000;
+const MOMENT_FADE_MS = 600;
+const FRESH_MS = PASSIVE_LAND_MS + PASSIVE_HOLD_MS;
+const BONUS_REPEAT_MS = 10 * 60 * 1000;
+const NODE_ART_PX = 96;
+const CHAIN_MAX = { w: 260, h: 200 };
+const CHAIN_STEP = 72;
+const CHAIN_PAD = 34;
 
 const hud = document.getElementById("hud");
 const editBar = document.getElementById("edit-bar");
@@ -23,21 +25,12 @@ let snap = null;
 let cfg = null;
 let toastTimer = 0;
 const nodes = new Map();
-const lvlCard = document.getElementById("lvl-card");
+const moments = { passive: null, bonus: null, trial: null };
 let levelSeen = null;
-let lvlTimer = 0;
-let lvlRenderer = null;
 let lvlShownNext = null;
 let lvlRequest = 0;
-const gemCard = document.getElementById("gem-card");
-let gemTimer = 0;
-let gemShownIds = [];
-let gemShownFor = null;
-const GEM_CARD_ROWS = 4;
-const BONUS_CARD_MS = 20000;
-const BONUS_REPEAT_MS = 10 * 60 * 1000;
-const bonusCard = document.getElementById("bonus-card");
-let bonusTimer = 0;
+let fresh = null;
+let freshTimer = 0;
 let bonusShownStop = null;
 let bonusPending = null;
 let areaSeen = null;
@@ -45,13 +38,12 @@ const bonusRemindedAt = new Map();
 let cursor = null;
 let cursorCaptured = false;
 let tipTarget = null;
-const trialCard = document.getElementById("trial-card");
-let trialTimer = 0;
 let trialPending = null;
 const trialRemindedAt = new Map();
 
 for (const widget of WIDGETS) {
   const node = createWidgetNode(widget.id, widget.label);
+  node.hidden = true;
   nodes.set(widget.id, node);
   hud.append(node);
 }
@@ -159,23 +151,100 @@ function showStatusToast(message) {
   toastTimer = setTimeout(hideToast, 2500);
 }
 
-function hideLevelCard() {
-  clearTimeout(lvlTimer);
-  lvlTimer = 0;
-  lvlShownNext = null;
-  lvlCard.hidden = true;
-  lvlRenderer?.destroy();
-  lvlRenderer = null;
+function showMoment(id, content, holdMs) {
+  clearTimeout(moments[id]?.timer);
+  const moment = { content, timer: 0 };
+  moments[id] = moment;
+  delete nodes.get(id).dataset.leaving;
+  moment.timer = setTimeout(() => leaveMoment(id, moment), holdMs);
+  render();
 }
 
-function levelCardEnabled(state) {
-  return cfg?.levelUpPassiveCard !== false && effectiveVisible() && (state?.activeBuild?.passiveGraphIds?.length ?? 0) > 0;
+function leaveMoment(id, moment = moments[id]) {
+  if (!moment || moments[id] !== moment || nodes.get(id).dataset.leaving != null) return;
+  clearTimeout(moment.timer);
+  nodes.get(id).dataset.leaving = "";
+  moment.timer = setTimeout(() => endMoment(id, moment), MOMENT_FADE_MS);
 }
 
-async function showLevelCard(state) {
+function endMoment(id, moment = moments[id]) {
+  if (!moment || moments[id] !== moment) return;
+  clearTimeout(moment.timer);
+  moments[id] = null;
+  delete nodes.get(id).dataset.leaving;
+  if (id === "passive") lvlShownNext = null;
+  if (id === "bonus") bonusShownStop = null;
+  render();
+}
+
+const momentOn = (id) => Boolean(cfg?.widgets?.[id]?.enabled) && effectiveVisible();
+
+function passiveEnabled(state) {
+  return momentOn("passive") && (state?.activeBuild?.passiveGraphIds?.length ?? 0) > 0;
+}
+
+const NODE_PX = { notable: 62, keystone: 70, jewel: 52, classStart: 40 };
+
+async function nodeArt(model, index, ascendancy, choices, frameState) {
+  const node = model.nodes[index];
+  const view = nodeView(model, index, ascendancy);
+  const choiceIcon = model.attributeIcons.get(choices.get(index));
+  const [icon, frame] = await Promise.all([
+    treeSpriteUrl(model, choiceIcon ?? view.icon, NODE_ART_PX).catch(() => null),
+    treeSpriteUrl(model, node.frames?.[frameState] ?? null, NODE_ART_PX).catch(() => null),
+  ]);
+  return { icon, frame, kind: node.kind };
+}
+
+function chainLayout(model, chain) {
+  const points = [{ x: 0, y: 0 }];
+  for (let i = 1; i < chain.length; i += 1) {
+    const from = model.nodes[chain[i - 1]];
+    const to = model.nodes[chain[i]];
+    const angle = Math.atan2(to.y - from.y, to.x - from.x);
+    points.push({ x: points[i - 1].x + Math.cos(angle), y: points[i - 1].y + Math.sin(angle) });
+  }
+  const min = { x: Math.min(...points.map((p) => p.x)), y: Math.min(...points.map((p) => p.y)) };
+  const span = { x: Math.max(...points.map((p) => p.x)) - min.x, y: Math.max(...points.map((p) => p.y)) - min.y };
+  const k = Math.min(CHAIN_STEP, (CHAIN_MAX.w - 2 * CHAIN_PAD) / (span.x || 1), (CHAIN_MAX.h - 2 * CHAIN_PAD) / (span.y || 1));
+  const box = { w: span.x * k + 2 * CHAIN_PAD, h: span.y * k + 2 * CHAIN_PAD };
+  return {
+    box,
+    points: points.map((p) => ({ x: ((CHAIN_PAD + (p.x - min.x) * k) / box.w) * 100, y: ((CHAIN_PAD + (p.y - min.y) * k) / box.h) * 100 })),
+  };
+}
+
+function chainView({ box, points }, art, nextName) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "pw-pass-links");
+  svg.setAttribute("viewBox", "0 0 100 100");
+  svg.setAttribute("preserveAspectRatio", "none");
+  points.slice(1).forEach((to, i) => {
+    const from = points[i];
+    const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+    for (const [name, value] of Object.entries({ x1: from.x, y1: from.y, x2: to.x, y2: to.y, pathLength: 1, "vector-effect": "non-scaling-stroke" })) line.setAttribute(name, String(value));
+    line.setAttribute("class", i === points.length - 2 ? "pw-pass-link pw-pass-route" : "pw-pass-link");
+    line.style.setProperty("--i", String(i));
+    svg.append(line);
+  });
+  const last = points.length - 1;
+  const nodeEls = points.map((point, i) => h("span", {
+    class: "pw-pass-node",
+    dataset: { kind: art[i].kind, state: i === last ? "next" : i === last - 1 ? "current" : "taken" },
+    style: { left: `${point.x}%`, top: `${point.y}%`, "--i": String(i), "--size": String(NODE_PX[art[i].kind] ?? 40) },
+  },
+  art[i].frame ? h("img", { class: "pw-pass-frame", src: art[i].frame, alt: "" }) : null,
+  art[i].icon ? h("img", { class: "pw-pass-icon", src: art[i].icon, alt: "" }) : null));
+  const spark = h("span", { class: "pw-pass-spark", style: { "--x0": `${points[last - 1].x}%`, "--y0": `${points[last - 1].y}%`, "--x1": `${points[last].x}%`, "--y1": `${points[last].y}%` } });
+  return h("div", { class: "pw-pass" },
+    h("div", { class: "pw-pass-map", style: { "--w": String(Math.round(box.w)), "--h": String(Math.round(box.h)) } }, svg, ...nodeEls, spark),
+    h("p", { class: "pw-pass-name", id: "lvl-next" }, nextName));
+}
+
+async function showPassiveMoment(state) {
   const request = ++lvlRequest;
   const model = await loadTreeModel();
-  if (!model || request !== lvlRequest || !levelCardEnabled(state)) return;
+  if (!model || request !== lvlRequest || !passiveEnabled(state)) return;
   const build = state.activeBuild;
   const run = state.run ?? {};
   const isAscendancy = (id) => {
@@ -191,111 +260,29 @@ async function showLevelCard(state) {
     lastKey: run.allocatedPassiveIds?.at(-1) ?? null,
   });
   if (!route) return;
-
   const ascendancy = ascendancyIdFor(model, build.ascendancy);
   const choices = attributeChoices(model, build);
-  const name = (index) => {
-    const base = (model.nodes[index] && nodeView(model, index, ascendancy).name) || "Passive";
-    const choice = choiceName(choices.get(index));
-    return choice ? `${base}: ${choice}` : base;
-  };
-  const lastNode = model.nodes[route.last];
-  document.getElementById("lvl-title").textContent = Number.isFinite(run.level) ? `Level ${run.level}` : "Level up";
-  document.getElementById("lvl-last").textContent = lastNode?.kind === "classStart" ? "Class start" : name(route.last);
-  document.getElementById("lvl-next").textContent = name(route.next);
-  const note = document.getElementById("lvl-note");
-  const later = route.later.map(name);
-  const parts = [];
-  if (route.target !== route.next) parts.push(`Heading to ${name(route.target)}, ${route.travel} points away`);
-  if (later.length) parts.push(`Then ${later.join(", ")}`);
-  note.textContent = parts.join(". ");
-  note.hidden = parts.length === 0;
+  const chain = passiveChain(model, route, classIndex);
+  const art = await Promise.all(chain.map((index, i) => nodeArt(model, index, ascendancy, choices, i === chain.length - 1 ? 1 : 2)));
+  if (request !== lvlRequest || !passiveEnabled(state)) return;
+  const base = nodeView(model, route.next, ascendancy).name || "Passive";
+  const choice = choiceName(choices.get(route.next));
   lvlShownNext = model.nodes[route.next].skill;
-  lvlCard.hidden = false;
-  clearTimeout(lvlTimer);
-  lvlTimer = setTimeout(hideLevelCard, LEVEL_CARD_MS);
-
-  const canvas = document.getElementById("lvl-tree");
-  if (!lvlRenderer) {
-    try {
-      lvlRenderer = createTreeRenderer(canvas, model, { loadSheet: loadTreeSheet, onRestore: hideLevelCard, maxTier: CARD_MAX_TIER });
-    } catch (err) {
-      canvas.hidden = true;
-      report("level card tree", err);
-      return;
-    }
-  }
-  canvas.hidden = false;
-  const className = classIndex == null ? null : model.classes[classIndex].name;
-  lvlRenderer.setCenterClass(className);
-  lvlRenderer.setAscendancy(ascendancy);
-  lvlRenderer.setChoices(choices);
-  const attachAt = route.route.indexOf(route.attach);
-  lvlRenderer.setNodeStates([...route.allocated], route.route.slice(attachAt + 1));
-  lvlRenderer.clearEffects();
-  lvlRenderer.setFocus([...route.allocated, ...route.route, ...route.later]);
-  lvlRenderer.highlight(route.later, { color: "#7aa7ff", alpha: 0.45 });
-  if (!route.route.includes(route.last)) lvlRenderer.highlight([route.last], { color: "#ffffff", alpha: 0.6 });
-  lvlRenderer.fit([route.last], { padding: 28, maxZoom: 0.8 });
-  const pick = route.route.slice(0, attachAt + 2);
-  const travel = lvlRenderer.animatePath(route.route, { color: "#ffcf6b", speed: ROUTE_SPEED, delay: ROUTE_DELAY, keep: pick.length, fadeDelay: TRAIL_FADE_DELAY, maxTravel: MAX_TRAVEL_SECONDS });
-  lvlRenderer.fit([...route.route, route.last], { padding: 28, maxZoom: 0.5, duration: ROUTE_DELAY + travel * 0.9 });
-  if (pick.length < route.route.length) {
-    lvlRenderer.fit(pick, { padding: 40, maxZoom: 0.8, duration: RETURN_SECONDS, delay: ROUTE_DELAY + travel + TRAIL_FADE_DELAY });
-  }
+  showMoment("passive", [chainView(chainLayout(model, chain), art, choice ? `${base}: ${choice}` : base)], PASSIVE_LAND_MS + PASSIVE_HOLD_MS);
 }
 
-function hideGemCard() {
-  clearTimeout(gemTimer);
-  gemTimer = 0;
-  gemShownIds = [];
-  gemShownFor = null;
-  gemCard.hidden = true;
-}
-
-function gemOwner(state) {
-  return `${state?.run?.characterName ?? ""}|${state?.activeBuild?.id ?? ""}`;
-}
-
-function gemCardEnabled() {
-  return cfg?.levelUpGemCard !== false && effectiveVisible();
-}
-
-function showGemCard(state, fromLevel) {
+function markFresh(state, fromLevel) {
   const level = state.run.level;
-  const pending = gemSteps(state);
-  const unlocked = pending.filter(({ step }) => step.level > fromLevel && step.level <= level);
-  if (!unlocked.length) return;
-  const earlier = pending.filter(({ step, due }) => due && step.level <= fromLevel).length;
-  const next = pending.find(({ due }) => !due);
-  document.getElementById("gem-title").textContent = `Level ${level}: ${unlocked.length === 1 ? "new gem" : `${unlocked.length} new gems`}`;
-  document.getElementById("gem-list").replaceChildren(...unlocked.slice(0, GEM_CARD_ROWS).map(({ step }) => {
-    const supports = supportNames(step);
-    return h("li", null,
-      artIcon(step.artKey, "pw-gem-icon"),
-      h("div", { class: "pw-gem-text" },
-        h("b", null, step.title),
-        supports.length ? h("span", null, `Link ${supports.join(", ")}`) : null));
-  }));
-  const parts = [];
-  if (unlocked.length > GEM_CARD_ROWS) parts.push(`${unlocked.length - GEM_CARD_ROWS} more due now`);
-  if (earlier) parts.push(`${earlier} earlier ${earlier === 1 ? "gem is" : "gems are"} still due`);
-  if (next) parts.push(`Next: ${next.step.title} at level ${next.step.level}`);
-  const note = document.getElementById("gem-note");
-  note.textContent = parts.join(". ");
-  note.hidden = parts.length === 0;
-  gemShownIds = unlocked.map(({ step }) => step.id);
-  gemShownFor = gemOwner(state);
-  gemCard.hidden = false;
-  clearTimeout(gemTimer);
-  gemTimer = setTimeout(hideGemCard, LEVEL_CARD_MS);
-}
-
-function hideBonusCard() {
-  clearTimeout(bonusTimer);
-  bonusTimer = 0;
-  bonusShownStop = null;
-  bonusCard.hidden = true;
+  const { due } = stepLists(state);
+  const ids = due.filter((step) => (step.kind === "skill" || step.kind === "item") && step.level > fromLevel && step.level <= level).map((step) => step.id);
+  if (!ids.length) return;
+  fresh = { ids: new Set(ids), since: Date.now() };
+  clearTimeout(freshTimer);
+  freshTimer = setTimeout(() => {
+    fresh = null;
+    render();
+  }, FRESH_MS);
+  render();
 }
 
 function zoneBonus(state) {
@@ -306,70 +293,52 @@ function zoneBonus(state) {
 
 const bonusKey = (state, bonus) => `${state?.run?.characterName ?? ""}|${bonus.stopId}`;
 
-function showBonusCard(state, bonus) {
-  document.getElementById("bonus-title").textContent = `Campaign bonus in ${bonus.areaName}`;
-  document.getElementById("bonus-reward").textContent = bonus.reward;
+function showBonusMoment(state, bonus) {
   const choices = game?.stopById?.get(bonus.stopId)?.choices ?? [];
-  const choiceList = document.getElementById("bonus-choices");
-  choiceList.replaceChildren(...choices.map((choice) => Object.assign(document.createElement("li"), { textContent: choice })));
-  choiceList.hidden = choices.length === 0;
-  const note = document.getElementById("bonus-how");
-  note.textContent = bonus.boss ?? "";
-  note.hidden = !bonus.boss;
   bonusShownStop = bonus.stopId;
   bonusRemindedAt.set(bonusKey(state, bonus), Date.now());
-  bonusCard.hidden = false;
-  clearTimeout(bonusTimer);
-  bonusTimer = setTimeout(hideBonusCard, BONUS_CARD_MS);
+  showMoment("bonus", [h("div", { class: "pw-bonus" },
+    h("p", { class: "pw-bonus-reward", id: "bonus-reward" }, bonus.reward),
+    choices.length ? h("ul", { class: "pw-bonus-choices" }, ...choices.map((choice) => h("li", null, choice))) : null,
+    bonus.boss ? h("p", { class: "pw-bonus-how" }, "Get it from ", h("b", { id: "bonus-how" }, bonus.boss)) : null)], BONUS_HOLD_MS);
 }
 
 function showPendingBonus(state) {
-  if (!bonusPending || !game || cfg?.zoneBonusReminder === false || !effectiveVisible()) return;
+  if (!bonusPending || !game || !momentOn("bonus")) return;
   const bonus = zoneBonus(state);
   if (!bonus || bonusKey(state, bonus) !== bonusPending) {
     bonusPending = null;
     return;
   }
   bonusPending = null;
-  showBonusCard(state, bonus);
+  showBonusMoment(state, bonus);
 }
 
-function hideTrialCard() {
-  clearTimeout(trialTimer);
-  trialTimer = 0;
-  trialCard.hidden = true;
-}
-
-const trialEnabled = () => cfg?.ascensionReminder !== false && effectiveVisible();
 const openTrials = (state) => state?.run?.ascensionTrials ?? [];
 
-function showTrialCard(state) {
-  const trials = openTrials(state);
-  document.getElementById("trial-list").replaceChildren(
-    ...trials.map((trial) => Object.assign(document.createElement("li"), { textContent: `${trial.areaName} · ${trial.group} · level ${trial.level}` })),
-  );
+function showTrialMoment(state) {
   trialRemindedAt.set(state?.run?.characterName ?? "", Date.now());
-  trialCard.hidden = false;
-  clearTimeout(trialTimer);
-  trialTimer = setTimeout(hideTrialCard, BONUS_CARD_MS);
+  showMoment("trial", [h("div", { class: "pw-bonus" },
+    h("p", { class: "pw-bonus-reward" }, "Not ascended yet"),
+    h("ul", { class: "pw-bonus-choices", id: "trial-list" }, ...openTrials(state).map((trial) => h("li", null, `${trial.areaName} · ${trial.group} · level ${trial.level}`))))], BONUS_HOLD_MS);
 }
 
 function showPendingTrial(state) {
-  if (trialPending == null || !trialEnabled()) return;
+  if (trialPending == null || !momentOn("trial")) return;
   const name = state?.run?.characterName ?? "";
   if (trialPending !== name || !state?.run?.inTown || !openTrials(state).length) {
     trialPending = null;
     return;
   }
   trialPending = null;
-  showTrialCard(state);
+  showTrialMoment(state);
 }
 
 function watchTrials(state, previous) {
-  if (!trialCard.hidden && !openTrials(state).length) hideTrialCard();
+  if (moments.trial && !openTrials(state).length) leaveMoment("trial");
   const run = state?.run ?? {};
   if (!previous || !run.areaId || (previous.areaId === run.areaId && previous.name === run.characterName)) return;
-  if (!trialCard.hidden && !run.inTown) hideTrialCard();
+  if (moments.trial && !run.inTown) leaveMoment("trial");
   trialPending = null;
   if (!run.inTown || !openTrials(state).length) return;
   const last = trialRemindedAt.get(run.characterName ?? "");
@@ -385,7 +354,7 @@ function watchArea(state) {
   areaSeen = { name, areaId };
   watchTrials(state, previous);
   const here = zoneBonus(state);
-  if (bonusShownStop != null && here?.stopId !== bonusShownStop) hideBonusCard();
+  if (bonusShownStop != null && here?.stopId !== bonusShownStop) leaveMoment("bonus");
   if (!previous || !areaId || (previous.areaId === areaId && previous.name === name)) return;
   bonusPending = null;
   if (!here) return;
@@ -400,17 +369,11 @@ function watchLevel(state) {
   const level = state?.run?.level;
   const previous = levelSeen;
   levelSeen = { name, level };
-  if (lvlShownNext != null && (state?.allocatedPassiveGraphIds ?? []).includes(lvlShownNext)) hideLevelCard();
-  if (gemShownFor != null && gemShownFor !== gemOwner(state)) hideGemCard();
-  if (gemShownIds.length) {
-    const { stateOf } = stepLists(state);
-    const steps = new Map((state?.activeBuild?.steps ?? []).map((step) => [step.id, step]));
-    if (gemShownIds.every((id) => !steps.has(id) || stateOf(steps.get(id)) === "done")) hideGemCard();
-  }
+  if (lvlShownNext != null && (state?.allocatedPassiveGraphIds ?? []).includes(lvlShownNext)) leaveMoment("passive");
   if (!previous || !name || previous.name !== name) return;
   if (!Number.isFinite(level) || !Number.isFinite(previous.level) || level <= previous.level) return;
-  if (levelCardEnabled(state)) showLevelCard(state);
-  if (gemCardEnabled()) showGemCard(state, previous.level);
+  if (passiveEnabled(state)) showPassiveMoment(state);
+  if (effectiveVisible()) markFresh(state, previous.level);
 }
 
 async function save(next) {
@@ -424,29 +387,40 @@ async function save(next) {
   render();
 }
 
+function renderMoment(node, id, state) {
+  const moment = moments[id];
+  node.hidden = !(state?.enabled && (moment || cfg.editMode));
+  if (node.hidden) return;
+  if (!drag.isDragging(id)) placeWidgetNode(node, state);
+  const body = node.querySelector(".pw-body");
+  if (moment) {
+    if (body.firstChild !== moment.content[0]) body.replaceChildren(...moment.content);
+  } else if (snap && game) {
+    fillWidget(node, id, snap, game);
+  }
+}
+
 function render() {
   if (!cfg) return;
   const shownWindow = effectiveVisible();
   document.body.hidden = !shownWindow;
   if (!shownWindow || cfg.widgets?.item?.enabled) hideToast();
-  if ((!shownWindow || cfg.levelUpPassiveCard === false) && !lvlCard.hidden) hideLevelCard();
-  if ((!shownWindow || cfg.levelUpGemCard === false) && !gemCard.hidden) hideGemCard();
-  if ((!shownWindow || cfg.zoneBonusReminder === false) && !bonusCard.hidden) {
-    if (!shownWindow && cfg.zoneBonusReminder !== false && snap) {
-      const bonus = zoneBonus(snap);
-      if (bonus) {
-        bonusRemindedAt.delete(bonusKey(snap, bonus));
-        bonusPending = bonusKey(snap, bonus);
+  for (const id of MOMENT_WIDGETS) {
+    if (moments[id] && !(shownWindow && cfg.widgets?.[id]?.enabled)) {
+      if (id === "bonus" && !shownWindow && cfg.widgets?.bonus?.enabled && snap) {
+        const bonus = zoneBonus(snap);
+        if (bonus) {
+          bonusRemindedAt.delete(bonusKey(snap, bonus));
+          bonusPending = bonusKey(snap, bonus);
+        }
       }
+      if (id === "trial" && !shownWindow && cfg.widgets?.trial?.enabled && snap?.run?.inTown) {
+        trialRemindedAt.delete(snap.run.characterName ?? "");
+        trialPending = snap.run.characterName ?? "";
+      }
+      endMoment(id);
+      return;
     }
-    hideBonusCard();
-  }
-  if ((!shownWindow || cfg.ascensionReminder === false) && !trialCard.hidden) {
-    if (!shownWindow && cfg.ascensionReminder !== false && snap?.run?.inTown) {
-      trialRemindedAt.delete(snap.run.characterName ?? "");
-      trialPending = snap.run.characterName ?? "";
-    }
-    hideTrialCard();
   }
   if (shownWindow && snap) showPendingBonus(snap);
   if (shownWindow && snap) showPendingTrial(snap);
@@ -456,12 +430,16 @@ function render() {
   for (const widget of WIDGETS) {
     const node = nodes.get(widget.id);
     const state = cfg.widgets?.[widget.id];
+    if (MOMENT_WIDGETS.has(widget.id)) {
+      renderMoment(node, widget.id, state);
+      continue;
+    }
     const townAllowed = widget.id !== "vendor" || Boolean(cfg.editMode) || cfg.vendorTownOnly === false || Boolean(snap?.run?.inTown);
     const shown = Boolean(state?.enabled) && townAllowed;
     node.hidden = !shown;
     if (!shown) continue;
     if (!drag.isDragging(widget.id)) placeWidgetNode(node, state);
-    if (snap && game) fillWidget(node, widget.id, { ...snap, overlay: cfg }, game);
+    if (snap && game) fillWidget(node, widget.id, { ...snap, overlay: cfg, fresh }, game);
   }
   if (tipTarget && !tipTarget.isConnected) showTip(null);
   trackCursor(cursor);
@@ -506,7 +484,7 @@ async function boot() {
     levelSeen ??= { name: state.run?.characterName ?? null, level: state.run?.level };
     areaSeen ??= { name: state.run?.characterName ?? null, areaId: state.run?.areaId ?? null };
     render();
-    if (levelCardEnabled(state)) loadTreeModel();
+    if (passiveEnabled(state)) loadTreeModel();
   } catch (err) {
     report("startup", err);
   }

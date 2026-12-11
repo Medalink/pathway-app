@@ -36,6 +36,11 @@ let windowLeak = false;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const LEVEL_CARD_SETTLE_MS = 7000;
+const WIDGETS_IN_SCREEN_CENTRE = `[...document.querySelectorAll("#hud .pw-widget")].filter((node) => {
+  if (node.hidden) return false;
+  const box = node.getBoundingClientRect();
+  return box.width > 0 && box.right > innerWidth * 0.25 && box.left < innerWidth * 0.75 && box.bottom > innerHeight * 0.15 && box.top < innerHeight * 0.85;
+}).map((node) => node.dataset.widget)`;
 
 function fail(what, want, saw) {
   throw new Error(`${what}\n    expected ${want}\n    saw      ${saw}`);
@@ -1136,6 +1141,7 @@ async function appLane(ctx) {
       try {
         await overlay.until(`document.body.hidden === false && Boolean(document.querySelector('#hud [data-widget="vendor"]'))`, "the overlay page shows");
         await overlay.until(`document.querySelector('#hud [data-widget="vendor"]').hidden === true`, "vendor overlay stays hidden outside town");
+        expectEqual("no overlay widget sits in the middle of the screen", await overlay.evaluate(WIDGETS_IN_SCREEN_CENTRE), []);
 
         const focusLoss = logWriter();
         focusLoss.at(Date.now() + 500, "[WINDOW] Lost focus");
@@ -1146,6 +1152,7 @@ async function appLane(ctx) {
         await waitFile(() => overlayFile().editMode === true, "overlay.json records edit mode");
         await overlay.until(`document.body.hidden === false && document.body.dataset.edit === "true" && document.getElementById("edit-bar").hidden === false`, "overlay reappears in edit mode even while unfocused");
         expectEqual("vendor overlay shows in edit mode for placement", await overlay.evaluate(`document.querySelector('#hud [data-widget="vendor"]').hidden`), false);
+        expectEqual("no overlay widget sits in the middle of the screen in edit mode, with every widget shown", await overlay.evaluate(WIDGETS_IN_SCREEN_CENTRE), []);
         expectTrue("overlay widgets are drawn", (await overlay.evaluate(count("#hud .pw-widget:not([hidden])"))) >= 2);
         expectEqual("the overlay XP widget shows the level", await overlay.evaluate(`document.querySelector('#hud [data-widget="xp"] .pw-xp-level').textContent`), "12");
         await app.evaluate(click("#ov-edit"));
@@ -1182,15 +1189,13 @@ async function appLane(ctx) {
     await check("app: leveling up shows the route from the last allocated passive to the next build passive in an overlay card", async () => {
       await app.evaluate(click("#ov-visible"));
       await waitFile(() => overlayFile().visible === true, "overlay.json records visible");
-      expectEqual("level-up passive card defaults on", await app.evaluate(`document.getElementById("ov-levelup-card").checked`), true);
-      expectEqual("level-up gem card defaults on", await app.evaluate(`document.getElementById("ov-levelup-gems").checked`), true);
+      expectEqual("next passive widget defaults on", await app.evaluate(`document.querySelector('#ov-toggles input[data-widget="passive"]').checked`), true);
       expectEqual("upcoming gems shown defaults to 4", await app.evaluate(`document.getElementById("ov-gem-count").value`), "4");
-      expectEqual("zone bonus reminder defaults on", await app.evaluate(`document.getElementById("ov-zone-bonus").checked`), true);
+      expectEqual("campaign bonus widget defaults on", await app.evaluate(`document.querySelector('#ov-toggles input[data-widget="bonus"]').checked`), true);
       const overlay = await app.attach(/overlay\.html/, 10_000);
       try {
         await overlay.until(`document.body.hidden === false`, "the overlay page shows");
-        expectEqual("no level card before a level-up", await overlay.evaluate(`document.getElementById("lvl-card").hidden`), true);
-        expectEqual("no gem card before a level-up", await overlay.evaluate(`document.getElementById("gem-card").hidden`), true);
+        expectEqual("no next passive before a level-up", await overlay.evaluate(`document.querySelector('[data-widget="passive"]').hidden`), true);
         expectEqual("the gem strip shows the level 13 gem as upcoming with its level and one linked support", await overlay.evaluate(`[...document.querySelectorAll('[data-widget="gems"] .pw-step')].filter((li) => li.dataset.due === "false").map((li) => [li.getAttribute("aria-label"), li.querySelector(".pw-step-chip")?.textContent, li.querySelectorAll(".pw-support").length])`), [["Earthquake", "13", 1]]);
         await overlay.until(`Boolean(document.querySelector('[data-widget="gems"] .pw-step[aria-label="Earthquake"] .pw-socket img')?.naturalWidth)`, "the gem strip shows the Earthquake gem icon", 10_000);
         const hover = await overlay.evaluate(`(() => {
@@ -1206,26 +1211,24 @@ async function appLane(ctx) {
         const levelUp = logWriter();
         levelUp.at(Date.now() + 500, `: ${CHARACTER} (${CLASS}) is now level 13`);
         fs.appendFileSync(fx.clientTxt, levelUp.text());
-        await overlay.until(`document.getElementById("lvl-card").hidden === false`, "a level-up opens the passive card", 10_000);
-        expectEqual("card title", await overlay.evaluate(text("#lvl-title")), "Level 13");
-        expectEqual("last known point is the last Client.txt allocation", await overlay.evaluate(text("#lvl-last")), "Armour");
+        await overlay.until(`document.querySelector('[data-widget="passive"]').hidden === false`, "a level-up shows the next passive at the screen edge", 10_000);
         expectEqual("next point is the first step on the real tree route", await overlay.evaluate(text("#lvl-next")), "Armour");
-        expectEqual("the note names the build passive the route heads to", await overlay.evaluate(text("#lvl-note")), "Heading to Relentless, 4 points away. Then Stun Threshold, Titan's Determination, Armour");
-        await overlay.until(`document.getElementById("gem-card").hidden === false`, "the same level-up opens the gem card", 10_000);
-        expectEqual("gem card title", await overlay.evaluate(text("#gem-title")), "Level 13: new gem");
-        expectEqual("gem card names the unlocked gem and its supports", await overlay.evaluate(`[...document.querySelectorAll("#gem-list li")].map((li) => li.textContent)`), ["EarthquakeLink Compressed Duration I"]);
-        await overlay.until(`Boolean(document.querySelector("#gem-list img")?.naturalWidth)`, "the gem card shows the cached gem icon", 10_000);
-        expectEqual("the gem strip marks the unlocked gem as due", await overlay.evaluate(`[...document.querySelectorAll('[data-widget="gems"] .pw-step')].find((li) => li.getAttribute("aria-label") === "Earthquake")?.dataset.due`), "true");
-        expectTrue("the card draws the tree with WebGL2", await overlay.evaluate(`(() => { const c = document.getElementById("lvl-tree"); return c.width > 1 && c.height > 1 && Boolean(c.getContext("webgl2")); })()`));
+        expectEqual("the passive chain ends on the next node", await overlay.evaluate(`[...document.querySelectorAll(".pw-pass-node")].map((node) => node.dataset.state).at(-1)`), "next");
+        await overlay.until(`[...document.querySelectorAll(".pw-pass-node img")].every((img) => img.naturalWidth > 0)`, "the passive chain draws real tree art", 10_000);
+        expectEqual("no overlay widget sits in the middle of the screen during a level-up", await overlay.evaluate(WIDGETS_IN_SCREEN_CENTRE), []);
+        expectEqual("the same level-up animates Earthquake into the gem strip as due", await overlay.evaluate(`(() => { const li = document.querySelector('[data-widget="gems"] .pw-step[aria-label="Earthquake"]'); return [li?.dataset.due, li?.hasAttribute("data-fresh")]; })()`), ["true", true]);
         if (ctx.shots) {
           await sleep(LEVEL_CARD_SETTLE_MS);
           await overlay.screenshot(path.join(ctx.shots, "overlay-level-card.png"));
         }
+        const taken = logWriter();
+        taken.at(Date.now() + 500, "Successfully allocated passive skill id: armour7, name: Armour");
+        fs.appendFileSync(fx.clientTxt, taken.text());
+        await overlay.until(`document.querySelector('[data-widget="passive"]').hidden === true`, "allocating the suggested passive hides the next passive before its 10 s hold ends", 5_000);
         await app.evaluate(click('#jx-donow input[aria-label="Tick Earthquake"]'));
-        await overlay.until(`document.getElementById("gem-card").hidden === true`, "ticking the gem step closes the gem card", 10_000);
         await overlay.until(`![...document.querySelectorAll('[data-widget="gems"] .pw-step')].some((li) => li.getAttribute("aria-label") === "Earthquake")`, "the gem strip drops the ticked gem");
 
-        expectEqual("no bonus reminder before entering a bonus zone", await overlay.evaluate(`document.getElementById("bonus-card").hidden`), true);
+        expectEqual("no bonus reminder before entering a bonus zone", await overlay.evaluate(`document.querySelector('[data-widget="bonus"]').hidden`), true);
         expectEqual("the zone widget starts off", await app.evaluate(`document.querySelector('#ov-toggles input[data-widget="where"]').checked`), false);
         await app.evaluate(click('#ov-toggles input[data-widget="where"]'));
         await waitFile(() => overlayFile().widgets?.where?.enabled === true, "overlay.json records the zone widget on");
@@ -1238,22 +1241,17 @@ async function appLane(ctx) {
         await overlay.until(`${text('[data-widget="where"] .pw-body')}.includes("Ogham Manor")`, "the hidden overlay learns about Ogham Manor", 10_000);
         const manorStop = JSON.parse(fs.readFileSync(path.join(REPO, "crates/wayofexile-core/data/poe2_data.json"), "utf8")).stops.find((stop) => stop.id === "G1_15");
         expectEqual("the zone widget says whether Ogham Manor has a waypoint", (await overlay.evaluate(text('[data-widget="where"] .pw-body'))).includes("Waypoint"), manorStop.waypoint);
-        expectEqual("no bonus reminder while the overlay is off", await overlay.evaluate(`document.getElementById("bonus-card").hidden`), true);
+        expectEqual("no bonus reminder while the overlay is off", await overlay.evaluate(`document.querySelector('[data-widget="bonus"]').hidden`), true);
         await app.evaluate(click("#ov-visible"));
         await waitFile(() => overlayFile().visible === true, "overlay.json records the overlay on again");
-        await overlay.until(`document.body.hidden === false && document.getElementById("bonus-card").hidden === false`, "turning the overlay back on in Ogham Manor shows the held campaign bonus reminder", 10_000);
-        expectEqual("bonus reminder title", await overlay.evaluate(text("#bonus-title")), "Campaign bonus in Ogham Manor");
+        await overlay.until(`document.body.hidden === false && document.querySelector('[data-widget="bonus"]').hidden === false`, "turning the overlay back on in Ogham Manor shows the held campaign bonus reminder", 10_000);
         expectEqual("bonus reminder names the reward", await overlay.evaluate(text("#bonus-reward")), "+20 maximum Life");
         expectEqual("bonus reminder names its source", await overlay.evaluate(text("#bonus-how")), "Count Geonor");
         if (ctx.shots) await overlay.screenshot(path.join(ctx.shots, "overlay-zone-bonus.png"));
         const earned = logWriter();
         earned.at(Date.now() + 500, `: ${CHARACTER} has received +20 to maximum Life.`);
         fs.appendFileSync(fx.clientTxt, earned.text());
-        await overlay.until(`document.getElementById("bonus-card").hidden === true`, "earning the bonus closes the reminder", 10_000);
-        const taken = logWriter();
-        taken.at(Date.now() + 500, "Successfully allocated passive skill id: armour7, name: Armour");
-        fs.appendFileSync(fx.clientTxt, taken.text());
-        await overlay.until(`document.getElementById("lvl-card").hidden === true`, "allocating the suggested passive closes the card", 10_000);
+        await overlay.until(`document.querySelector('[data-widget="bonus"]').hidden === true`, "earning the bonus closes the reminder", 10_000);
 
         const pickBuild = async (name) => {
           await app.evaluate(click("#build-btn"));
@@ -1265,9 +1263,8 @@ async function appLane(ctx) {
         const choiceLevel = logWriter();
         choiceLevel.at(Date.now() + 500, `: ${CHARACTER} (${CLASS}) is now level 14`);
         fs.appendFileSync(fx.clientTxt, choiceLevel.text());
-        await overlay.until(`document.getElementById("lvl-card").hidden === false && ${text("#lvl-title")} === "Level 14"`, "the next level-up opens the card for the PoB2 build", 10_000);
-        expectEqual("an Attribute pick names the PoB2 build's chosen attribute", await overlay.evaluate(text("#lvl-next")), "Attribute: Dexterity");
-        expectEqual("the PoB2 card starts from the last allocation", await overlay.evaluate(text("#lvl-last")), "Armour");
+        await overlay.until(`document.querySelector('[data-widget="passive"]').hidden === false && ${text("#lvl-next")} === "Attribute: Dexterity"`, "the next level-up shows the PoB2 build's chosen attribute as the next passive", 10_000);
+        expectTrue("the PoB2 chain starts from the allocated path", (await overlay.evaluate(`[...document.querySelectorAll(".pw-pass-node")].map((node) => node.dataset.state)`)).includes("current"));
         if (ctx.shots) {
           await sleep(LEVEL_CARD_SETTLE_MS);
           await overlay.screenshot(path.join(ctx.shots, "overlay-level-card-choice.png"));
@@ -1427,7 +1424,19 @@ async function appLane(ctx) {
         await app.until(`document.getElementById("jx-prep").dataset.town === "true"`, "Journey enters town mode", 8000);
         expectEqual("Journey town heading", await app.evaluate(text("#jx-prep-h")), "Town stop");
         await townOverlay.until(`document.querySelector('#hud [data-widget="vendor"]').hidden === false`, "vendor overlay pops up in town", 8000);
-        expectTrue("vendor overlay shows custom regex in town", (await townOverlay.evaluate(`document.querySelector('#hud [data-widget="vendor"]').innerText`)).includes("grenade|fire|movement speed"));
+        const vendorHover = await townOverlay.evaluate(`(() => {
+          const button = document.querySelector('#hud [data-widget="vendor"] .pw-copy-regex');
+          const box = button.getBoundingClientRect();
+          document.dispatchEvent(new MouseEvent("mousemove", { clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 }));
+          const tip = document.getElementById("ov-tip");
+          const shown = { label: button.textContent, tip: tip.hidden ? "" : tip.textContent };
+          document.dispatchEvent(new MouseEvent("mousemove", { clientX: 1, clientY: 1 }));
+          return shown;
+        })()`);
+        expectEqual("vendor overlay is a Copy Regex button in town", vendorHover.label, "Copy Regex");
+        expectTrue("hovering Copy Regex shows the custom regex", vendorHover.tip.includes("grenade|fire|movement speed"));
+        await townOverlay.evaluate(`document.querySelector('#hud [data-widget="vendor"] .pw-copy-regex').click()`);
+        await townOverlay.until(`document.querySelector('#hud [data-widget="vendor"] .pw-copy-regex').textContent === "Copied"`, "clicking Copy Regex copies it", 5000);
         await view("journey");
         await shot("journey-town");
         await view("overlay");
@@ -1667,7 +1676,7 @@ async function catchUpAppLane(ctx) {
       fs.appendFileSync(fx.clientTxt, levelUp.text());
       await app.until(`${text("#jx-level")} === "21" && document.getElementById("jx-lvl-ctl").hidden === true`, "real level-up hands off to log level 21", 8000);
       await waitFile(() => progress().pinnedCharacter === "ActTwoExile", "progress.json pins ActTwoExile");
-      expectEqual("ascension reminder defaults on", await app.evaluate(`document.getElementById("ov-ascension").checked`), true);
+      expectEqual("trial reminder widget defaults on", await app.evaluate(`document.querySelector('#ov-toggles input[data-widget="trial"]').checked`), true);
       await app.evaluate(click("#ov-visible"));
       await waitFile(() => readJson(path.join(home, "overlay.json")).visible === true, "overlay.json records visible for the trial reminder");
       const overlay = await app.attach(/overlay\.html/, 10_000);
@@ -1678,13 +1687,13 @@ async function catchUpAppLane(ctx) {
         toTown.at(Date.now() + 3000, ": ActTwoExile (Sorceress) is now level 22");
         areaLines(toTown, Date.now() + 4000, "G2_town", 22);
         fs.appendFileSync(fx.clientTxt, toTown.text());
-        await overlay.until(`document.getElementById("trial-card").hidden === false`, "walking into town as an unascended Sorceress after Buried Shrines shows the trial reminder", 10_000);
+        await overlay.until(`document.querySelector('[data-widget="trial"]').hidden === false`, "walking into town as an unascended Sorceress after Buried Shrines shows the trial reminder", 10_000);
         expectEqual("the trial reminder names the open trial", await overlay.evaluate(`[...document.querySelectorAll("#trial-list li")].map((li) => li.textContent)`), ["Trial of the Sekhemas · Act 2 · level 22"]);
         if (ctx.shots) await overlay.screenshot(path.join(ctx.shots, "overlay-trial-reminder.png"));
         const trial = logWriter();
         areaLines(trial, Date.now() + 500, "G2_13", 22);
         fs.appendFileSync(fx.clientTxt, trial.text());
-        await overlay.until(`document.getElementById("trial-card").hidden === true`, "entering the trial closes the reminder", 10_000);
+        await overlay.until(`document.querySelector('[data-widget="trial"]').hidden === true`, "entering the trial closes the reminder", 10_000);
         expectEqual("trial overlay problems", overlay.problems, []);
       } finally {
         overlay.detach();

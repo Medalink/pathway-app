@@ -67,7 +67,10 @@ function scenes(root) {
     return status();
   };
   fs.appendFileSync(fx.clientTxt, appendedLog(Date.now() - 20_000, { notice: false }));
-  const farmlands = status();
+  const farmlands = append((log, at) => {
+    log.at(at, "Successfully allocated passive skill id: armour7, name: Armour");
+    log.at(at + 1000, "Successfully allocated passive skill id: stun_threshold13, name: Stun Threshold");
+  });
   const levelUp = append((log, at) => log.at(at, `: ${CHARACTER} (${CLASS}) is now level 13`));
   const manor = append((log, at) => areaLines(log, at, "G1_15", 15));
   const town = append((log, at) => areaLines(log, at, "G2_town", 16));

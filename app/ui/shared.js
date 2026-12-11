@@ -150,7 +150,12 @@ export const WIDGETS = [
   { id: "gear", label: "Gear" },
   { id: "item", label: "Ctrl+C item grade" },
   { id: "vendor", label: "Vendor regex (town)" },
+  { id: "passive", label: "Next passive (level up)" },
+  { id: "bonus", label: "Campaign bonus (zone entry)" },
+  { id: "trial", label: "Trial of Ascendancy (town)" },
 ];
+
+export const MOMENT_WIDGETS = new Set(["passive", "bonus", "trial"]);
 
 const DEFAULT_POSITIONS = {
   where: { x: 1, y: 9 },
@@ -158,8 +163,11 @@ const DEFAULT_POSITIONS = {
   donow: { x: 1, y: 12 },
   gems: { x: 0.5, y: 74 },
   gear: { x: 99.5, y: 72 },
-  item: { x: 44, y: 10 },
-  vendor: { x: 38, y: 2 },
+  item: { x: 0.5, y: 30 },
+  vendor: { x: 88.5, y: 2 },
+  passive: { x: 88.5, y: 8.5 },
+  bonus: { x: 0.5, y: 14 },
+  trial: { x: 0.5, y: 22 },
 };
 
 const TOP_STRIP_POSITIONS = {
@@ -169,14 +177,17 @@ const TOP_STRIP_POSITIONS = {
   gems: { x: 0.5, y: 74 },
   gear: { x: 99.5, y: 72 },
   item: { x: 82, y: 53 },
-  vendor: { x: 38, y: 2 },
+  vendor: { x: 88.5, y: 2 },
+  passive: { x: 88.5, y: 8.5 },
+  bonus: { x: 0.5, y: 14 },
+  trial: { x: 0.5, y: 22 },
 };
 
 export const PRESETS = {
-  edges: { label: "Edges (Default)", opacity: 0, positions: DEFAULT_POSITIONS, widgets: { where: false, xp: true, donow: false, gems: true, gear: true, item: true, vendor: true } },
-  top: { label: "Top Strip", opacity: 35, positions: TOP_STRIP_POSITIONS, widgets: { where: true, xp: true, donow: false, gems: false, gear: false, item: false, vendor: true } },
-  minimal: { label: "Minimal", opacity: 25, positions: DEFAULT_POSITIONS, widgets: { where: true, xp: true, donow: false, gems: false, gear: false, item: false, vendor: false } },
-  ghost: { label: "Transparent Text", opacity: 0, positions: DEFAULT_POSITIONS, widgets: { where: true, xp: true, donow: true, gems: true, gear: false, item: false, vendor: true } },
+  edges: { label: "Edges (Default)", opacity: 0, positions: DEFAULT_POSITIONS, widgets: { where: false, xp: true, donow: false, gems: true, gear: true, item: true, vendor: true, passive: true, bonus: true, trial: true } },
+  top: { label: "Top Strip", opacity: 35, positions: TOP_STRIP_POSITIONS, widgets: { where: true, xp: true, donow: false, gems: false, gear: false, item: false, vendor: true, passive: true, bonus: true, trial: true } },
+  minimal: { label: "Minimal", opacity: 25, positions: DEFAULT_POSITIONS, widgets: { where: true, xp: true, donow: false, gems: false, gear: false, item: false, vendor: false, passive: true, bonus: false, trial: false } },
+  ghost: { label: "Transparent Text", opacity: 0, positions: DEFAULT_POSITIONS, widgets: { where: true, xp: true, donow: true, gems: true, gear: false, item: false, vendor: true, passive: true, bonus: true, trial: true } },
 };
 
 export function applyPreset(config, key) {
@@ -207,7 +218,7 @@ export function applyOverlayStyle(container, cfg) {
   }
 }
 
-const CLICKABLE_WIDGETS = new Set(["gems", "gear", "item"]);
+const CLICKABLE_WIDGETS = new Set(["gems", "gear", "item", "vendor"]);
 
 export function ignoresClicks(id, placement) {
   return placement?.ignoreClicks ?? !CLICKABLE_WIDGETS.has(id);
@@ -358,9 +369,14 @@ function replacedTip(step) {
   return [tipHead(step.kind === "item" ? "rare" : "gem", old.title, "Swap out"), h("div", { class: "pw-tip-body" }, h("p", { class: "pw-tip-req" }, "Replaced by ", h("b", null, step.title), " at level ", h("b", null, String(step.level))))];
 }
 
-function stepTile(step, due) {
+function freshAge(snap, step) {
+  const fresh = snap?.fresh;
+  return fresh?.ids.has(step.id) ? `${-(Date.now() - fresh.since) / 1000}s` : null;
+}
+
+function stepTile(step, due, age) {
   const main = tipped(socket(step, "pw-socket"), () => stepTip(step));
-  return h("li", { class: "pw-step", "aria-label": step.title, dataset: { due: String(due), kind: step.kind } },
+  return h("li", { class: "pw-step", "aria-label": step.title, dataset: { due: String(due), kind: step.kind, ...(age == null ? {} : { fresh: "" }) }, style: age == null ? null : { "--fresh-age": age } },
     h("span", { class: "pw-step-chip", dataset: { due: String(due) } }, due ? "" : String(step.level)),
     step.replaces ? h("span", { class: "pw-step-swap" }, tipped(socket(step.replaces, "pw-socket pw-socket-old"), () => replacedTip(step)), h("span", { class: "pw-step-arrow" }), main) : main,
 
@@ -379,9 +395,9 @@ function stepRows(snap, kind, upcomingMax, emptyText) {
   if (!shownNow.length && !next.length) return snap?.activeBuild ? [] : [row(emptyText)];
   return [
     h("ul", { class: "pw-strip", dataset: { kind } },
-      ...shownNow.map((step) => stepTile(step, true)),
+      ...shownNow.map((step) => stepTile(step, true, freshAge(snap, step))),
       now.length > shownNow.length ? h("li", { class: "pw-step-more" }, `+${now.length - shownNow.length}`) : null,
-      ...next.map((step) => stepTile(step, false))),
+      ...next.map((step) => stepTile(step, false, null))),
   ];
 }
 
@@ -432,28 +448,45 @@ export function filterAdvice(snap, game) {
   };
 }
 
-function vendorContent(snap) {
-  const run = snap?.run ?? {};
-  const regex = primaryVendorRegex(snap);
-  const header = run.inTown ? "Vendor regex · In town" : "Vendor regex · Town stop";
-  if (!regex) {
-    return [
-      h("p", { class: "pw-label" }, header),
-      row("Select or import a build to see its vendor search regex"),
-    ];
-  }
-  const sourceLabel = regex.source === "custom" ? "Custom" : regex.source === "suggested" ? "Suggested" : "Guide";
-  const hint = snap?.overlay?.autoCopyVendorInTown
-    ? "Auto-copied on town entry · Ctrl+F then Ctrl+V at vendor"
-    : "Copy in Way of Exile · Ctrl+F then Ctrl+V at vendor";
+let vendorCopiedAt = 0;
+const VENDOR_COPIED_MS = 2000;
+
+function vendorTip(regex) {
+  const source = regex.source === "custom" ? "Your regex" : regex.source === "suggested" ? "Suggested from your build's gear" : "From the build guide";
   return [
-    h("p", { class: "pw-label" }, `${header} · ${sourceLabel}`),
-    h("code", { class: "pw-regex" }, regex.pattern),
-    h("p", { class: "pw-meta" }, hint),
+    tipHead("normal", "Vendor search", source),
+    h("div", { class: "pw-tip-body" },
+      h("p", { class: "pw-tip-regex" }, regex.pattern),
+      h("p", null, "Open a vendor, press ", h("b", null, "Ctrl+F"), ", then ", h("b", null, "Ctrl+V"))),
   ];
 }
 
-const CONTENT = { where: whereContent, xp: xpContent, donow: donowContent, gems: gemsContent, gear: gearContent, item: itemContent, vendor: vendorContent };
+async function copyVendorRegex(event, pattern) {
+  const button = event.currentTarget;
+  try {
+    await tauriInvoke("copy_text", { text: pattern });
+    vendorCopiedAt = Date.now();
+    button.textContent = "Copied";
+    button.dataset.copied = "";
+  } catch (err) {
+    button.textContent = errorText(err);
+  }
+}
+
+function vendorContent(snap) {
+  const regex = primaryVendorRegex(snap);
+  if (!regex) return [row("Select or import a build to get its vendor regex")];
+  const copied = Date.now() - vendorCopiedAt < VENDOR_COPIED_MS;
+  return [
+    tipped(h("button", { class: "pw-copy-regex", type: "button", dataset: copied ? { copied: "" } : null, onclick: (event) => copyVendorRegex(event, regex.pattern) }, copied ? "Copied" : "Copy Regex"), () => vendorTip(regex)),
+  ];
+}
+
+const passiveContent = () => [row("Shows your next passive when you level up")];
+const bonusContent = () => [row("Shows the campaign bonus when you enter its zone")];
+const trialContent = () => [row("Shows open Trials of Ascendancy in town until you ascend")];
+
+const CONTENT = { where: whereContent, xp: xpContent, donow: donowContent, gems: gemsContent, gear: gearContent, item: itemContent, vendor: vendorContent, passive: passiveContent, bonus: bonusContent, trial: trialContent };
 
 export function widgetContent(id, snap, game) {
   return CONTENT[id](snap, game).filter(Boolean);
@@ -472,7 +505,7 @@ export function placeWidgetNode(node, widget) {
   node.style.setProperty("--y", widget.y);
 }
 
-const ANCHORS = { xp: { x: 0.5, y: 1 }, gems: { x: 0, y: 1 }, gear: { x: 1, y: 1 } };
+const ANCHORS = { xp: { x: 0.5, y: 1 }, gems: { x: 0, y: 1 }, gear: { x: 1, y: 1 }, vendor: { x: 1, y: 0 }, passive: { x: 1, y: 0 } };
 const anchorOf = (id) => ANCHORS[id] ?? { x: 0, y: 0 };
 
 const GRID_PX = 20;
