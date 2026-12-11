@@ -4,6 +4,8 @@ mod art;
 mod build_import;
 mod clipboard;
 mod commands;
+#[cfg(debug_assertions)]
+mod disk_ui;
 mod home;
 mod hotkey;
 mod overlay;
@@ -102,6 +104,9 @@ fn main() {
     }
     discover_first_run(&workspace);
 
+    #[cfg(debug_assertions)]
+    let context = tauri::generate_context!(assets = disk_ui::DiskUi::new());
+    #[cfg(not(debug_assertions))]
     let context = tauri::generate_context!();
     let mut builder = tauri::Builder::default();
     if fleet_updater::is_active(context.config()) {
