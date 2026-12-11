@@ -4,8 +4,8 @@ use std::path::Path;
 use crate::game_data::{GameData, Stop, safe_band, xp_penalty_pct};
 use crate::model::{
     AscensionTrial, CampaignBonus, CampaignBonusStatus, CharacterProfile, ChatCommandKind,
-    LevelSource, LevelTime, LogEvent, LogEventKind, MapRun, ProgressState, RecentLogLine, RunState,
-    UnmatchedLine, VettingReport, VettingSignal,
+    LevelSource, LevelTime, LogEvent, LogEventKind, MapRun, PartyMember, ProgressState,
+    RecentLogLine, RunState, UnmatchedLine, VettingReport, VettingSignal,
 };
 
 const STALE_TAIL_MS: i64 = 30 * 60 * 1000;
@@ -16,7 +16,7 @@ const MAX_REPORT_UNMATCHED: usize = 200;
 const MAX_LEVEL: u8 = 100;
 const CHARACTER_SELECT_AREA: &str = "CharacterSelect";
 
-pub const SIGNAL_TABLE: [(&str, &str); 15] = [
+pub const SIGNAL_TABLE: [(&str, &str); 16] = [
     ("session_start", "Log file opening"),
     ("patch_version", "Patch version"),
     ("area_entered", "Area generation"),
@@ -24,6 +24,7 @@ pub const SIGNAL_TABLE: [(&str, &str); 15] = [
     ("loading_screen", "Loading duration"),
     ("level_up", "Character level-up"),
     ("death", "Character slain"),
+    ("player_presence", "Player joined or left the area"),
     ("passive_allocated", "Passive allocation"),
     ("points_received", "Skill or Atlas points"),
     ("reward_received", "Permanent reward"),
@@ -44,6 +45,10 @@ pub fn signal_of(kind: &LogEventKind) -> (&'static str, Option<String>) {
         LogEventKind::LevelUp { level, .. } => ("level_up", Some(format!("level {level}"))),
         LogEventKind::CharacterWhois { .. } => ("chat_command", Some("whois".to_owned())),
         LogEventKind::Death { .. } => ("death", None),
+        LogEventKind::PlayerPresence { joined, .. } => (
+            "player_presence",
+            Some(if *joined { "joined" } else { "left" }.to_owned()),
+        ),
         LogEventKind::PassiveAllocated { name, .. }
         | LogEventKind::PassiveUnallocated { name, .. } => {
             ("passive_allocated", Some(name.clone()))
@@ -126,6 +131,13 @@ pub fn describe(kind: &LogEventKind) -> (&'static str, String) {
             ("command", format!("{}: {value}", command_label(*command)))
         }
         LogEventKind::NpcDialogue { speaker, snippet } => ("npc", format!("{speaker}: {snippet}")),
+        LogEventKind::PlayerPresence { name, joined } => (
+            "party",
+            format!(
+                "{name} {} the area",
+                if *joined { "joined" } else { "left" }
+            ),
+        ),
     }
 }
 
@@ -245,6 +257,7 @@ struct Machine<'a> {
     session_visits: Vec<String>,
     session_own: bool,
     session_foreign: bool,
+    party: Vec<PartyMember>,
     load_secs: f64,
     deaths: u32,
     deaths_confirmed: bool,
@@ -300,6 +313,7 @@ impl<'a> Machine<'a> {
             session_visits: Vec::new(),
             session_own: false,
             session_foreign: false,
+            party: Vec::new(),
             load_secs: 0.0,
             deaths: 0,
             deaths_confirmed: false,
@@ -418,6 +432,11 @@ impl<'a> Machine<'a> {
             LogEventKind::WindowFocus { focused } => self.focused = *focused,
             LogEventKind::LevelUp { name, class, level } => {
                 show_recent = self.level_up(event.ts_ms, name, class, *level);
+                if !show_recent {
+                    let member = self.party_member(name, &event.ts);
+                    member.class = Some(class.clone());
+                    member.level = Some(*level);
+                }
             }
             LogEventKind::CharacterWhois {
                 name,
@@ -427,8 +446,24 @@ impl<'a> Machine<'a> {
                 ..
             } => {
                 show_recent = self.whois(event.ts_ms, name, class, *level, area.as_deref());
+                if !show_recent
+                    && let Some(member) = self.party.iter_mut().find(|member| &member.name == name)
+                {
+                    member.class = Some(class.clone());
+                    member.level = Some(*level);
+                    member.last_seen_ts.clone_from(&event.ts);
+                }
             }
-            LogEventKind::Death { name } => show_recent = self.death(name),
+            LogEventKind::Death { name } => {
+                show_recent = self.death(name);
+                if !show_recent {
+                    let member = self.party_member(name, &event.ts);
+                    member.deaths = member.deaths.saturating_add(1);
+                }
+            }
+            LogEventKind::PlayerPresence { name, joined } => {
+                self.party_member(name, &event.ts).in_area = *joined;
+            }
             LogEventKind::PassiveAllocated { id, .. } => {
                 if !self.passives.contains(id) {
                     self.passives.push(id.clone());
@@ -594,8 +629,29 @@ impl<'a> Machine<'a> {
         }
     }
 
+    fn party_member(&mut self, name: &str, ts: &str) -> &mut PartyMember {
+        let index = match self.party.iter().position(|member| member.name == name) {
+            Some(index) => index,
+            None => {
+                self.party.push(PartyMember {
+                    name: name.to_owned(),
+                    class: None,
+                    level: None,
+                    deaths: 0,
+                    in_area: false,
+                    last_seen_ts: String::new(),
+                });
+                self.party.len() - 1
+            }
+        };
+        let member = &mut self.party[index];
+        member.last_seen_ts = ts.to_owned();
+        member
+    }
+
     fn start_session(&mut self, ts_ms: i64) {
         self.settle_session_visits();
+        self.party.clear();
         self.finish_active_map();
         self.session_active_ms = 0;
         self.marker_active_ms = 0;
@@ -667,8 +723,12 @@ impl<'a> Machine<'a> {
         if self.game.trial_stops().any(|stop| stop.id == area_id) {
             self.trial_since_class = true;
         }
+        for member in &mut self.party {
+            member.in_area = false;
+        }
         if area_id == CHARACTER_SELECT_AREA {
             self.settle_session_visits();
+            self.party.clear();
             self.pending_reset = true;
             self.detected_in_session = false;
             self.latest_session_ts_ms = self.latest_session_ts_ms.max(ts_ms);
@@ -1078,6 +1138,7 @@ pub fn reduce(
         campaign_bonuses,
         ascension_trials,
         map_runs,
+        party: machine.party.clone(),
         maps_completed,
         map_avg_secs,
         allocated_passive_ids: machine.passives.clone(),

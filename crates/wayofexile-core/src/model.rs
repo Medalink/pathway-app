@@ -227,6 +227,10 @@ pub enum LogEventKind {
         speaker: String,
         snippet: String,
     },
+    PlayerPresence {
+        name: String,
+        joined: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -321,6 +325,17 @@ pub struct AscensionTrial {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PartyMember {
+    pub name: String,
+    pub class: Option<String>,
+    pub level: Option<u8>,
+    pub deaths: u32,
+    pub in_area: bool,
+    pub last_seen_ts: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MapRun {
     pub area_id: String,
     pub area_name: String,
@@ -376,6 +391,8 @@ pub struct RunState {
     pub ascension_trials: Vec<AscensionTrial>,
     #[serde(default)]
     pub map_runs: Vec<MapRun>,
+    #[serde(default)]
+    pub party: Vec<PartyMember>,
     #[serde(default)]
     pub maps_completed: u32,
     #[serde(default)]

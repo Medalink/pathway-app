@@ -354,6 +354,18 @@ fn parse_death(text: &str) -> Option<LogEventKind> {
     })
 }
 
+fn parse_presence(text: &str) -> Option<LogEventKind> {
+    let (name, joined) = if let Some(name) = text.strip_suffix(" has joined the area.") {
+        (name, true)
+    } else {
+        (text.strip_suffix(" has left the area.")?, false)
+    };
+    is_character_name(name).then(|| LogEventKind::PlayerPresence {
+        name: name.to_owned(),
+        joined,
+    })
+}
+
 fn parse_points(text: &str) -> Option<LogEventKind> {
     let rest = text.strip_prefix("You have received ")?;
     let rest = rest.strip_suffix('.').unwrap_or(rest);
@@ -436,6 +448,7 @@ fn classify_system(stamp: &Stamp, text: &str) -> ParsedLine {
     let kind = parse_level_up(text)
         .or_else(|| parse_whois(text))
         .or_else(|| parse_death(text))
+        .or_else(|| parse_presence(text))
         .or_else(|| parse_points(text))
         .or_else(|| parse_reward(text))
         .or_else(|| parse_chat_command(text));

@@ -10,7 +10,7 @@ Each actor owns its own file (no mixed writes):
 
 - `settings.json`: `Settings` (game dir, docs dir, pob2 dir, data dir, watch on/off, clipboard grading on/off, update track, window placement, `upload` config).
 - `tail-state.json`: `TailState` (`logPath`, `byteOffset`, `fileLen`, `lastLineTs`, `lastLineText`).
-- `journal.jsonl`: Append-only newline-delimited `LogEvent` records (privacy-clean: never stores global/trade/whisper/guild/party chat or server IPs).
+- `journal.jsonl`: Append-only newline-delimited `LogEvent` records (privacy-clean: never stores global/trade/whisper/guild/party chat or server IPs). Other players' names appear only in level-up, death, `/whois` and joined/left-the-area records, stay on this machine, and are never uploaded.
 - `vetting.jsonl`: Append-only `VettingEntry` records (matched gameplay signal categories + unmatched `: ` system lines for beta testing on new patches; chat channels and instance server lines are excluded).
 - `upload-state.json`: `UploadState` (`server`, `installId`, `token`, `linked`, `accountName`, `lastPayloadHash`, `lastSyncMs`, `totalUploads`, `log`; credentials clear automatically when switching servers and `token` is never returned over IPC).
 - `progress.json`: `ProgressState` (`selectedBuildId`, `pinnedCharacter`, `tickedStepIds`, `claimedBonuses`, `atlasCounts`, `manualLevelOverride`, `recentKeys`).
@@ -100,6 +100,9 @@ Each actor owns its own file (no mixed writes):
     ],
     "ascensionTrials": [
       { "stopId": "G2_13", "areaName": "Trial of the Sekhemas", "group": "Act 2", "level": 22 }
+    ],
+    "party": [
+      { "name": "string", "class": "string | null", "level": "number | null", "deaths": 0, "inArea": true, "lastSeenTs": "19:06:02" }
     ],
     "mapRuns": [
       { "areaId": "MapRustbowl", "areaName": "Rustbowl", "areaLevel": 75, "tier": 11, "startedTs": "19:10:00", "secs": 184, "deaths": 0, "portals": 2, "active": true }

@@ -277,7 +277,8 @@ async function cliLane(ctx) {
     const text = readText(file);
     expectAbsent("vetting-report.json", text, privateStrings);
     const report = JSON.parse(text);
-    expectTrue("the report lists the signals", report.signals.length === 15 && report.signals.find((s) => s.key === "level_up").count > 0);
+    expectAbsent("vetting-report.json other players' names", text, ["PartyMate", "SecondMate"]);
+    expectTrue("the report lists the signals", report.signals.length === 16 && report.signals.find((s) => s.key === "level_up").count > 0 && report.signals.some((s) => s.key === "player_presence"));
   });
 
   await check("cli: an unknown subcommand exits 2", () => {
@@ -413,6 +414,40 @@ async function cliLane(ctx) {
     const snap = JSON.parse(run.out);
     expectEqual("the pinned character is active", snap.run.characterName, "PinExile");
     expectEqual("visited zones are the pinned character's own, including those before a party member levelled", snap.run.visitedAreas, ["G2_4_3", "G2_8", "G2_9_1"]);
+  });
+
+  await check("cli: party members' joins, leaves, level-ups and deaths are captured for the session without the player's own character", () => {
+    const partyFx = writeFixture(path.join(ctx.root, "cli-party"), (now) => {
+      const log = logWriter();
+      const t = now - 10 * MINUTE;
+      log.raw(t, "***** LOG FILE OPENING *****");
+      areaLines(log, t + 1000, "G2_town", 22);
+      log.at(t + 5000, ": OwnParty (Monk) is now level 20");
+      log.at(t + 6000, ": BuddyExile has joined the area.");
+      log.at(t + 7000, ": BuddyExile (Ranger) is now level 21");
+      log.at(t + 8000, ": BuddyExile has been slain.");
+      log.at(t + 9000, ": StrangerExile has joined the area.");
+      log.at(t + 10_000, ": StrangerExile has left the area.");
+      areaLines(log, t + 20_000, "G2_1", 16);
+      log.at(t + 30_000, ": BuddyExile has joined the area.");
+      log.at(t + 40_000, ": OwnParty has been slain.");
+      return log.text();
+    });
+    expectEqual("party scan exit code", runCli(cli, ["scan", "--game", partyFx.game, "--docs", partyFx.docs, "--pob", partyFx.pob, "--out", partyFx.out]).code, 0);
+    const run = runCli(cli, ["status", "--out", partyFx.out]);
+    expectEqual("party status exit code", run.code, 0);
+    const snap = JSON.parse(run.out);
+    expectEqual("the player's own character stays active", snap.run.characterName, "OwnParty");
+    expectEqual(
+      "party members in first-seen order with class, level, deaths and presence in the current area",
+      snap.run.party.map(({ name, class: cls, level, deaths, inArea }) => ({ name, cls, level, deaths, inArea })),
+      [
+        { name: "BuddyExile", cls: "Ranger", level: 21, deaths: 1, inArea: true },
+        { name: "StrangerExile", cls: null, level: null, deaths: 0, inArea: false },
+      ],
+    );
+    const presence = snap.vetting.signals.find((signal) => signal.key === "player_presence");
+    expectEqual("the vetting report counts joins and leaves without naming anyone", [presence.count, presence.sample], [4, "joined"]);
   });
 
   await check("cli: `wayofexile import-build` imports PoB2 share codes, Maxroll planner JSON, multi-variant ZIPs, GGG Build Planner files with attribute picks, extracts vendor regexes and filters, and rejects bad inputs", () => {
