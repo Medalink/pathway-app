@@ -327,6 +327,38 @@ async function cliLane(ctx) {
     expectEqual("/deaths syncs confirmed deaths", synced.run.deaths, 3);
   });
 
+  await check("cli: a base-class character past level 22 is told the Trial of the Sekhemas is open until a trial or an ascended class line", () => {
+    const trialFx = writeFixture(path.join(ctx.root, "cli-trial"), (now) => {
+      const log = logWriter();
+      const t = now - 3 * MINUTE;
+      log.raw(t, "***** LOG FILE OPENING *****");
+      areaLines(log, t + 1000, "G2_town", 22);
+      log.at(t + 5000, ": TrialExile (Ranger) is now level 23");
+      return log.text();
+    });
+    expectEqual("trial scan exit code", runCli(cli, ["scan", "--game", trialFx.game, "--docs", trialFx.docs, "--pob", trialFx.pob, "--out", trialFx.out]).code, 0);
+    const trials = () => {
+      const run = runCli(cli, ["status", "--out", trialFx.out]);
+      expectEqual("trial status exit code", run.code, 0);
+      return JSON.parse(run.out).run.ascensionTrials.map((trial) => trial.stopId);
+    };
+    expectEqual("a level 23 Ranger has the Sekhemas open", trials(), ["G2_13"]);
+    const at = Date.now() - 60_000;
+    const entered = logWriter();
+    areaLines(entered, at, "G2_13", 22);
+    areaLines(entered, at + 10_000, "G2_town", 22);
+    fs.appendFileSync(trialFx.clientTxt, entered.text());
+    expectEqual("entering the trial holds the reminder until the next class line", trials(), []);
+    const failed = logWriter();
+    failed.at(at + 20_000, ": TrialExile (Ranger) is now level 24");
+    fs.appendFileSync(trialFx.clientTxt, failed.text());
+    expectEqual("a later level-up still as Ranger brings the reminder back", trials(), ["G2_13"]);
+    const ascended = logWriter();
+    ascended.at(at + 30_000, ": TrialExile (Deadeye) is now level 25");
+    fs.appendFileSync(trialFx.clientTxt, ascended.text());
+    expectEqual("an ascended class line clears the reminder", trials(), []);
+  });
+
   await check("cli: `wayofexile import-build` imports PoB2 share codes, Maxroll planner JSON, multi-variant ZIPs, GGG Build Planner files with attribute picks, extracts vendor regexes and filters, and rejects bad inputs", () => {
     const importOut = path.join(ctx.root, "cli-import");
     fs.mkdirSync(importOut, { recursive: true });
@@ -1584,6 +1616,29 @@ async function catchUpAppLane(ctx) {
       fs.appendFileSync(fx.clientTxt, levelUp.text());
       await app.until(`${text("#jx-level")} === "21" && document.getElementById("jx-lvl-ctl").hidden === true`, "real level-up hands off to log level 21", 8000);
       await waitFile(() => progress().pinnedCharacter === "ActTwoExile", "progress.json pins ActTwoExile");
+      expectEqual("ascension reminder defaults on", await app.evaluate(`document.getElementById("ov-ascension").checked`), true);
+      await app.evaluate(click("#ov-visible"));
+      await waitFile(() => readJson(path.join(home, "overlay.json")).visible === true, "overlay.json records visible for the trial reminder");
+      const overlay = await app.attach(/overlay\.html/, 10_000);
+      try {
+        await overlay.until(`document.body.hidden === false`, "the Act 2 overlay shows");
+        const toTown = logWriter();
+        toTown.at(Date.now() + 500, ": ActTwoExile (Sorceress) is now level 22");
+        areaLines(toTown, Date.now() + 1500, "G2_town", 22);
+        fs.appendFileSync(fx.clientTxt, toTown.text());
+        await overlay.until(`document.getElementById("trial-card").hidden === false`, "walking into town as an unascended level 22 Sorceress shows the trial reminder", 10_000);
+        expectEqual("the trial reminder names the open trial", await overlay.evaluate(`[...document.querySelectorAll("#trial-list li")].map((li) => li.textContent)`), ["Trial of the Sekhemas · Act 2 · level 22"]);
+        if (ctx.shots) await overlay.screenshot(path.join(ctx.shots, "overlay-trial-reminder.png"));
+        const trial = logWriter();
+        areaLines(trial, Date.now() + 500, "G2_13", 22);
+        fs.appendFileSync(fx.clientTxt, trial.text());
+        await overlay.until(`document.getElementById("trial-card").hidden === true`, "entering the trial closes the reminder", 10_000);
+        expectEqual("trial overlay problems", overlay.problems, []);
+      } finally {
+        overlay.detach();
+      }
+      await app.evaluate(click("#ov-visible"));
+      await waitFile(() => readJson(path.join(home, "overlay.json")).visible === false, "overlay.json records the Act 2 overlay hidden");
       expectEqual("catch-up app problems", app.problems, []);
       expectTrue("no window leak on active desktop", app.exitCode() !== EXIT_WINDOW_ON_ACTIVE_DESKTOP);
       const pid = app.pid;

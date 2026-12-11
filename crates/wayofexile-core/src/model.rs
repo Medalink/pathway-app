@@ -312,6 +312,15 @@ pub struct CampaignBonus {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AscensionTrial {
+    pub stop_id: String,
+    pub area_name: String,
+    pub group: String,
+    pub level: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MapRun {
     pub area_id: String,
     pub area_name: String,
@@ -363,6 +372,8 @@ pub struct RunState {
     pub rewards_earned: Vec<String>,
     #[serde(default)]
     pub campaign_bonuses: Vec<CampaignBonus>,
+    #[serde(default)]
+    pub ascension_trials: Vec<AscensionTrial>,
     #[serde(default)]
     pub map_runs: Vec<MapRun>,
     #[serde(default)]
@@ -697,6 +708,7 @@ pub struct OverlayConfig {
     pub level_up_gem_card: bool,
     pub upcoming_gem_count: u8,
     pub zone_bonus_reminder: bool,
+    pub ascension_reminder: bool,
     pub hotkeys: OverlayHotkeys,
     pub widgets: BTreeMap<String, WidgetPlacement>,
     #[serde(default)]
@@ -783,6 +795,7 @@ impl Default for OverlayConfig {
             level_up_gem_card: true,
             upcoming_gem_count: 4,
             zone_bonus_reminder: true,
+            ascension_reminder: true,
             hotkeys: OverlayHotkeys::default(),
             widgets,
             layout: OVERLAY_LAYOUT,

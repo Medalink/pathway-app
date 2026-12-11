@@ -294,6 +294,18 @@ impl GameData {
             .map(|passive| (key.as_str(), passive))
     }
 
+    pub fn trial_stops(&self) -> impl Iterator<Item = &Stop> {
+        self.stops.iter().filter(|stop| stop.trial)
+    }
+
+    pub fn is_base_class(&self, class: &str) -> bool {
+        let class = class.trim();
+        self.ascendancies.keys().any(|id| {
+            id.trim_end_matches(|c: char| c.is_ascii_digit())
+                .eq_ignore_ascii_case(class)
+        })
+    }
+
     pub fn ascendancy_id_for_name(&self, display_name: &str) -> Option<&str> {
         self.ascendancies
             .iter()

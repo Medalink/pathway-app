@@ -98,6 +98,9 @@ Each actor owns its own file (no mixed writes):
     "campaignBonuses": [
       { "stopId": "G1_2", "group": "Act 1", "areaName": "Clearfell", "level": 2, "reward": "+10% Cold Resistance", "boss": "Beira of the Rotten Pack", "status": "earned | missed | upcoming", "autoDetected": true }
     ],
+    "ascensionTrials": [
+      { "stopId": "G2_13", "areaName": "Trial of the Sekhemas", "group": "Act 2", "level": 22 }
+    ],
     "mapRuns": [
       { "areaId": "MapRustbowl", "areaName": "Rustbowl", "areaLevel": 75, "tier": 11, "startedTs": "19:10:00", "secs": 184, "deaths": 0, "portals": 2, "active": true }
     ],
@@ -159,6 +162,7 @@ Each actor owns its own file (no mixed writes):
     "levelUpGemCard": true,
     "upcomingGemCount": 4,
     "zoneBonusReminder": true,
+    "ascensionReminder": true,
     "hotkeys": { "toggleOverlay": null, "toggleEdit": null, "copyVendor": null },
     "widgets": {
       "where": { "enabled": false, "x": 1, "y": 9 },

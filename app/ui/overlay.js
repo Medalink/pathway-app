@@ -45,6 +45,10 @@ const bonusRemindedAt = new Map();
 let cursor = null;
 let cursorCaptured = false;
 let tipTarget = null;
+const trialCard = document.getElementById("trial-card");
+let trialTimer = 0;
+let trialPending = null;
+const trialRemindedAt = new Map();
 
 for (const widget of WIDGETS) {
   const node = createWidgetNode(widget.id, widget.label);
@@ -330,11 +334,56 @@ function showPendingBonus(state) {
   showBonusCard(state, bonus);
 }
 
+function hideTrialCard() {
+  clearTimeout(trialTimer);
+  trialTimer = 0;
+  trialCard.hidden = true;
+}
+
+const trialEnabled = () => cfg?.ascensionReminder !== false && effectiveVisible();
+const openTrials = (state) => state?.run?.ascensionTrials ?? [];
+
+function showTrialCard(state) {
+  const trials = openTrials(state);
+  document.getElementById("trial-list").replaceChildren(
+    ...trials.map((trial) => Object.assign(document.createElement("li"), { textContent: `${trial.areaName} · ${trial.group} · level ${trial.level}` })),
+  );
+  trialRemindedAt.set(state?.run?.characterName ?? "", Date.now());
+  trialCard.hidden = false;
+  clearTimeout(trialTimer);
+  trialTimer = setTimeout(hideTrialCard, BONUS_CARD_MS);
+}
+
+function showPendingTrial(state) {
+  if (trialPending == null || !trialEnabled()) return;
+  const name = state?.run?.characterName ?? "";
+  if (trialPending !== name || !state?.run?.inTown || !openTrials(state).length) {
+    trialPending = null;
+    return;
+  }
+  trialPending = null;
+  showTrialCard(state);
+}
+
+function watchTrials(state, previous) {
+  if (!trialCard.hidden && !openTrials(state).length) hideTrialCard();
+  const run = state?.run ?? {};
+  if (!previous || !run.areaId || (previous.areaId === run.areaId && previous.name === run.characterName)) return;
+  if (!trialCard.hidden && !run.inTown) hideTrialCard();
+  trialPending = null;
+  if (!run.inTown || !openTrials(state).length) return;
+  const last = trialRemindedAt.get(run.characterName ?? "");
+  if (last != null && Date.now() - last < BONUS_REPEAT_MS) return;
+  trialPending = run.characterName ?? "";
+  showPendingTrial(state);
+}
+
 function watchArea(state) {
   const areaId = state?.run?.areaId ?? null;
   const name = state?.run?.characterName ?? null;
   const previous = areaSeen;
   areaSeen = { name, areaId };
+  watchTrials(state, previous);
   const here = zoneBonus(state);
   if (bonusShownStop != null && here?.stopId !== bonusShownStop) hideBonusCard();
   if (!previous || !areaId || (previous.areaId === areaId && previous.name === name)) return;
@@ -392,7 +441,15 @@ function render() {
     }
     hideBonusCard();
   }
+  if ((!shownWindow || cfg.ascensionReminder === false) && !trialCard.hidden) {
+    if (!shownWindow && cfg.ascensionReminder !== false && snap?.run?.inTown) {
+      trialRemindedAt.delete(snap.run.characterName ?? "");
+      trialPending = snap.run.characterName ?? "";
+    }
+    hideTrialCard();
+  }
   if (shownWindow && snap) showPendingBonus(snap);
+  if (shownWindow && snap) showPendingTrial(snap);
   document.body.dataset.edit = String(Boolean(cfg.editMode));
   editBar.hidden = !cfg.editMode;
   applyOverlayStyle(hud, cfg);

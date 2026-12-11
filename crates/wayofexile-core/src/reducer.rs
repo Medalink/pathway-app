@@ -3,9 +3,9 @@ use std::path::Path;
 
 use crate::game_data::{GameData, Stop, safe_band, xp_penalty_pct};
 use crate::model::{
-    CampaignBonus, CampaignBonusStatus, CharacterProfile, ChatCommandKind, LevelSource, LevelTime,
-    LogEvent, LogEventKind, MapRun, ProgressState, RecentLogLine, RunState, UnmatchedLine,
-    VettingReport, VettingSignal,
+    AscensionTrial, CampaignBonus, CampaignBonusStatus, CharacterProfile, ChatCommandKind,
+    LevelSource, LevelTime, LogEvent, LogEventKind, MapRun, ProgressState, RecentLogLine, RunState,
+    UnmatchedLine, VettingReport, VettingSignal,
 };
 
 const STALE_TAIL_MS: i64 = 30 * 60 * 1000;
@@ -224,6 +224,7 @@ struct Machine<'a> {
     patch: Option<String>,
     character: Option<String>,
     class: Option<String>,
+    trial_since_class: bool,
     level: Option<u8>,
     level_from_log: bool,
     level_start_certain: bool,
@@ -275,6 +276,7 @@ impl<'a> Machine<'a> {
             any_event: false,
             patch: None,
             class: None,
+            trial_since_class: false,
             level: None,
             level_from_log: false,
             level_start_certain: false,
@@ -362,6 +364,7 @@ impl<'a> Machine<'a> {
         }
         self.rewards.clear();
         self.auto_bonuses.clear();
+        self.trial_since_class = false;
         self.active_map = None;
         self.completed_maps.clear();
         self.completed_map_count = 0;
@@ -655,6 +658,9 @@ impl<'a> Machine<'a> {
         self.area_level = Some(level);
         self.scene_name = None;
         self.area_active_ms = 0;
+        if self.game.trial_stops().any(|stop| stop.id == area_id) {
+            self.trial_since_class = true;
+        }
         if area_id == CHARACTER_SELECT_AREA {
             self.pending_reset = true;
             self.detected_in_session = false;
@@ -701,6 +707,7 @@ impl<'a> Machine<'a> {
         self.active_is_foreign = false;
         self.pending_reset = false;
         self.class = Some(class.to_owned());
+        self.trial_since_class = false;
         let finished = level.saturating_sub(1);
         let elapsed = if self.level_start_certain && self.level == Some(finished) {
             Some(self.level_active_ms)
@@ -793,6 +800,7 @@ impl<'a> Machine<'a> {
         self.active_is_foreign = false;
         self.pending_reset = false;
         self.class = Some(class.to_owned());
+        self.trial_since_class = false;
         self.level = Some(clamped);
         self.level_from_log = true;
         if !same_level {
@@ -964,6 +972,7 @@ pub fn reduce(
         .or_else(|| (!game.patch.is_empty()).then(|| game.patch.clone()));
 
     let campaign_bonuses = build_campaign_bonuses(game, &machine, progress, area_part.as_deref());
+    let ascension_trials = build_ascension_trials(game, &machine, level);
 
     let mut map_runs = Vec::with_capacity(machine.completed_maps.len() + 1);
     if let Some(active) = &machine.active_map {
@@ -1024,12 +1033,35 @@ pub fn reduce(
         filter_loaded_ok: machine.filter_ok,
         rewards_earned: machine.rewards.clone(),
         campaign_bonuses,
+        ascension_trials,
         map_runs,
         maps_completed,
         map_avg_secs,
         allocated_passive_ids: machine.passives.clone(),
         recent_log: machine.recent.iter().cloned().collect(),
     }
+}
+
+fn build_ascension_trials(
+    game: &GameData,
+    machine: &Machine,
+    level: Option<u8>,
+) -> Vec<AscensionTrial> {
+    let (Some(class), Some(level)) = (machine.class.as_deref(), level) else {
+        return Vec::new();
+    };
+    if machine.trial_since_class || !game.is_base_class(class) {
+        return Vec::new();
+    }
+    game.trial_stops()
+        .filter(|stop| stop.level <= level)
+        .map(|stop| AscensionTrial {
+            stop_id: stop.id.clone(),
+            area_name: stop.name.clone(),
+            group: stop.group.clone(),
+            level: stop.level,
+        })
+        .collect()
 }
 
 pub fn bonus_character_key(pinned: Option<&str>, character: Option<&str>) -> String {
