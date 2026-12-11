@@ -14,7 +14,7 @@ Each actor owns its own file (no mixed writes):
 - `vetting.jsonl`: Append-only `VettingEntry` records (matched gameplay signal categories + unmatched `: ` system lines for beta testing on new patches; chat channels and instance server lines are excluded).
 - `upload-state.json`: `UploadState` (`server`, `installId`, `token`, `linked`, `accountName`, `lastPayloadHash`, `lastSyncMs`, `totalUploads`, `log`; credentials clear automatically when switching servers and `token` is never returned over IPC).
 - `progress.json`: `ProgressState` (`selectedBuildId`, `pinnedCharacter`, `tickedStepIds`, `claimedBonuses`, `atlasCounts`, `manualLevelOverride`, `recentKeys`).
-- `overlay.json`: `OverlayConfig` (`visible`, `editMode`, `opacity`, `snapGrid`, `widgets` map of `id -> { enabled, x, y, width }`).
+- `overlay.json`: `OverlayConfig` (`visible`, `editMode`, `opacity`, `snapGrid`, `widgets` map of `id -> { enabled, x, y, width, ignoreClicks }`, `layout`). `x`/`y` are screen percentages of each widget's anchor: top-left for most, bottom-centre for `xp`, bottom-left for `gems`, bottom-right for `gear`. When `layout` is below the current layout (2), loading resets every widget's position to the defaults, keeps its on/off and click settings, and drops widgets that no longer exist.
 - `art/`: Cached official PoE2 icons (`ggg/` trade data and signed URL index, `items/` cached `web.poecdn.com` PNGs) plus optional local overrides. Dark-masked zone banners live in `app/ui/art/zones/`; passive tree data and art are bundled in `app/ui/art/tree/` (`data.json`, `atlas.json`, WebP sheets) and read by the UI directly.
 - `builds/`: Imported builds (`.xml` PoB2 exports, `.build` Build Planner files, `.maxroll.json` Maxroll profiles) plus `cache/` (24h local cache for fetched Maxroll guides/planners, `poe.ninja` characters/PoBs, and `pobb.in` pastes).
 
@@ -161,14 +161,15 @@ Each actor owns its own file (no mixed writes):
     "zoneBonusReminder": true,
     "hotkeys": { "toggleOverlay": null, "toggleEdit": null, "copyVendor": null },
     "widgets": {
-      "where": { "enabled": true, "x": 2, "y": 3 },
-      "xp": { "enabled": true, "x": 2, "y": 29 },
-      "donow": { "enabled": true, "x": 2, "y": 56 },
-      "next": { "enabled": true, "x": 70, "y": 3 },
-      "item": { "enabled": true, "x": 70, "y": 29 },
-      "vendor": { "enabled": true, "x": 70, "y": 55 },
-      "gems": { "enabled": true, "x": 1, "y": 62 }
-    }
+      "where": { "enabled": false, "x": 1, "y": 9 },
+      "xp": { "enabled": true, "x": 50, "y": 98.2 },
+      "donow": { "enabled": false, "x": 1, "y": 12 },
+      "gems": { "enabled": true, "x": 0.5, "y": 74 },
+      "gear": { "enabled": true, "x": 99.5, "y": 72, "ignoreClicks": false },
+      "item": { "enabled": true, "x": 44, "y": 10 },
+      "vendor": { "enabled": true, "x": 38, "y": 2 }
+    },
+    "layout": 2
   },
   "lastGradedItem": {
     "name": "string",

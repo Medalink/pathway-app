@@ -785,20 +785,25 @@ html[data-surface="overlay"], html[data-surface="overlay"] body { background: tr
 .pw-gem-text { display: grid; gap: 2px; min-inline-size: 0; }
 .pw-gem-text b { font-size: var(--text-base); color: #ffcf6b; }
 .pw-gem-text span { font-size: var(--text-sm); color: var(--sd-fg-muted); overflow-wrap: anywhere; }
-.pw-widget[data-widget="gems"] { max-inline-size: none; }
-.pw-strip { --tile: calc(60px * var(--ov-scale, 1)); --sup: calc(30px * var(--ov-scale, 1)); list-style: none; margin: 0; padding: 0; display: flex; align-items: flex-start; gap: calc(6px * var(--ov-scale, 1)); }
-.pw-step { position: relative; display: grid; justify-items: center; align-content: start; gap: calc(2px * var(--ov-scale, 1)); }
+.pw-widget[data-widget="gems"], .pw-widget[data-widget="gear"], .pw-widget[data-widget="xp"] { min-inline-size: 0; max-inline-size: none; }
+.pw-widget[data-widget="gems"] { translate: 0 -100%; }
+.pw-widget[data-widget="gear"] { translate: -100% -100%; justify-items: end; }
+.pw-widget[data-widget="xp"] { translate: -50% -100%; inline-size: calc(320px * var(--ov-scale, 1)); }
+.pw-strip { --tile: calc(56px * var(--ov-scale, 1)); --sup: calc(40px * var(--ov-scale, 1)); --chip: calc(28px * var(--ov-scale, 1)); list-style: none; margin: 0; padding: 0; display: grid; justify-items: start; gap: calc(6px * var(--ov-scale, 1)); }
+.pw-strip[data-kind="item"] { --tile: calc(64px * var(--ov-scale, 1)); justify-items: end; }
+.pw-step { position: relative; display: flex; align-items: center; gap: calc(8px * var(--ov-scale, 1)); }
 .pw-socket { position: relative; display: grid; place-items: center; inline-size: var(--tile); block-size: var(--tile); filter: drop-shadow(0 3px 6px rgb(0 0 0 / 0.85)); }
-.pw-step[data-due="true"] .pw-socket::before { content: ""; position: absolute; inset: -9%; z-index: -1; border-radius: 50%; background: radial-gradient(circle, rgb(255 196 90 / 0.55) 45%, rgb(255 150 40 / 0) 70%); animation: pw-socket-pulse 2.4s ease-in-out infinite; }
+.pw-step[data-due="true"] .pw-step-swap > .pw-socket:last-child::before, .pw-step[data-due="true"] > .pw-socket::before { content: ""; position: absolute; inset: -12%; z-index: -1; border-radius: 50%; background: radial-gradient(circle, rgb(255 196 90 / 0.55) 40%, rgb(255 150 40 / 0) 70%); animation: pw-socket-pulse 2.4s ease-in-out infinite; }
 @keyframes pw-socket-pulse { 50% { opacity: 0.4; } }
-.pw-step[data-due="false"] .pw-socket-art { filter: saturate(0.55) brightness(0.8); }
+.pw-step[data-due="false"] .pw-socket-art { filter: saturate(0.6) brightness(0.82); }
 .pw-socket-art { display: block; inline-size: 100%; block-size: 100%; object-fit: contain; }
 span.pw-socket-art { inline-size: 80%; block-size: 80%; border-radius: 50%; background: radial-gradient(circle, #2a2418, #0c0a07); }
-.pw-socket-old { filter: grayscale(1) brightness(0.6) drop-shadow(0 3px 6px rgb(0 0 0 / 0.85)); }
-.pw-step-swap { display: flex; align-items: center; gap: 2px; }
-.pw-step-arrow { inline-size: calc(18px * var(--ov-scale, 1)); block-size: calc(10px * var(--ov-scale, 1)); background: url("art/hud/socket-link.webp") center / contain no-repeat; }
-.pw-step-chip { position: absolute; inset-block-start: calc(-6px * var(--ov-scale, 1)); inset-inline-end: calc(-6px * var(--ov-scale, 1)); min-inline-size: calc(24px * var(--ov-scale, 1)); padding: 0 4px; background: url("art/hud/chip.webp") center / 100% 100% no-repeat; font-size: calc(13px * var(--ov-scale, 1)); font-weight: var(--font-weight-semibold); line-height: calc(24px * var(--ov-scale, 1)); text-align: center; color: #e9d7a6; text-shadow: 0 1px 2px #000; }
-.pw-step-supports { display: grid; gap: 0; margin-block-start: calc(-6px * var(--ov-scale, 1)); }
+.pw-socket-old { --tile: calc(40px * var(--ov-scale, 1)); filter: grayscale(1) brightness(0.6) drop-shadow(0 3px 6px rgb(0 0 0 / 0.85)); }
+.pw-step-swap { display: flex; align-items: center; gap: calc(4px * var(--ov-scale, 1)); }
+.pw-step-arrow { inline-size: calc(22px * var(--ov-scale, 1)); block-size: calc(12px * var(--ov-scale, 1)); background: url("art/hud/socket-link.webp") center / contain no-repeat; }
+.pw-step-chip { flex: none; inline-size: var(--chip); background: url("art/hud/chip.webp") center / 100% 100% no-repeat; font-size: calc(14px * var(--ov-scale, 1)); font-weight: var(--font-weight-semibold); line-height: var(--chip); text-align: center; color: #e9d7a6; text-shadow: 0 1px 2px #000; }
+.pw-step-chip[data-due="true"] { background: none; }
+.pw-step-supports { display: flex; align-items: center; gap: calc(4px * var(--ov-scale, 1)); padding-inline-start: calc(4px * var(--ov-scale, 1)); background: linear-gradient(90deg, rgb(201 164 92 / 0.7), rgb(201 164 92 / 0.15)) left center / 100% 2px no-repeat; }
 .pw-support { display: grid; place-items: center; inline-size: var(--sup); block-size: var(--sup); filter: drop-shadow(0 2px 3px rgb(0 0 0 / 0.85)); }
 .pw-step-more { align-self: center; font-size: calc(14px * var(--ov-scale, 1)); font-weight: var(--font-weight-semibold); color: #e9d7a6; }
 .pw-ov-toast[data-tone="success"] { border-block-start-color: var(--sd-success); }
@@ -1154,7 +1159,7 @@ span.pw-socket-art { inline-size: 80%; block-size: 80%; border-radius: 50%; back
 .ov-swatches { display: flex; flex-wrap: wrap; gap: 6px; }
 #ov-font-scale-out { font-family: var(--sd-font-mono); color: var(--sd-fg); }
 
-.pw-xp { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: calc(8px * var(--ov-scale, 1)); inline-size: calc(240px * var(--ov-scale, 1)); }
+.pw-xp { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: calc(8px * var(--ov-scale, 1)); }
 .pw-xp-level { display: grid; place-items: center; inline-size: calc(44px * var(--ov-scale, 1)); block-size: calc(44px * var(--ov-scale, 1)); background: url("art/hud/socket-gold.webp") center / contain no-repeat; font-size: calc(18px * var(--ov-scale, 1)); font-weight: var(--font-weight-semibold); color: #f1dfae; text-shadow: 0 1px 3px #000; }
 .pw-xp-track { display: grid; gap: calc(3px * var(--ov-scale, 1)); }
 .pw-xp-bar { position: relative; block-size: calc(12px * var(--ov-scale, 1)); background: url("art/hud/exp-bar.webp") center / 100% 100% no-repeat; }

@@ -146,37 +146,37 @@ export const WIDGETS = [
   { id: "where", label: "Zone & objective" },
   { id: "xp", label: "Level, XP/hr & safe band" },
   { id: "donow", label: "Due build steps" },
-  { id: "next", label: "Upcoming unlock" },
-  { id: "gems", label: "Upcoming gems" },
+  { id: "gems", label: "Gems" },
+  { id: "gear", label: "Gear" },
   { id: "item", label: "Ctrl+C item grade" },
   { id: "vendor", label: "Vendor regex (town)" },
 ];
 
 const DEFAULT_POSITIONS = {
   where: { x: 1, y: 9 },
-  xp: { x: 0.5, y: 9 },
-  donow: { x: 1, y: 45 },
-  next: { x: 94, y: 42 },
-  gems: { x: 0.5, y: 66 },
-  item: { x: 84, y: 52 },
+  xp: { x: 50, y: 98.2 },
+  donow: { x: 1, y: 12 },
+  gems: { x: 0.5, y: 74 },
+  gear: { x: 99.5, y: 72 },
+  item: { x: 44, y: 10 },
   vendor: { x: 38, y: 2 },
 };
 
 const TOP_STRIP_POSITIONS = {
   where: { x: 30, y: 1 },
-  xp: { x: 48, y: 1 },
+  xp: { x: 50, y: 8 },
   donow: { x: 1, y: 12 },
-  next: { x: 82, y: 40 },
-  gems: { x: 1, y: 62 },
+  gems: { x: 0.5, y: 74 },
+  gear: { x: 99.5, y: 72 },
   item: { x: 82, y: 53 },
   vendor: { x: 38, y: 2 },
 };
 
 export const PRESETS = {
-  edges: { label: "Edges (Default)", opacity: 0, positions: DEFAULT_POSITIONS, widgets: { where: false, xp: true, donow: false, next: true, gems: true, item: true, vendor: true } },
-  top: { label: "Top Strip", opacity: 35, positions: TOP_STRIP_POSITIONS, widgets: { where: true, xp: true, donow: false, next: false, gems: false, item: false, vendor: true } },
-  minimal: { label: "Minimal", opacity: 25, positions: DEFAULT_POSITIONS, widgets: { where: true, xp: true, donow: false, next: false, gems: false, item: false, vendor: false } },
-  ghost: { label: "Transparent Text", opacity: 0, positions: DEFAULT_POSITIONS, widgets: { where: true, xp: true, donow: true, next: false, gems: true, item: false, vendor: true } },
+  edges: { label: "Edges (Default)", opacity: 0, positions: DEFAULT_POSITIONS, widgets: { where: false, xp: true, donow: false, gems: true, gear: true, item: true, vendor: true } },
+  top: { label: "Top Strip", opacity: 35, positions: TOP_STRIP_POSITIONS, widgets: { where: true, xp: true, donow: false, gems: false, gear: false, item: false, vendor: true } },
+  minimal: { label: "Minimal", opacity: 25, positions: DEFAULT_POSITIONS, widgets: { where: true, xp: true, donow: false, gems: false, gear: false, item: false, vendor: false } },
+  ghost: { label: "Transparent Text", opacity: 0, positions: DEFAULT_POSITIONS, widgets: { where: true, xp: true, donow: true, gems: true, gear: false, item: false, vendor: true } },
 };
 
 export function applyPreset(config, key) {
@@ -207,7 +207,7 @@ export function applyOverlayStyle(container, cfg) {
   }
 }
 
-const CLICKABLE_WIDGETS = new Set(["gems", "next", "item"]);
+const CLICKABLE_WIDGETS = new Set(["gems", "gear", "item"]);
 
 export function ignoresClicks(id, placement) {
   return placement?.ignoreClicks ?? !CLICKABLE_WIDGETS.has(id);
@@ -319,13 +319,6 @@ function donowContent(snap) {
   ];
 }
 
-function nextContent(snap) {
-  const { upcoming } = stepLists(snap);
-  const step = upcoming[0];
-  if (!step) return [];
-  return [h("ul", { class: "pw-strip" }, stepTile(step, false))];
-}
-
 const artCache = new Map();
 
 function cachedArt(key, load) {
@@ -356,24 +349,8 @@ export function artIcon(key, className) {
   return artTile(key ? cachedArt(key, async () => (await tauriInvoke("read_local_art", { key }).catch(() => null)) ?? bundledArtUrl(key)) : null, className);
 }
 
-async function passiveIconUrl(graphId) {
-  const { loadTreeModel, treeSpriteUrl } = await import("./tree-loader.js");
-  const model = await loadTreeModel();
-  const index = model?.bySkill.get(graphId);
-  const icon = index === undefined ? null : model.nodes[index].icon;
-  return icon ? treeSpriteUrl(model, icon, 96) : null;
-}
-
-function stepArt(step, className) {
-  if (step.kind !== "passive") return artIcon(step.artKey, className);
-  const id = step.passiveGraphId;
-  return artTile(Number.isFinite(id) ? cachedArt(`passive:${id}`, () => passiveIconUrl(id)) : null, className);
-}
-
-const STRIP_DUE_MAX = 6;
-
 function socket(step, className) {
-  return h("span", { class: className }, stepArt(step, "pw-socket-art"));
+  return h("span", { class: className }, artIcon(step.artKey, "pw-socket-art"));
 }
 
 function replacedTip(step) {
@@ -384,24 +361,32 @@ function replacedTip(step) {
 function stepTile(step, due) {
   const main = tipped(socket(step, "pw-socket"), () => stepTip(step));
   return h("li", { class: "pw-step", "aria-label": step.title, dataset: { due: String(due), kind: step.kind } },
+    h("span", { class: "pw-step-chip", dataset: { due: String(due) } }, due ? "" : String(step.level)),
     step.replaces ? h("span", { class: "pw-step-swap" }, tipped(socket(step.replaces, "pw-socket pw-socket-old"), () => replacedTip(step)), h("span", { class: "pw-step-arrow" }), main) : main,
-    due ? null : h("span", { class: "pw-step-chip" }, String(step.level)),
+
     step.supports?.length ? h("span", { class: "pw-step-supports" }, ...step.supports.map((support) => tipped(h("span", { class: "pw-support" }, artIcon(support.artKey, "pw-socket-art")), () => supportTip(support, step)))) : null);
 }
 
-function gemsContent(snap) {
+const STRIP_DUE_MAX = 6;
+const GEAR_UPCOMING_MAX = 4;
+
+function stepRows(snap, kind, upcomingMax, emptyText) {
   const { due, upcoming } = stepLists(snap);
-  const now = [...due].sort((a, b) => a.level - b.level);
+  const swappedOut = new Set(due.filter((step) => step.replaces).map((step) => step.replaces.title));
+  const now = due.filter((step) => step.kind === kind && !swappedOut.has(step.title)).sort((a, b) => a.level - b.level);
   const shownNow = now.slice(0, STRIP_DUE_MAX);
-  const next = upcoming.filter((step) => step.kind === "skill").slice(0, gemCount(snap?.overlay));
-  if (!shownNow.length && !next.length) return [row(snap?.activeBuild ? "No more gems planned" : "Select a build to see its gems")];
+  const next = upcoming.filter((step) => step.kind === kind).slice(0, upcomingMax);
+  if (!shownNow.length && !next.length) return snap?.activeBuild ? [] : [row(emptyText)];
   return [
-    h("ul", { class: "pw-strip" },
+    h("ul", { class: "pw-strip", dataset: { kind } },
       ...shownNow.map((step) => stepTile(step, true)),
       now.length > shownNow.length ? h("li", { class: "pw-step-more" }, `+${now.length - shownNow.length}`) : null,
       ...next.map((step) => stepTile(step, false))),
   ];
 }
+
+const gemsContent = (snap) => stepRows(snap, "skill", gemCount(snap?.overlay), "Select a build to see its gems");
+const gearContent = (snap) => stepRows(snap, "item", GEAR_UPCOMING_MAX, "Select a build to see its gear");
 
 const RARITY_HEADER = { Normal: "normal", Magic: "magic", Rare: "rare", Unique: "unique" };
 
@@ -468,7 +453,7 @@ function vendorContent(snap) {
   ];
 }
 
-const CONTENT = { where: whereContent, xp: xpContent, donow: donowContent, next: nextContent, gems: gemsContent, item: itemContent, vendor: vendorContent };
+const CONTENT = { where: whereContent, xp: xpContent, donow: donowContent, gems: gemsContent, gear: gearContent, item: itemContent, vendor: vendorContent };
 
 export function widgetContent(id, snap, game) {
   return CONTENT[id](snap, game).filter(Boolean);
@@ -486,6 +471,9 @@ export function placeWidgetNode(node, widget) {
   node.style.setProperty("--x", widget.x);
   node.style.setProperty("--y", widget.y);
 }
+
+const ANCHORS = { xp: { x: 0.5, y: 1 }, gems: { x: 0, y: 1 }, gear: { x: 1, y: 1 } };
+const anchorOf = (id) => ANCHORS[id] ?? { x: 0, y: 0 };
 
 const GRID_PX = 20;
 const round2 = (value) => Math.round(value * 100) / 100;
@@ -516,8 +504,9 @@ export function attachDrag(container, { canDrag, reference, snapOn, onCommit }) 
       x = (Math.round(((x / 100) * ref.w) / GRID_PX) * GRID_PX * 100) / ref.w;
       y = (Math.round(((y / 100) * ref.h) / GRID_PX) * GRID_PX * 100) / ref.h;
     }
-    x = round2(Math.min(Math.max(x, 0), Math.max(0, 100 - (w / box.width) * 100)));
-    y = round2(Math.min(Math.max(y, 0), Math.max(0, 100 - (height / box.height) * 100)));
+    const anchor = anchorOf(active.id);
+    x = round2(Math.min(Math.max(x, 0), Math.max(0, 100 - (w / box.width) * 100)) + (w / box.width) * 100 * anchor.x);
+    y = round2(Math.min(Math.max(y, 0), Math.max(0, 100 - (height / box.height) * 100)) + (height / box.height) * 100 * anchor.y);
     active.x = x;
     active.y = y;
     placeWidgetNode(active.node, { x, y });

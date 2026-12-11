@@ -12,10 +12,9 @@ use crate::grader;
 use crate::import::{self, ImportSource, ImportedMaxrollBuild};
 use crate::model::{
     ActiveBuild, AppSnapshot, BuildFormat, BuildSummary, CharacterProfile, CharacterSummary,
-    DiscoveredPaths, GEMS_WIDGET, HealthInfo, ItemGrade, LinkedCharacter, LogEvent, LogEventKind,
-    LootFilterRef, LootFilterReport, OverlayConfig, ProgressState, RunState, Settings,
-    SettingsPatch, UnmatchedLine, UpdaterStatus, VendorRegex, VettingEntry, VettingReport,
-    WidgetPlacement,
+    DiscoveredPaths, HealthInfo, ItemGrade, LinkedCharacter, LogEvent, LogEventKind, LootFilterRef,
+    LootFilterReport, OverlayConfig, ProgressState, RunState, Settings, SettingsPatch,
+    UnmatchedLine, UpdaterStatus, VendorRegex, VettingEntry, VettingReport,
 };
 use crate::reducer;
 use crate::store::{self, Paths};
@@ -299,29 +298,8 @@ impl Workspace {
     }
 
     pub fn load_overlay(&self) -> Result<OverlayConfig> {
-        let mut config: OverlayConfig = store::read_json_or_default(&self.paths.overlay())?;
-        config
-            .widgets
-            .entry("vendor".to_owned())
-            .or_insert(WidgetPlacement {
-                enabled: true,
-                x: 70.0,
-                y: 55.0,
-                width: None,
-                ignore_clicks: None,
-            });
-        let (id, x, y) = GEMS_WIDGET;
-        config
-            .widgets
-            .entry(id.to_owned())
-            .or_insert(WidgetPlacement {
-                enabled: true,
-                x,
-                y,
-                width: None,
-                ignore_clicks: None,
-            });
-        Ok(config)
+        let config: OverlayConfig = store::read_json_or_default(&self.paths.overlay())?;
+        Ok(config.with_current_layout())
     }
 
     pub fn set_overlay_config(&self, config: OverlayConfig) -> Result<OverlayConfig> {

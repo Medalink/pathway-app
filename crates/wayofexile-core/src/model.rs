@@ -673,7 +673,7 @@ pub struct OverlayHotkeys {
     pub copy_vendor: Option<String>,
 }
 
-pub const GEMS_WIDGET: (&str, f64, f64) = ("gems", 0.5, 66.0);
+pub const OVERLAY_LAYOUT: u8 = 2;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -696,18 +696,39 @@ pub struct OverlayConfig {
     pub zone_bonus_reminder: bool,
     pub hotkeys: OverlayHotkeys,
     pub widgets: BTreeMap<String, WidgetPlacement>,
+    #[serde(default)]
+    pub layout: u8,
+}
+
+impl OverlayConfig {
+    #[must_use]
+    pub fn with_current_layout(mut self) -> Self {
+        let defaults = Self::default().widgets;
+        self.widgets.retain(|id, _| defaults.contains_key(id));
+        let reset = self.layout < OVERLAY_LAYOUT;
+        for (id, placement) in defaults {
+            let saved = self.widgets.entry(id).or_insert_with(|| placement.clone());
+            if reset {
+                saved.x = placement.x;
+                saved.y = placement.y;
+                saved.width = None;
+            }
+        }
+        self.layout = OVERLAY_LAYOUT;
+        self
+    }
 }
 
 impl Default for OverlayConfig {
     fn default() -> Self {
         let placements = [
             ("where", 1.0, 9.0),
-            ("xp", 0.5, 9.0),
-            ("donow", 1.0, 45.0),
-            ("next", 94.0, 42.0),
-            ("item", 84.0, 52.0),
+            ("xp", 50.0, 98.2),
+            ("donow", 1.0, 12.0),
+            ("gems", 0.5, 74.0),
+            ("gear", 99.5, 72.0),
+            ("item", 44.0, 10.0),
             ("vendor", 38.0, 2.0),
-            GEMS_WIDGET,
         ];
         let widgets = placements
             .into_iter()
@@ -743,6 +764,7 @@ impl Default for OverlayConfig {
             zone_bonus_reminder: true,
             hotkeys: OverlayHotkeys::default(),
             widgets,
+            layout: OVERLAY_LAYOUT,
         }
     }
 }
