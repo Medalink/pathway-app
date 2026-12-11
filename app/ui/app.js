@@ -1088,7 +1088,7 @@ function renderChrome() {
     const partIndex = part ? game.parts.indexOf(part) : -1;
     const visited = new Set(run.visitedAreas ?? []);
     const partStats = game.parts.map((entry, index) => {
-      const stops = game.stops.filter((stop) => (entry.name === "Interlude" ? stop.group?.startsWith("Interlude") : stop.group === entry.name));
+      const stops = game.stops.filter((stop) => stop.group === entry.name || stop.group?.startsWith(`${entry.name} `));
       const count = stops.filter((stop) => visited.has(stop.id)).length;
       const total = stops.length;
       const when = partIndex < 0 ? "next" : index < partIndex ? "past" : index === partIndex ? "now" : "next";

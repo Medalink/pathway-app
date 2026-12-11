@@ -199,22 +199,11 @@ fn reward_matches_stop(bonus: &str, stop_reward: &str) -> bool {
     false
 }
 
-fn stop_group_rank(group: &str) -> u8 {
-    if group.eq_ignore_ascii_case("Act 1") {
-        1
-    } else if group.eq_ignore_ascii_case("Act 2") {
-        2
-    } else if group.eq_ignore_ascii_case("Act 3") {
-        3
-    } else if group.eq_ignore_ascii_case("Act 4") {
-        4
-    } else if group.starts_with("Interlude") {
-        5
-    } else if group.eq_ignore_ascii_case("Maps") || group.eq_ignore_ascii_case("To level 100") {
-        6
-    } else {
-        0
-    }
+fn is_campaign_area_id(area_id: &str) -> bool {
+    area_id
+        .strip_prefix(['G', 'P'])
+        .and_then(|rest| rest.split_once('_'))
+        .is_some_and(|(act, _)| !act.is_empty() && act.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn map_tier(area_level: u8) -> u8 {
@@ -473,10 +462,7 @@ impl<'a> Machine<'a> {
         if let Some(area) = self.game.area(area_id) {
             return area.is_map && !area.is_hideout;
         }
-        level >= self.game.atlas_from
-            && !["G1_", "G2_", "G3_", "G4_", "P1_", "P2_", "P3_"]
-                .iter()
-                .any(|prefix| area_id.starts_with(prefix))
+        level >= self.game.atlas_from && !is_campaign_area_id(area_id)
     }
 
     fn finish_active_map(&mut self) {
@@ -505,8 +491,8 @@ impl<'a> Machine<'a> {
     fn current_area_rank(&self) -> u8 {
         self.area_id
             .as_deref()
-            .and_then(|id| self.game.part_name_for_area(id))
-            .map_or(0, stop_group_rank)
+            .and_then(|id| self.game.area_part(id))
+            .map_or(0, |part| self.game.group_rank(&part.name))
     }
 
     fn pick_bonus_stop(&self, candidates: Vec<&Stop>, require_visited: bool) -> Option<String> {
@@ -515,7 +501,7 @@ impl<'a> Machine<'a> {
             .into_iter()
             .filter(|stop| {
                 !self.auto_bonuses.contains(&stop.id)
-                    && (rank == 0 || stop_group_rank(&stop.group) <= rank)
+                    && (rank == 0 || self.game.group_rank(&stop.group) <= rank)
             })
             .collect();
         if unclaimed.is_empty() {
@@ -530,7 +516,7 @@ impl<'a> Machine<'a> {
             && let Some(stop) = self.visited.iter().rev().find_map(|area_id| {
                 unclaimed
                     .iter()
-                    .find(|stop| stop.id == *area_id && stop_group_rank(&stop.group) == rank)
+                    .find(|stop| stop.id == *area_id && self.game.group_rank(&stop.group) == rank)
             })
         {
             return Some(stop.id.clone());
@@ -549,7 +535,7 @@ impl<'a> Machine<'a> {
         if rank > 0
             && let Some(stop) = unclaimed
                 .iter()
-                .find(|stop| stop_group_rank(&stop.group) == rank)
+                .find(|stop| self.game.group_rank(&stop.group) == rank)
         {
             return Some(stop.id.clone());
         }
@@ -967,8 +953,8 @@ pub fn reduce(
     let area_part = machine
         .area_id
         .as_deref()
-        .and_then(|id| game.part_name_for_area(id))
-        .map(str::to_owned);
+        .and_then(|id| game.area_part(id))
+        .map(|part| part.name.clone());
     let area_art_key = machine
         .area_id
         .as_deref()
@@ -1104,12 +1090,12 @@ fn build_campaign_bonuses(
     );
     let overrides = progress.claimed_bonuses.get(&char_key);
     let visited_set: HashSet<&str> = machine.visited.iter().map(String::as_str).collect();
-    let mut progress_rank = area_part.map_or(0, stop_group_rank);
+    let mut progress_rank = area_part.map_or(0, |part| game.group_rank(part));
     let mut earliest_rank: u8 = 0;
     let mut max_level_by_group: HashMap<&str, u8> = HashMap::new();
     for stop in &game.stops {
         if visited_set.contains(stop.id.as_str()) {
-            let stop_rank = stop_group_rank(&stop.group);
+            let stop_rank = game.group_rank(&stop.group);
             progress_rank = progress_rank.max(stop_rank);
             if stop_rank > 0 {
                 earliest_rank = if earliest_rank == 0 {
@@ -1123,12 +1109,14 @@ fn build_campaign_bonuses(
         }
     }
     if machine.active_map.is_some() || machine.completed_map_count > 0 {
-        progress_rank = progress_rank.max(6);
+        progress_rank = progress_rank.max(game.endgame_rank());
         if earliest_rank == 0 {
-            earliest_rank = 6;
+            earliest_rank = game.endgame_rank();
         }
     }
-    if let Some(rank) = area_part.map(stop_group_rank).filter(|&r| r > 0)
+    if let Some(rank) = area_part
+        .map(|part| game.group_rank(part))
+        .filter(|&r| r > 0)
         && earliest_rank == 0
     {
         earliest_rank = rank;
@@ -1152,7 +1140,7 @@ fn build_campaign_bonuses(
                 Some(explicit) => explicit,
                 None => auto_detected,
             };
-            let rank = stop_group_rank(&stop.group);
+            let rank = game.group_rank(&stop.group);
             let standing_here = current_area_id == Some(stop.id.as_str());
             let status = if earned {
                 CampaignBonusStatus::Earned
@@ -1162,7 +1150,8 @@ fn build_campaign_bonuses(
                     .get(stop.group.as_str())
                     .copied()
                     .unwrap_or(0);
-                let passed_in_linear_act = rank <= 3 && max_in_group > stop.level;
+                let passed_in_linear_act =
+                    game.is_linear_group(&stop.group) && max_in_group > stop.level;
                 if passed_act || passed_in_linear_act {
                     CampaignBonusStatus::Missed
                 } else {

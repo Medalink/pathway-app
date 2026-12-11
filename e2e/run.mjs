@@ -1097,7 +1097,8 @@ async function appLane(ctx) {
       expectEqual("top bar stays 44px single row", Math.round(await app.evaluate(`document.querySelector(".jx-top").getBoundingClientRect().height`)), 44);
       expectEqual("bottom bar stays 44px single row", Math.round(await app.evaluate(`document.querySelector(".jx-statusbar").getBoundingClientRect().height`)), 44);
       expectEqual("boxed nav tabs with icons", await app.evaluate(count(".jx-tabs a svg")), 7);
-      expectEqual("bottom skyline has 7 parts", await app.evaluate(count("#sb-skyline i")), 7);
+      const partCount = JSON.parse(fs.readFileSync(path.join(REPO, "crates/wayofexile-core/data/poe2_data.json"), "utf8")).parts.length;
+      expectEqual(`bottom skyline has ${partCount} parts`, await app.evaluate(count("#sb-skyline i")), partCount);
       expectEqual("bottom skyline shows Act 1", await app.evaluate(text("#sb-part")), "Act 1");
       expectTrue("bottom sparkline XP/h populated", /\/h$/.test(await app.evaluate(text("#sb-xph"))));
       expectTrue("bottom step count populated", /^\d+\/\d+$/.test(await app.evaluate(text("#sb-steps"))));

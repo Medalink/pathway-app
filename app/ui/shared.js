@@ -275,7 +275,7 @@ export function filterAdvice(snap, game) {
   if (part?.name === "Maps" || part?.name === "To level 100" || (level != null && level >= 65)) {
     strictness = "Strict or Very Strict";
     note = "Hide campaign bases and low-tier currency in maps";
-  } else if (["Act 3", "Act 4", "Interlude"].includes(part?.name) || (level != null && level >= 32)) {
+  } else if ((part?.from ?? 0) >= 32 || (level != null && level >= 32)) {
     strictness = "Semi-Strict";
     note = "Trim low bases while keeping weapon upgrades and runes";
   }
