@@ -1098,7 +1098,9 @@ async function appLane(ctx) {
       expectEqual("top bar stays 44px single row", Math.round(await app.evaluate(`document.querySelector(".jx-top").getBoundingClientRect().height`)), 44);
       expectEqual("bottom bar stays 44px single row", Math.round(await app.evaluate(`document.querySelector(".jx-statusbar").getBoundingClientRect().height`)), 44);
       expectEqual("boxed nav tabs with icons", await app.evaluate(count(".jx-tabs a svg")), 7);
-      const partCount = JSON.parse(fs.readFileSync(path.join(REPO, "crates/wayofexile-core/data/poe2_data.json"), "utf8")).parts.length;
+      const gameData = JSON.parse(fs.readFileSync(path.join(REPO, "crates/wayofexile-core/data/poe2_data.json"), "utf8"));
+      const partCount = gameData.parts.length;
+      const bonusCount = gameData.stops.filter((stop) => stop.reward).length;
       expectEqual(`bottom skyline has ${partCount} parts`, await app.evaluate(count("#sb-skyline i")), partCount);
       expectEqual("bottom skyline shows Act 1", await app.evaluate(text("#sb-part")), "Act 1");
       expectTrue("bottom sparkline XP/h populated", /\/h$/.test(await app.evaluate(text("#sb-xph"))));
@@ -1116,11 +1118,11 @@ async function appLane(ctx) {
       expectEqual("campaign bonuses badge shows 1 missed", await app.evaluate(text("#jx-bonuses-badge")), "1 missed");
       expectTrue("missed Hunting Grounds bonus appears", (await app.evaluate(text("#jx-bonuses-list"))).includes("Hunting Grounds"));
       await app.evaluate(click("#jx-bonuses-all"));
-      await app.until(`${count("#jx-bonuses-list li")} === 23`, "Show all lists all 23 PoE2 campaign bonuses");
+      await app.until(`${count("#jx-bonuses-list li")} === ${bonusCount}`, `Show all lists all ${bonusCount} PoE2 campaign bonuses`);
       expectEqual("Clearfell Cold Resistance auto-detected with Auto badge and overrideable checkbox", await app.evaluate(`(() => { const li = document.querySelector('#jx-bonuses-list li[data-stop-id="G1_2"]'); return Boolean(li && li.querySelector("input").checked && !li.querySelector("input").disabled && li.textContent.includes("Auto")); })()`), true);
       await app.evaluate(click('#jx-bonuses-list li[data-stop-id="G1_11"] input'));
       await waitFile(() => progress().claimedBonuses?.[CHARACTER]?.G1_11 === true, "progress.json records per-character campaign bonus claim");
-      await app.until(`${text("#jx-bonuses-badge")} === "2 of 23"`, "claiming missed bonus updates campaign bonuses badge");
+      await app.until(`${text("#jx-bonuses-badge")} === "2 of ${bonusCount}"`, "claiming missed bonus updates campaign bonuses badge");
       await app.evaluate(click("#jx-bonuses-all"));
       await noBanner("journey");
       noProblems("journey");

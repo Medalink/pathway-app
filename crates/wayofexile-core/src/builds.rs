@@ -1134,18 +1134,38 @@ fn has_word(lower: &str, wanted: &str) -> bool {
         .any(|word| word == wanted)
 }
 
-fn maxroll_step_band(name: &str) -> Option<(u32, u32)> {
+const LEGACY_INTERLUDE_ACTS: [u8; 2] = [5, 6];
+
+fn act_number(lower: &str) -> Option<u8> {
+    let words: Vec<&str> = lower
+        .split(|ch: char| !ch.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    words
+        .windows(2)
+        .find(|pair| pair[0] == "act")
+        .and_then(|pair| pair[1].parse().ok())
+}
+
+fn act_band(game: &GameData, acts: &[u8]) -> Option<(u32, u32)> {
+    let parts = game
+        .parts
+        .iter()
+        .filter(|part| part.acts.iter().any(|act| acts.contains(act)));
+    parts.fold(None, |band, part| {
+        let (from, to) = (u32::from(part.from), u32::from(part.to));
+        Some(band.map_or((from, to), |(low, high): (u32, u32)| {
+            (low.min(from), high.max(to))
+        }))
+    })
+}
+
+fn maxroll_step_band(game: &GameData, name: &str) -> Option<(u32, u32)> {
     let lower = name.to_ascii_lowercase();
-    if lower.contains("act 1") {
-        Some((1, 15))
-    } else if lower.contains("act 2") {
-        Some((16, 31))
-    } else if lower.contains("act 3") {
-        Some((32, 44))
-    } else if lower.contains("act 4") {
-        Some((45, 52))
-    } else if lower.contains("act 5") || lower.contains("act 6") || has_word(&lower, "interlude") {
-        Some((53, 64))
+    if let Some(act) = act_number(&lower) {
+        act_band(game, &[act])
+    } else if has_word(&lower, "interlude") {
+        act_band(game, &LEGACY_INTERLUDE_ACTS)
     } else if has_word(&lower, "map")
         || has_word(&lower, "maps")
         || has_word(&lower, "mapping")
@@ -1154,19 +1174,22 @@ fn maxroll_step_band(name: &str) -> Option<(u32, u32)> {
         || has_word(&lower, "mid")
         || lower.contains("min-max")
     {
-        Some((65, 80))
+        game.parts
+            .iter()
+            .find(|part| part.acts.is_empty())
+            .map(|part| (u32::from(part.from), u32::from(part.to)))
     } else {
         None
     }
 }
 
-fn maxroll_step_levels(steps: &[Value], campaign: bool) -> Vec<u32> {
+fn maxroll_step_levels(game: &GameData, steps: &[Value], campaign: bool) -> Vec<u32> {
     let bands: Vec<Option<(u32, u32)>> = steps
         .iter()
         .map(|step| {
             step.get("name")
                 .and_then(Value::as_str)
-                .and_then(maxroll_step_band)
+                .and_then(|name| maxroll_step_band(game, name))
         })
         .collect();
     let mut band_counts: HashMap<(u32, u32), usize> = HashMap::new();
@@ -1205,7 +1228,7 @@ fn maxroll_skill_steps(game: &GameData, profile: &Value, campaign: bool) -> Vec<
     else {
         return Vec::new();
     };
-    let levels = maxroll_step_levels(raw_steps, campaign);
+    let levels = maxroll_step_levels(game, raw_steps, campaign);
     let mut order: Vec<(String, u32, Vec<SupportGemRef>)> = Vec::new();
     let mut index_by_id: HashMap<String, usize> = HashMap::new();
 

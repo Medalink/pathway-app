@@ -221,7 +221,9 @@ fn slot_prefixes(item_class: &str) -> &'static [&'static str] {
         "foci" | "focus" | "quivers" | "bucklers" | "targes" => &["offhand", "weapon2"],
         class if class.ends_with("shields") => &["offhand", "weapon2"],
         "sceptres" | "wands" | "staves" | "bows" | "daggers" | "spears" | "flails"
-        | "crossbows" | "talismans" | "quarterstaves" | "warstaves" | "claws" => &["weapon"],
+        | "crossbows" | "talismans" | "quarterstaves" | "warstaves" | "claws" | "traps" => {
+            &["weapon"]
+        }
         class
             if ["swords", "axes", "maces"]
                 .iter()
