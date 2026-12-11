@@ -23,6 +23,21 @@ pub struct Part {
     pub to: u8,
     #[serde(alias = "art_key")]
     pub art_key: Option<String>,
+    #[serde(default)]
+    pub acts: Vec<u8>,
+    #[serde(default)]
+    pub linear: bool,
+}
+
+impl Part {
+    fn holds_group(&self, group: &str) -> bool {
+        group.eq_ignore_ascii_case(&self.name)
+            || group
+                .split_at_checked(self.name.len())
+                .is_some_and(|(head, tail)| {
+                    head.eq_ignore_ascii_case(&self.name) && tail.starts_with(' ')
+                })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,6 +134,10 @@ pub struct GameDataView {
 }
 
 static EMBEDDED: OnceLock<GameData> = OnceLock::new();
+
+fn rank_of(index: usize) -> u8 {
+    u8::try_from(index + 1).unwrap_or(u8::MAX)
+}
 
 fn normalize_gem_id(id: &str) -> String {
     id.to_ascii_lowercase().replace("/gems/", "/gem/")
@@ -224,6 +243,47 @@ impl GameData {
             6 => Some("Interlude"),
             _ => None,
         }
+    }
+
+    pub fn area_part(&self, id: &str) -> Option<&Part> {
+        if matches!(id, "CharacterSelect" | "NULL" | "G_login") || id.contains("Hideout") {
+            return None;
+        }
+        let area = self.areas.get(id)?;
+        if area.is_hideout || (area.level == 0 && !area.is_town && !area.is_map) {
+            return None;
+        }
+        if area.is_map || area.act == 10 || area.level >= self.atlas_from {
+            return self.endgame_index().map(|index| &self.parts[index]);
+        }
+        self.parts.iter().find(|part| part.acts.contains(&area.act))
+    }
+
+    pub fn group_rank(&self, group: &str) -> u8 {
+        let Some(index) = self.parts.iter().position(|part| part.holds_group(group)) else {
+            return 0;
+        };
+        rank_of(
+            self.endgame_index()
+                .map_or(index, |endgame| index.min(endgame)),
+        )
+    }
+
+    pub fn endgame_rank(&self) -> u8 {
+        self.endgame_index().map_or(0, rank_of)
+    }
+
+    pub fn is_linear_group(&self, group: &str) -> bool {
+        self.parts
+            .iter()
+            .find(|part| part.holds_group(group))
+            .is_some_and(|part| part.linear)
+    }
+
+    fn endgame_index(&self) -> Option<usize> {
+        self.parts
+            .iter()
+            .position(|part| part.from >= self.atlas_from)
     }
 
     pub fn area_art_key(&self, id: &str) -> Option<&str> {
