@@ -158,6 +158,7 @@ Each actor owns its own file (no mixed writes):
     "levelUpPassiveCard": true,
     "levelUpGemCard": true,
     "upcomingGemCount": 4,
+    "zoneBonusReminder": true,
     "hotkeys": { "toggleOverlay": null, "toggleEdit": null, "copyVendor": null },
     "widgets": {
       "where": { "enabled": true, "x": 2, "y": 3 },

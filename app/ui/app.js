@@ -1298,6 +1298,7 @@ function buildOverlayView() {
   $("ov-item-toast").addEventListener("change", (event) => saveOverlay({ ...overlayState(), transientItemToast: event.target.checked }));
   $("ov-levelup-card").addEventListener("change", (event) => saveOverlay({ ...overlayState(), levelUpPassiveCard: event.target.checked }));
   $("ov-levelup-gems").addEventListener("change", (event) => saveOverlay({ ...overlayState(), levelUpGemCard: event.target.checked }));
+  $("ov-zone-bonus").addEventListener("change", (event) => saveOverlay({ ...overlayState(), zoneBonusReminder: event.target.checked }));
   let timer = 0;
   let pendingOverlayPatch = {};
   const scheduleOverlaySave = (patch) => {
@@ -1369,6 +1370,7 @@ function renderOverlay() {
   $("ov-item-toast").checked = cfg.transientItemToast !== false;
   $("ov-levelup-card").checked = cfg.levelUpPassiveCard !== false;
   $("ov-levelup-gems").checked = cfg.levelUpGemCard !== false;
+  $("ov-zone-bonus").checked = cfg.zoneBonusReminder !== false;
   const shownGems = gemCount(cfg);
   if (document.activeElement !== $("ov-gem-count")) $("ov-gem-count").value = String(shownGems);
   setText($("ov-gem-count-out"), String(shownGems));

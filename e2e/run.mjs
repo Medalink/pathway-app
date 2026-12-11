@@ -32,7 +32,7 @@ const AREAS = [
   ["G1_11", 10],
   ["G1_12", 11],
 ];
-const SCENES = { G1_11: "Hunting Grounds", G1_12: "Freythorn", G1_13_1: "Ogham Farmlands", G2_town: "The Ardura Caravan", G2_10_1: "Mawdun Quarry" };
+const SCENES = { G1_11: "Hunting Grounds", G1_12: "Freythorn", G1_13_1: "Ogham Farmlands", G1_15: "Ogham Manor", G2_town: "The Ardura Caravan", G2_10_1: "Mawdun Quarry" };
 const MINUTE = 60_000;
 
 const ITEM_TEXT = [
@@ -1251,6 +1251,7 @@ async function appLane(ctx) {
       expectEqual("level-up passive card defaults on", await app.evaluate(`document.getElementById("ov-levelup-card").checked`), true);
       expectEqual("level-up gem card defaults on", await app.evaluate(`document.getElementById("ov-levelup-gems").checked`), true);
       expectEqual("upcoming gems shown defaults to 4", await app.evaluate(`document.getElementById("ov-gem-count").value`), "4");
+      expectEqual("zone bonus reminder defaults on", await app.evaluate(`document.getElementById("ov-zone-bonus").checked`), true);
       const overlay = await app.attach(/overlay\.html/, 10_000);
       try {
         await overlay.until(`document.body.hidden === false`, "the overlay page shows");
@@ -1278,6 +1279,27 @@ async function appLane(ctx) {
         await app.evaluate(click('#jx-donow input[aria-label="Tick Earthquake"]'));
         await overlay.until(`document.getElementById("gem-card").hidden === true`, "ticking the gem step closes the gem card", 10_000);
         await overlay.until(`${text('[data-widget="gems"] .pw-body')}.includes("No more gems planned")`, "the widget drops the ticked gem");
+
+        expectEqual("no bonus reminder before entering a bonus zone", await overlay.evaluate(`document.getElementById("bonus-card").hidden`), true);
+        await app.evaluate(click("#ov-visible"));
+        await waitFile(() => overlayFile().visible === false, "overlay.json records the overlay off before entering Ogham Manor");
+        await overlay.until(`document.body.hidden === true`, "the overlay hides");
+        const manor = logWriter();
+        areaLines(manor, Date.now() + 500, "G1_15", 15);
+        fs.appendFileSync(fx.clientTxt, manor.text());
+        await overlay.until(`${text('[data-widget="where"] .pw-body')}.includes("Ogham Manor")`, "the hidden overlay learns about Ogham Manor", 10_000);
+        expectEqual("no bonus reminder while the overlay is off", await overlay.evaluate(`document.getElementById("bonus-card").hidden`), true);
+        await app.evaluate(click("#ov-visible"));
+        await waitFile(() => overlayFile().visible === true, "overlay.json records the overlay on again");
+        await overlay.until(`document.body.hidden === false && document.getElementById("bonus-card").hidden === false`, "turning the overlay back on in Ogham Manor shows the held campaign bonus reminder", 10_000);
+        expectEqual("bonus reminder title", await overlay.evaluate(text("#bonus-title")), "Campaign bonus in Ogham Manor");
+        expectEqual("bonus reminder names the reward", await overlay.evaluate(text("#bonus-reward")), "+20 maximum Life");
+        expectEqual("bonus reminder names its source", await overlay.evaluate(text("#bonus-how")), "Count Geonor");
+        if (ctx.shots) await overlay.screenshot(path.join(ctx.shots, "overlay-zone-bonus.png"));
+        const earned = logWriter();
+        earned.at(Date.now() + 500, `: ${CHARACTER} has received +20 to maximum Life.`);
+        fs.appendFileSync(fx.clientTxt, earned.text());
+        await overlay.until(`document.getElementById("bonus-card").hidden === true`, "earning the bonus closes the reminder", 10_000);
         const taken = logWriter();
         taken.at(Date.now() + 500, "Successfully allocated passive skill id: armour7, name: Armour");
         fs.appendFileSync(fx.clientTxt, taken.text());

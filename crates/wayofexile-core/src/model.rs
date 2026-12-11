@@ -682,6 +682,7 @@ pub struct OverlayConfig {
     pub level_up_passive_card: bool,
     pub level_up_gem_card: bool,
     pub upcoming_gem_count: u8,
+    pub zone_bonus_reminder: bool,
     pub hotkeys: OverlayHotkeys,
     pub widgets: BTreeMap<String, WidgetPlacement>,
 }
@@ -727,6 +728,7 @@ impl Default for OverlayConfig {
             level_up_passive_card: true,
             level_up_gem_card: true,
             upcoming_gem_count: 4,
+            zone_bonus_reminder: true,
             hotkeys: OverlayHotkeys::default(),
             widgets,
         }

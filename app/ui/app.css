@@ -759,6 +759,9 @@ html[data-surface="overlay"], html[data-surface="overlay"] body { background: tr
 .pw-lvl-arrow { color: #ffcf6b; font-size: var(--text-base); }
 .pw-lvl-note { margin: 0; font-size: var(--text-sm); color: var(--sd-fg-muted); }
 .pw-lvl-note[hidden] { display: none; }
+.pw-bonus-how { margin: 0; font-size: var(--text-base); color: var(--sd-fg-muted); }
+.pw-bonus-how[hidden] { display: none; }
+.pw-bonus-reward { margin: 0; font-size: var(--text-lg); font-weight: var(--font-weight-semibold); color: #ffcf6b; }
 .pw-gem-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .pw-gem-list li { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); align-items: center; gap: 10px; }
 .pw-gem-list img, .pw-gem-icon { inline-size: 2.5rem; block-size: 2.5rem; object-fit: contain; }

@@ -32,6 +32,14 @@ let gemTimer = 0;
 let gemShownIds = [];
 let gemShownFor = null;
 const GEM_CARD_ROWS = 4;
+const BONUS_CARD_MS = 20000;
+const BONUS_REPEAT_MS = 10 * 60 * 1000;
+const bonusCard = document.getElementById("bonus-card");
+let bonusTimer = 0;
+let bonusShownStop = null;
+let bonusPending = null;
+let areaSeen = null;
+const bonusRemindedAt = new Map();
 const gemArt = new Map();
 
 for (const widget of WIDGETS) {
@@ -236,6 +244,61 @@ function showGemCard(state, fromLevel) {
   gemTimer = setTimeout(hideGemCard, LEVEL_CARD_MS);
 }
 
+function hideBonusCard() {
+  clearTimeout(bonusTimer);
+  bonusTimer = 0;
+  bonusShownStop = null;
+  bonusCard.hidden = true;
+}
+
+function zoneBonus(state) {
+  const run = state?.run ?? {};
+  if (!run.areaId) return null;
+  return (run.campaignBonuses ?? []).find((bonus) => bonus.status !== "earned" && (bonus.stopId === run.areaId || (run.areaName && bonus.areaName === run.areaName))) ?? null;
+}
+
+const bonusKey = (state, bonus) => `${state?.run?.characterName ?? ""}|${bonus.stopId}`;
+
+function showBonusCard(state, bonus) {
+  document.getElementById("bonus-title").textContent = `Campaign bonus in ${bonus.areaName}`;
+  document.getElementById("bonus-reward").textContent = bonus.reward;
+  const note = document.getElementById("bonus-how");
+  note.textContent = bonus.boss ?? "";
+  note.hidden = !bonus.boss;
+  bonusShownStop = bonus.stopId;
+  bonusRemindedAt.set(bonusKey(state, bonus), Date.now());
+  bonusCard.hidden = false;
+  clearTimeout(bonusTimer);
+  bonusTimer = setTimeout(hideBonusCard, BONUS_CARD_MS);
+}
+
+function showPendingBonus(state) {
+  if (!bonusPending || cfg?.zoneBonusReminder === false || !effectiveVisible()) return;
+  const bonus = zoneBonus(state);
+  if (!bonus || bonusKey(state, bonus) !== bonusPending) {
+    bonusPending = null;
+    return;
+  }
+  bonusPending = null;
+  showBonusCard(state, bonus);
+}
+
+function watchArea(state) {
+  const areaId = state?.run?.areaId ?? null;
+  const name = state?.run?.characterName ?? null;
+  const previous = areaSeen;
+  areaSeen = { name, areaId };
+  const here = zoneBonus(state);
+  if (bonusShownStop != null && here?.stopId !== bonusShownStop) hideBonusCard();
+  if (!previous || !areaId || (previous.areaId === areaId && previous.name === name)) return;
+  bonusPending = null;
+  if (!here) return;
+  const last = bonusRemindedAt.get(bonusKey(state, here));
+  if (last != null && Date.now() - last < BONUS_REPEAT_MS) return;
+  bonusPending = bonusKey(state, here);
+  showPendingBonus(state);
+}
+
 function watchLevel(state) {
   const name = state?.run?.characterName ?? null;
   const level = state?.run?.level;
@@ -272,6 +335,17 @@ function render() {
   if (!shownWindow || cfg.widgets?.item?.enabled) hideToast();
   if ((!shownWindow || cfg.levelUpPassiveCard === false) && !lvlCard.hidden) hideLevelCard();
   if ((!shownWindow || cfg.levelUpGemCard === false) && !gemCard.hidden) hideGemCard();
+  if ((!shownWindow || cfg.zoneBonusReminder === false) && !bonusCard.hidden) {
+    if (!shownWindow && cfg.zoneBonusReminder !== false && snap) {
+      const bonus = zoneBonus(snap);
+      if (bonus) {
+        bonusRemindedAt.delete(bonusKey(snap, bonus));
+        bonusPending = bonusKey(snap, bonus);
+      }
+    }
+    hideBonusCard();
+  }
+  if (shownWindow && snap) showPendingBonus(snap);
   document.body.dataset.edit = String(Boolean(cfg.editMode));
   editBar.hidden = !cfg.editMode;
   applyOverlayStyle(hud, cfg);
@@ -302,6 +376,7 @@ async function boot() {
     cfg = next.overlay;
     render();
     watchLevel(next);
+    watchArea(next);
   });
   await tauriListen("wayofexile:overlay", (next) => {
     cfg = next;
@@ -321,6 +396,7 @@ async function boot() {
     snap = state;
     cfg = state.overlay;
     levelSeen ??= { name: state.run?.characterName ?? null, level: state.run?.level };
+    areaSeen ??= { name: state.run?.characterName ?? null, areaId: state.run?.areaId ?? null };
     render();
     if (levelCardEnabled(state)) loadTreeModel();
   } catch (err) {
