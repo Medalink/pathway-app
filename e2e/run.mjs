@@ -1241,7 +1241,7 @@ async function appLane(ctx) {
       const overlay = await app.attach(/overlay\.html/, 10_000);
       try {
         await overlay.until(`document.body.hidden === false`, "the overlay page shows");
-        expectEqual("no next passive before a level-up", await overlay.evaluate(`document.querySelector('[data-widget="passive"]').hidden`), true);
+        await overlay.until(`document.querySelector('[data-widget="passive"]').hidden === true`, "the next passive card from the earlier level 12 line ends after its 11.6 s hold, before this level-up", 15_000);
         expectEqual("the gem strip shows the level 13 gem as upcoming with its level and one linked support", await overlay.evaluate(`[...document.querySelectorAll('[data-widget="gems"] .pw-step')].filter((li) => li.dataset.due === "false").map((li) => [li.getAttribute("aria-label"), li.querySelector(".pw-step-chip")?.textContent, li.querySelectorAll(".pw-support").length])`), [["Earthquake", "13", 1]]);
         await overlay.until(`Boolean(document.querySelector('[data-widget="gems"] .pw-step[aria-label="Earthquake"] .pw-socket img')?.naturalWidth)`, "the gem strip shows the Earthquake gem icon", 10_000);
         const hover = await overlay.evaluate(`(() => {

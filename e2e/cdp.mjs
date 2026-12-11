@@ -206,7 +206,8 @@ async function start({ exe, home, env = {} }) {
 
   const close = async () => {
     fs.writeFileSync(closeFile, "close");
-    const code = await Promise.race([exited, pause(CLOSE_MS).then(() => "late")]);
+    const late = new Promise((resolve) => setTimeout(resolve, CLOSE_MS, "late").unref());
+    const code = await Promise.race([exited, late]);
     if (code === "late") {
       killLauncher();
       await exited;
