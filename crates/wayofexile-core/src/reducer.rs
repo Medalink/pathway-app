@@ -972,7 +972,7 @@ pub fn reduce(
         .or_else(|| (!game.patch.is_empty()).then(|| game.patch.clone()));
 
     let campaign_bonuses = build_campaign_bonuses(game, &machine, progress, area_part.as_deref());
-    let ascension_trials = build_ascension_trials(game, &machine, level);
+    let ascension_trials = build_ascension_trials(game, &machine);
 
     let mut map_runs = Vec::with_capacity(machine.completed_maps.len() + 1);
     if let Some(active) = &machine.active_map {
@@ -1042,19 +1042,30 @@ pub fn reduce(
     }
 }
 
-fn build_ascension_trials(
-    game: &GameData,
-    machine: &Machine,
-    level: Option<u8>,
-) -> Vec<AscensionTrial> {
-    let (Some(class), Some(level)) = (machine.class.as_deref(), level) else {
+fn build_ascension_trials(game: &GameData, machine: &Machine) -> Vec<AscensionTrial> {
+    let Some(class) = machine.class.as_deref() else {
         return Vec::new();
     };
     if machine.trial_since_class || !game.is_base_class(class) {
         return Vec::new();
     }
+    let furthest = machine
+        .visited
+        .iter()
+        .filter_map(|id| game.stops.iter().find(|stop| &stop.id == id && !stop.trial))
+        .map(|stop| stop.level)
+        .max()
+        .unwrap_or(0);
+    let town_act = machine
+        .area_id
+        .as_deref()
+        .and_then(|id| game.area(id))
+        .filter(|area| area.is_town)
+        .map_or(0, |area| area.act);
     game.trial_stops()
-        .filter(|stop| stop.level <= level)
+        .filter(|stop| {
+            stop.level < furthest || game.area(&stop.id).is_some_and(|area| area.act < town_act)
+        })
         .map(|stop| AscensionTrial {
             stop_id: stop.id.clone(),
             area_name: stop.name.clone(),

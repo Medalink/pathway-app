@@ -327,7 +327,7 @@ async function cliLane(ctx) {
     expectEqual("/deaths syncs confirmed deaths", synced.run.deaths, 3);
   });
 
-  await check("cli: a base-class character past level 22 is told the Trial of the Sekhemas is open until a trial or an ascended class line", () => {
+  await check("cli: a base-class character who moved past the Trial of the Sekhemas is reminded until a trial or an ascended class line", () => {
     const trialFx = writeFixture(path.join(ctx.root, "cli-trial"), (now) => {
       const log = logWriter();
       const t = now - 3 * MINUTE;
@@ -342,8 +342,12 @@ async function cliLane(ctx) {
       expectEqual("trial status exit code", run.code, 0);
       return JSON.parse(run.out).run.ascensionTrials.map((trial) => trial.stopId);
     };
-    expectEqual("a level 23 Ranger has the Sekhemas open", trials(), ["G2_13"]);
+    expectEqual("a level 23 Ranger who has not reached the trial yet is not reminded", trials(), []);
     const at = Date.now() - 60_000;
+    const past = logWriter();
+    areaLines(past, at - 10_000, "G2_4_3", 23);
+    fs.appendFileSync(trialFx.clientTxt, past.text());
+    expectEqual("reaching Buried Shrines past the trial as a Ranger reminds about the Sekhemas", trials(), ["G2_13"]);
     const entered = logWriter();
     areaLines(entered, at, "G2_13", 22);
     areaLines(entered, at + 10_000, "G2_town", 22);
@@ -357,6 +361,18 @@ async function cliLane(ctx) {
     ascended.at(at + 30_000, ": TrialExile (Deadeye) is now level 25");
     fs.appendFileSync(trialFx.clientTxt, ascended.text());
     expectEqual("an ascended class line clears the reminder", trials(), []);
+
+    const townFx = writeFixture(path.join(ctx.root, "cli-trial-town"), (now) => {
+      const log = logWriter();
+      const t = now - 3 * MINUTE;
+      log.raw(t, "***** LOG FILE OPENING *****");
+      areaLines(log, t + 1000, "G3_town", 44);
+      log.at(t + 5000, ": TownExile (Ranger) is now level 40");
+      return log.text();
+    });
+    expectEqual("town trial scan exit code", runCli(cli, ["scan", "--game", townFx.game, "--docs", townFx.docs, "--pob", townFx.pob, "--out", townFx.out]).code, 0);
+    const town = runCli(cli, ["status", "--out", townFx.out]);
+    expectEqual("a Ranger whose log starts in the Act 3 town is reminded about the Act 2 trial only", JSON.parse(town.out).run.ascensionTrials.map((trial) => trial.stopId), ["G2_13"]);
   });
 
   await check("cli: `wayofexile import-build` imports PoB2 share codes, Maxroll planner JSON, multi-variant ZIPs, GGG Build Planner files with attribute picks, extracts vendor regexes and filters, and rejects bad inputs", () => {
@@ -1623,10 +1639,11 @@ async function catchUpAppLane(ctx) {
       try {
         await overlay.until(`document.body.hidden === false`, "the Act 2 overlay shows");
         const toTown = logWriter();
-        toTown.at(Date.now() + 500, ": ActTwoExile (Sorceress) is now level 22");
-        areaLines(toTown, Date.now() + 1500, "G2_town", 22);
+        areaLines(toTown, Date.now() + 500, "G2_4_3", 23);
+        toTown.at(Date.now() + 3000, ": ActTwoExile (Sorceress) is now level 22");
+        areaLines(toTown, Date.now() + 4000, "G2_town", 22);
         fs.appendFileSync(fx.clientTxt, toTown.text());
-        await overlay.until(`document.getElementById("trial-card").hidden === false`, "walking into town as an unascended level 22 Sorceress shows the trial reminder", 10_000);
+        await overlay.until(`document.getElementById("trial-card").hidden === false`, "walking into town as an unascended Sorceress after Buried Shrines shows the trial reminder", 10_000);
         expectEqual("the trial reminder names the open trial", await overlay.evaluate(`[...document.querySelectorAll("#trial-list li")].map((li) => li.textContent)`), ["Trial of the Sekhemas · Act 2 · level 22"]);
         if (ctx.shots) await overlay.screenshot(path.join(ctx.shots, "overlay-trial-reminder.png"));
         const trial = logWriter();
