@@ -10,6 +10,7 @@ The desktop companion and CLI for Path of Exile 2 (`wayofexile.com`). This repos
 - `app/ui/`: static Signal Design frontend (`signal-design` MIT dist + `app.css`, `app.js`, `overlay.html`, `overlay.js`).
 - `e2e/`: end-to-end checks driving the real `wayofexile` CLI and, on Windows, the real `wayofexile-app.exe` on a hidden desktop (`e2e/hidden-desktop.ps1`), plus `e2e/art-drift.mjs` for live GGG schema drift checks.
 - `docs/spec/ipc.md`: IPC command and event contract shared by Rust and the UI.
+- `tools/overlay-lab/`: browser lab for designing the overlay (`node tools/overlay-lab/serve.mjs`, then open `http://127.0.0.1:5178/`). It serves `app/ui/` unchanged, stands in for Tauri with snapshots the built CLI makes from the e2e fixture (`e2e/fixture.mjs`), replays level-up, campaign bonus, town and toast moments, and reloads on every `app/ui` edit.
 
 ## Rules
 

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Overlay Lab</title>
+  <style>
+    :root { color-scheme: dark; --bg: #101318; --panel: #171b22; --line: #2a303b; --fg: #e8ebf0; --muted: #9aa3b2; --accent: #00d4ff; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, sans-serif; }
+    body { display: grid; grid-template-columns: 260px 1fr; }
+    aside { border-right: 1px solid var(--line); background: var(--panel); padding: 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+    h2 { margin: 0 0 6px; font-size: 14px; color: var(--muted); font-weight: 600; }
+    .group { display: flex; flex-direction: column; gap: 6px; }
+    button, select { font: inherit; color: var(--fg); background: #222834; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; text-align: left; cursor: pointer; }
+    button:hover, select:hover { border-color: var(--accent); }
+    button[aria-pressed="true"] { border-color: var(--accent); background: #12303a; }
+    label { display: flex; align-items: center; gap: 8px; }
+    input[type="range"] { flex: 1; }
+    output { min-width: 3ch; text-align: right; color: var(--muted); }
+    main { position: relative; overflow: hidden; display: grid; place-items: center; }
+    #stage { position: absolute; top: 50%; left: 50%; transform-origin: center; background: #000 center / cover no-repeat; box-shadow: 0 0 0 1px var(--line); }
+    #stage::before { content: ""; position: absolute; inset: 0; background: rgb(0 0 0 / var(--dim, 0.35)); }
+    #stage iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: transparent; }
+    #status { color: var(--muted); }
+  </style>
+</head>
+<body>
+  <aside>
+    <div class="group">
+      <h2>Game moment</h2>
+      <button type="button" data-scene="farmlands">Ogham Farmlands, level 12</button>
+      <button type="button" data-scene="levelUp">Level up to 13</button>
+      <button type="button" data-scene="manor">Enter Ogham Manor (bonus)</button>
+      <button type="button" data-scene="town">Enter town (vendor)</button>
+      <button type="button" id="replay">Replay from level 12</button>
+    </div>
+    <div class="group">
+      <h2>Toasts</h2>
+      <button type="button" data-grade="Upgrade">Item: Upgrade</button>
+      <button type="button" data-grade="Sidegrade">Item: Sidegrade</button>
+      <button type="button" data-grade="Low match">Item: Low match</button>
+      <button type="button" id="hotkey">Hotkey toast</button>
+    </div>
+    <div class="group">
+      <h2>HUD</h2>
+      <select id="preset" aria-label="Preset"></select>
+      <label>Opacity <input type="range" id="opacity" min="0" max="100"><output for="opacity"></output></label>
+      <label>Text size <input type="range" id="font-scale" min="75" max="150" step="5"><output for="font-scale"></output></label>
+      <button type="button" id="edit" aria-pressed="false">Edit mode</button>
+      <button type="button" id="hold" aria-pressed="true">Keep cards open</button>
+    </div>
+    <div class="group">
+      <h2>Screen</h2>
+      <select id="resolution" aria-label="Resolution">
+        <option value="1920x1080">1920 × 1080</option>
+        <option value="2560x1440">2560 × 1440</option>
+        <option value="3440x1440">3440 × 1440</option>
+        <option value="1280x720">1280 × 720</option>
+      </select>
+      <label>Backdrop dim <input type="range" id="dim" min="0" max="90" value="35"><output for="dim"></output></label>
+    </div>
+    <p id="status"></p>
+  </aside>
+  <main>
+    <div id="stage"><iframe id="overlay" title="Overlay"></iframe></div>
+  </main>
+  <script type="module" src="/lab/lab.js"></script>
+</body>
+</html>
