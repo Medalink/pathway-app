@@ -1,6 +1,9 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use wayofexile_core::model::OverlayConfig;
 
 use crate::home;
@@ -8,8 +11,11 @@ use crate::state::text;
 
 pub const LABEL: &str = "overlay";
 const FALLBACK_SIZE: (f64, f64) = (1920.0, 1080.0);
+const CURSOR_EVENT: &str = "wayofexile:overlay-cursor";
+const CURSOR_POLL: Duration = Duration::from_millis(50);
 
 static CREATING: Mutex<()> = Mutex::new(());
+static CURSOR_CAPTURED: AtomicBool = AtomicBool::new(false);
 
 fn monitor_bounds(app: &AppHandle) -> (f64, f64, f64, f64) {
     let Ok(Some(monitor)) = app.primary_monitor() else {
@@ -45,7 +51,41 @@ fn window(app: &AppHandle) -> Result<WebviewWindow, String> {
     }
     let created = builder.build().map_err(text)?;
     created.set_ignore_cursor_events(true).map_err(text)?;
+    follow_cursor(app.clone());
     Ok(created)
+}
+
+#[derive(Clone, Copy, PartialEq, Serialize)]
+struct CursorPoint {
+    x: f64,
+    y: f64,
+}
+
+fn cursor_point(overlay: &WebviewWindow) -> Option<CursorPoint> {
+    if !overlay.is_visible().ok()? {
+        return None;
+    }
+    let cursor = overlay.cursor_position().ok()?;
+    let origin = overlay.outer_position().ok()?;
+    let scale = overlay.scale_factor().ok()?;
+    Some(CursorPoint {
+        x: ((cursor.x - f64::from(origin.x)) / scale).round(),
+        y: ((cursor.y - f64::from(origin.y)) / scale).round(),
+    })
+}
+
+fn follow_cursor(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut last = None;
+        while let Some(overlay) = app.get_webview_window(LABEL) {
+            let point = cursor_point(&overlay);
+            if point != last {
+                last = point;
+                let _ = app.emit_to(LABEL, CURSOR_EVENT, point);
+            }
+            std::thread::sleep(CURSOR_POLL);
+        }
+    });
 }
 
 pub fn should_show(config: &OverlayConfig, game_focused: bool) -> bool {
@@ -54,6 +94,7 @@ pub fn should_show(config: &OverlayConfig, game_focused: bool) -> bool {
 
 pub fn apply(app: &AppHandle, config: &OverlayConfig, game_focused: bool) -> Result<(), String> {
     if !should_show(config, game_focused) {
+        CURSOR_CAPTURED.store(false, Ordering::Relaxed);
         if let Some(existing) = app.get_webview_window(LABEL) {
             let _ = existing.set_focusable(false);
             existing.hide().map_err(text)?;
@@ -62,7 +103,7 @@ pub fn apply(app: &AppHandle, config: &OverlayConfig, game_focused: bool) -> Res
     }
     let overlay = window(app)?;
     overlay
-        .set_ignore_cursor_events(!config.edit_mode)
+        .set_ignore_cursor_events(!(config.edit_mode || CURSOR_CAPTURED.load(Ordering::Relaxed)))
         .map_err(text)?;
     overlay.set_focusable(config.edit_mode).map_err(text)?;
     overlay.show().map_err(text)?;
@@ -70,6 +111,20 @@ pub fn apply(app: &AppHandle, config: &OverlayConfig, game_focused: bool) -> Res
         overlay.set_focus().map_err(text)?;
     }
     Ok(())
+}
+
+pub fn set_cursor_capture(
+    app: &AppHandle,
+    config: &OverlayConfig,
+    capture: bool,
+) -> Result<(), String> {
+    CURSOR_CAPTURED.store(capture, Ordering::Relaxed);
+    let Some(overlay) = app.get_webview_window(LABEL) else {
+        return Ok(());
+    };
+    overlay
+        .set_ignore_cursor_events(!(config.edit_mode || capture))
+        .map_err(text)
 }
 
 pub fn close(app: &AppHandle) {

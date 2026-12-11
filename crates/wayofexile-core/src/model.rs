@@ -416,6 +416,13 @@ pub struct SupportGemRef {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ReplacedStep {
+    pub title: String,
+    pub art_key: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BuildStep {
     pub id: String,
     pub kind: StepKind,
@@ -429,6 +436,8 @@ pub struct BuildStep {
     pub passive_id: Option<String>,
     pub passive_graph_id: Option<u32>,
     pub auto_ticked: bool,
+    #[serde(default)]
+    pub replaces: Option<ReplacedStep>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -652,6 +661,8 @@ pub struct WidgetPlacement {
     pub y: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub width: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ignore_clicks: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -662,7 +673,7 @@ pub struct OverlayHotkeys {
     pub copy_vendor: Option<String>,
 }
 
-pub const GEMS_WIDGET: (&str, f64, f64) = ("gems", 1.0, 62.0);
+pub const GEMS_WIDGET: (&str, f64, f64) = ("gems", 0.5, 66.0);
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -691,10 +702,10 @@ impl Default for OverlayConfig {
     fn default() -> Self {
         let placements = [
             ("where", 1.0, 9.0),
-            ("xp", 1.0, 25.0),
+            ("xp", 0.5, 9.0),
             ("donow", 1.0, 45.0),
-            ("next", 82.0, 40.0),
-            ("item", 82.0, 53.0),
+            ("next", 94.0, 42.0),
+            ("item", 84.0, 52.0),
             ("vendor", 38.0, 2.0),
             GEMS_WIDGET,
         ];
@@ -704,10 +715,11 @@ impl Default for OverlayConfig {
                 (
                     id.to_owned(),
                     WidgetPlacement {
-                        enabled: true,
+                        enabled: !matches!(id, "where" | "donow"),
                         x,
                         y,
                         width: None,
+                        ignore_clicks: None,
                     },
                 )
             })
@@ -715,7 +727,7 @@ impl Default for OverlayConfig {
         Self {
             visible: false,
             edit_mode: false,
-            opacity: 40,
+            opacity: 0,
             font_scale: 100,
             bg_color: "#0c0f15".to_owned(),
             text_color: "#f3f5f8".to_owned(),

@@ -1,4 +1,4 @@
-import { WIDGETS, h, errorText, gemSteps, supportNames, stepLists, tauriInvoke, tauriListen, indexGame, withWidget, createWidgetNode, fillWidget, placeWidgetNode, attachDrag, applyOverlayStyle } from "./shared.js";
+import { WIDGETS, h, artIcon, ignoresClicks, tips, errorText, gemSteps, supportNames, stepLists, tauriInvoke, tauriListen, indexGame, withWidget, createWidgetNode, fillWidget, placeWidgetNode, attachDrag, applyOverlayStyle } from "./shared.js";
 import { loadTreeModel, loadTreeSheet } from "./tree-loader.js";
 import { createTreeRenderer } from "./tree-gl.js";
 import { classIndexFor, ascendancyIdFor, attributeChoices, choiceName, nodeView } from "./tree-model.js";
@@ -15,6 +15,8 @@ const CARD_MAX_TIER = 0.5;
 const hud = document.getElementById("hud");
 const editBar = document.getElementById("edit-bar");
 const ovToast = document.getElementById("ov-toast");
+const ovTip = document.getElementById("ov-tip");
+const TIP_GAP = 8;
 
 let game = null;
 let snap = null;
@@ -40,7 +42,9 @@ let bonusShownStop = null;
 let bonusPending = null;
 let areaSeen = null;
 const bonusRemindedAt = new Map();
-const gemArt = new Map();
+let cursor = null;
+let cursorCaptured = false;
+let tipTarget = null;
 
 for (const widget of WIDGETS) {
   const node = createWidgetNode(widget.id, widget.label);
@@ -57,6 +61,58 @@ const drag = attachDrag(hud, {
 
 function report(cmd, err) {
   console.error(`${cmd}: ${errorText(err)}`);
+}
+
+const holds = (rect, point) => point.x >= rect.left && point.x < rect.right && point.y >= rect.top && point.y < rect.bottom;
+
+function clickableWidgetAt(point) {
+  for (const widget of WIDGETS) {
+    const node = nodes.get(widget.id);
+    if (node.hidden || ignoresClicks(widget.id, cfg?.widgets?.[widget.id])) continue;
+    if (holds(node.getBoundingClientRect(), point)) return node;
+  }
+  return null;
+}
+
+function tipTargetIn(widgetNode, point) {
+  return [...widgetNode.querySelectorAll("*")].findLast((node) => tips.has(node) && holds(node.getBoundingClientRect(), point)) ?? null;
+}
+
+function setCursorCapture(capture) {
+  if (capture === cursorCaptured) return;
+  cursorCaptured = capture;
+  tauriInvoke("set_overlay_cursor_capture", { capture }).catch((err) => report("set_overlay_cursor_capture", err));
+}
+
+function placeTip(target) {
+  const anchor = target.getBoundingClientRect();
+  const box = ovTip.getBoundingClientRect();
+  const left = Math.min(Math.max(TIP_GAP, anchor.left + anchor.width / 2 - box.width / 2), window.innerWidth - box.width - TIP_GAP);
+  const above = anchor.top - box.height - TIP_GAP;
+  const top = above >= TIP_GAP ? above : Math.min(anchor.bottom + TIP_GAP, window.innerHeight - box.height - TIP_GAP);
+  ovTip.style.left = `${Math.round(left)}px`;
+  ovTip.style.top = `${Math.round(top)}px`;
+}
+
+function showTip(target) {
+  if (target === tipTarget) return;
+  tipTarget = target;
+  if (!target) {
+    ovTip.hidden = true;
+    ovTip.replaceChildren();
+    return;
+  }
+  ovTip.replaceChildren(...tips.get(target)());
+  ovTip.hidden = false;
+  placeTip(target);
+}
+
+function trackCursor(point) {
+  cursor = point;
+  const widget = point && cfg && !cfg.editMode && effectiveVisible() ? clickableWidgetAt(point) : null;
+  const target = widget ? tipTargetIn(widget, point) : null;
+  setCursorCapture(Boolean(target));
+  showTip(target);
 }
 
 function hideToast() {
@@ -201,19 +257,6 @@ function gemCardEnabled() {
   return cfg?.levelUpGemCard !== false && effectiveVisible();
 }
 
-function gemIcon(key) {
-  const tile = h("span", { class: "pw-gem-icon", "aria-hidden": "true" });
-  if (!key) return tile;
-  const cached = gemArt.get(key);
-  const load = cached ? Promise.resolve(cached) : tauriInvoke("read_local_art", { key }).catch(() => null);
-  load.then((url) => {
-    if (!url) return;
-    gemArt.set(key, url);
-    if (tile.isConnected) tile.replaceWith(h("img", { src: url, alt: "" }));
-  });
-  return tile;
-}
-
 function showGemCard(state, fromLevel) {
   const level = state.run.level;
   const pending = gemSteps(state);
@@ -225,7 +268,7 @@ function showGemCard(state, fromLevel) {
   document.getElementById("gem-list").replaceChildren(...unlocked.slice(0, GEM_CARD_ROWS).map(({ step }) => {
     const supports = supportNames(step);
     return h("li", null,
-      gemIcon(step.artKey),
+      artIcon(step.artKey, "pw-gem-icon"),
       h("div", { class: "pw-gem-text" },
         h("b", null, step.title),
         supports.length ? h("span", null, `Link ${supports.join(", ")}`) : null));
@@ -363,6 +406,8 @@ function render() {
     if (!drag.isDragging(widget.id)) placeWidgetNode(node, state);
     if (snap && game) fillWidget(node, widget.id, { ...snap, overlay: cfg }, game);
   }
+  if (tipTarget && !tipTarget.isConnected) showTip(null);
+  trackCursor(cursor);
 }
 
 document.getElementById("lock-btn").addEventListener("click", async () => {
@@ -391,6 +436,8 @@ async function boot() {
     render();
     showItemToast(grade);
   });
+  await tauriListen("wayofexile:overlay-cursor", trackCursor);
+  document.addEventListener("mousemove", (event) => trackCursor({ x: event.clientX, y: event.clientY }));
   await tauriListen("wayofexile:hotkey-toast", (message) => {
     showStatusToast(message);
   });

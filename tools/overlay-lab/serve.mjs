@@ -4,16 +4,17 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { CHARACTER, CLASS, appendedLog, areaLines, cleanEnv, logWriter, writeFixture } from "../../e2e/fixture.mjs";
+import { CHARACTER, CLASS, appendedLog, areaLines, buildPlannerJson, cleanEnv, logWriter, writeFixture } from "../../e2e/fixture.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "../..");
 const UI = path.join(REPO, "app", "ui");
 const LAB = import.meta.dirname;
-const USAGE = "usage: node tools/overlay-lab/serve.mjs [--port 5178] [--cli <wayofexile.exe>]";
+const USAGE = "usage: node tools/overlay-lab/serve.mjs [--port 5178] [--cli <wayofexile.exe>] [--backdrop <game screenshot>]";
 
 const { values: opts } = parseArgs({
   options: {
     port: { type: "string", default: "5178" },
+    backdrop: { type: "string" },
     cli: { type: "string", default: path.join(REPO, "target", "debug", process.platform === "win32" ? "wayofexile.exe" : "wayofexile") },
   },
 });
@@ -45,8 +46,18 @@ function gameDataView() {
   };
 }
 
+function swapBuild() {
+  const build = JSON.parse(buildPlannerJson().replace(/^﻿/, ""));
+  build.skills[1].level_interval = [4, 12];
+  build.skills[2].level_interval = [13, 40];
+  build.inventory_slots[0].level_interval = [1, 12];
+  build.inventory_slots.push({ inventory_id: "Weapon1", level_interval: [13, 40], additional_text: "Lupine Sceptre\n1. 20% increased Spell Damage" });
+  return JSON.stringify(build);
+}
+
 function scenes(root) {
   const fx = writeFixture(root);
+  fs.writeFileSync(path.join(fx.docs, "BuildPlanner", "Demo.build"), swapBuild());
   cli("scan", "--game", fx.game, "--docs", fx.docs, "--pob", fx.pob, "--out", fx.out);
   const status = () => cli("status", "--out", fx.out);
   const append = (write) => {
@@ -67,7 +78,7 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), "wayofexile-overlay-lab-"));
 const cleanup = () => fs.rmSync(root, { recursive: true, force: true });
 let data;
 try {
-  data = { game: gameDataView(), scenes: scenes(root) };
+  data = { game: gameDataView(), scenes: scenes(root), backdrop: Boolean(opts.backdrop) };
 } finally {
   cleanup();
 }
@@ -115,6 +126,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
     return res.end(JSON.stringify(data));
   }
+  if (route === "/lab/backdrop" && opts.backdrop) return sendFile(res, opts.backdrop);
   if (route === "/") return sendFile(res, path.join(LAB, "lab.html"));
   const file = route.startsWith("/lab/") ? resolveUnder(LAB, route.slice(4)) : resolveUnder(UI, route);
   if (!file) {

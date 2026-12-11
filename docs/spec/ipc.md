@@ -244,6 +244,7 @@ Each actor owns its own file (no mixed writes):
 - `set_overlay_config(config: OverlayConfig) -> OverlayConfig`
 - `set_overlay_visible(visible: bool) -> OverlayConfig`
 - `set_overlay_edit_mode(edit_mode: bool) -> OverlayConfig`
+- `set_overlay_cursor_capture(capture: bool) -> ()` (the overlay window takes mouse input while the cursor is over a widget whose `ignoreClicks` is off, and lets clicks through to the game otherwise)
 - `export_vetting_report() -> String` (writes sanitized report JSON into `<data>/vetting-report.json` and returns path)
 - `read_local_art(key: String) -> Option<String>` (returns base64 data URL for validated filename in `<data>/art/` or `<data>/art/items/`)
 - `update_info() -> UpdaterStatus`
@@ -272,3 +273,4 @@ Each actor owns its own file (no mixed writes):
 - `wayofexile:updater`: emits `UpdaterStatus` whenever update check/install status changes.
 - `wayofexile:upload`: emits `UploadStatusView` whenever opt-in website sync status or activity changes.
 - `wayofexile:art-ready`: emits `{ kind: "item", key: String }` per cached `web.poecdn.com` icon.
+- `wayofexile:overlay-cursor`: emits `{ x, y }` in overlay CSS pixels when the cursor moves while the overlay is shown, and `null` when it is hidden; sent only to the overlay window, polled every 50 ms without taking input from the game.

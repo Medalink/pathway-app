@@ -308,6 +308,7 @@ impl Workspace {
                 x: 70.0,
                 y: 55.0,
                 width: None,
+                ignore_clicks: None,
             });
         let (id, x, y) = GEMS_WIDGET;
         config
@@ -318,6 +319,7 @@ impl Workspace {
                 x,
                 y,
                 width: None,
+                ignore_clicks: None,
             });
         Ok(config)
     }

@@ -11,7 +11,7 @@ use wayofexile_core::{GameData, Workspace};
 
 use crate::build_import::{self, ImportBuildResult};
 use crate::state::{apply_overlay_now, publish, snapshot, text};
-use crate::{art, clipboard, hotkey, updater, upload, watch};
+use crate::{art, clipboard, hotkey, overlay, updater, upload, watch};
 
 fn publish_after<T>(
     app: &AppHandle,
@@ -306,6 +306,16 @@ pub fn set_overlay_edit_mode(
 ) -> Result<OverlayConfig, String> {
     let saved = state.set_overlay_edit_mode(edit_mode).map_err(text)?;
     apply_overlay(&app, saved)
+}
+
+#[tauri::command(async)]
+pub fn set_overlay_cursor_capture(
+    app: AppHandle,
+    state: State<'_, Workspace>,
+    capture: bool,
+) -> Result<(), String> {
+    let config = state.load_overlay().map_err(text)?;
+    overlay::set_cursor_capture(&app, &config, capture)
 }
 
 #[tauri::command(async)]

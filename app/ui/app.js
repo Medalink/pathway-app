@@ -1,7 +1,7 @@
 import { init, openDialog, closeDialog, place, toast } from "./signal/signal.js";
 import {
   WIDGETS, PRESETS, gemCount, h, icon, choiceItem, errorText, tauriInvoke, tauriListen, num, finite, compact, duration,
-  indexGame, partForRun, stepLists, primaryVendorRegex, filterAdvice, applyPreset, applyOverlayStyle, withWidget, createWidgetNode, fillWidget, placeWidgetNode, attachDrag,
+  indexGame, partForRun, stepLists, primaryVendorRegex, filterAdvice, applyPreset, applyOverlayStyle, withWidget, ignoresClicks, bundledArtUrl, createWidgetNode, fillWidget, placeWidgetNode, attachDrag,
 } from "./shared.js";
 import { initTitlebar } from "./titlebar.js";
 import { initTelemetry } from "./telemetry.js";
@@ -115,6 +115,8 @@ async function treeArt(key, meta) {
 async function resolveArt(key, meta) {
   const local = await tauriInvoke("read_local_art", { key }).catch(() => null);
   if (local) return local;
+  const bundled = await bundledArtUrl(key);
+  if (bundled) return bundled;
   if (meta?.ascendancy || key.startsWith("pas-") || Number.isFinite(meta?.passiveGraphId)) return treeArt(key, meta);
   return null;
 }
@@ -1243,7 +1245,9 @@ function buildOverlayView() {
     snapOn: () => Boolean(overlayState()?.snapGrid),
     onCommit: (id, x, y) => saveOverlay(withWidget(overlayState(), id, { x, y })),
   });
-  $("ov-toggles").append(...WIDGETS.map((widget) => h("label", { class: "sd-check" }, h("input", { type: "checkbox", role: "switch", dataset: { widget: widget.id }, onchange: (event) => saveOverlay(withWidget(overlayState(), widget.id, { enabled: event.target.checked })) }), widget.label)));
+  $("ov-toggles").append(...WIDGETS.map((widget) => h("div", { class: "pw-toggle-row" },
+    h("label", { class: "sd-check" }, h("input", { type: "checkbox", role: "switch", dataset: { widget: widget.id }, onchange: (event) => saveOverlay(withWidget(overlayState(), widget.id, { enabled: event.target.checked })) }), widget.label),
+    h("label", { class: "sd-check" }, h("input", { type: "checkbox", role: "switch", dataset: { ignoreClicks: widget.id }, onchange: (event) => saveOverlay(withWidget(overlayState(), widget.id, { ignoreClicks: event.target.checked })) }), "Ignore clicks"))));
   $("ov-presets").append(...Object.entries(PRESETS).map(([key, preset]) => h("button", { class: "sd-btn sd-btn-sm", type: "button", onclick: () => saveOverlay(applyPreset(overlayState(), key)) }, preset.label)));
 
   const saveHotkey = (id, value) => {
@@ -1374,6 +1378,8 @@ function renderOverlay() {
     fillWidget(node, widget.id, { ...snap, overlay: cfg }, game);
     const toggle = document.querySelector(`#ov-toggles input[data-widget="${widget.id}"]`);
     if (toggle) toggle.checked = Boolean(state.enabled);
+    const clicks = document.querySelector(`#ov-toggles input[data-ignore-clicks="${widget.id}"]`);
+    if (clicks) clicks.checked = ignoresClicks(widget.id, state);
   }
   setText($("ov-widgets-meta"), `${shown} of ${WIDGETS.length} shown`);
   $("ov-visible").checked = Boolean(cfg.visible);
@@ -1401,8 +1407,8 @@ function renderOverlay() {
     setText(errEl, errMsg);
     errEl.hidden = !errMsg;
   }
-  if (document.activeElement !== $("ov-opacity")) $("ov-opacity").value = String(cfg.opacity ?? 40);
-  setText($("ov-opacity-out"), `${cfg.opacity ?? 40}%`);
+  if (document.activeElement !== $("ov-opacity")) $("ov-opacity").value = String(cfg.opacity ?? 0);
+  setText($("ov-opacity-out"), `${cfg.opacity ?? 0}%`);
   const fontScale = cfg.fontScale ?? 100;
   if (document.activeElement !== $("ov-font-scale")) $("ov-font-scale").value = String(fontScale);
   setText($("ov-font-scale-out"), `${fontScale}%`);

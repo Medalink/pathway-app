@@ -14,8 +14,8 @@ use crate::import::{
     maxroll_slot_label, suggest_vendor_regex,
 };
 use crate::model::{
-    ActiveBuild, BuildFormat, BuildStep, BuildSummary, PassiveAttribute, RunState, StepKind,
-    SupportGemRef,
+    ActiveBuild, BuildFormat, BuildStep, BuildSummary, PassiveAttribute, ReplacedStep, RunState,
+    StepKind, SupportGemRef,
 };
 
 const MAX_WALK_DEPTH: u8 = 2;
@@ -495,6 +495,7 @@ fn skill_step(
         passive_id: None,
         passive_graph_id: None,
         auto_ticked: false,
+        replaces: None,
     }
 }
 
@@ -521,6 +522,7 @@ fn item_step(game: &GameData, index: usize, draft: ItemDraft) -> BuildStep {
         passive_id: None,
         passive_graph_id: None,
         auto_ticked: false,
+        replaces: None,
     }
 }
 
@@ -580,6 +582,7 @@ impl PassivePlan<'_> {
             passive_id: Some(passive_id.to_owned()),
             passive_graph_id: Some(passive.graph_id),
             auto_ticked: false,
+            replaces: None,
         })
     }
 }
@@ -622,6 +625,50 @@ fn first_interval_level(interval: &[u32]) -> u32 {
     interval.first().copied().unwrap_or(1)
 }
 
+struct StepSpan {
+    group: Option<String>,
+    from: u32,
+    to: Option<u32>,
+}
+
+impl StepSpan {
+    fn new(group: Option<String>, interval: &[u32]) -> Self {
+        Self {
+            group,
+            from: first_interval_level(interval),
+            to: interval.get(1).copied(),
+        }
+    }
+}
+
+fn link_swaps(steps: &mut [BuildStep], spans: &[StepSpan]) {
+    let links: Vec<(usize, usize)> = spans
+        .iter()
+        .enumerate()
+        .filter_map(|(next, span)| {
+            spans
+                .iter()
+                .enumerate()
+                .filter(|(prev, earlier)| {
+                    *prev != next
+                        && earlier.group == span.group
+                        && earlier.to.is_some_and(|to| {
+                            (span.from.saturating_sub(1)..=span.from).contains(&to)
+                        })
+                })
+                .max_by_key(|(_, earlier)| earlier.to)
+                .map(|(prev, _)| (next, prev))
+        })
+        .collect();
+    for (next, prev) in links {
+        let replaced = ReplacedStep {
+            title: steps[prev].title.clone(),
+            art_key: steps[prev].art_key.clone(),
+        };
+        steps[next].replaces = Some(replaced);
+    }
+}
+
 pub fn load_planner_text(
     game: &GameData,
     text: &str,
@@ -637,6 +684,7 @@ pub fn load_planner_text(
         )));
     }
     let mut steps = Vec::new();
+    let mut spans = Vec::new();
     for (index, skill) in raw.skills.iter().enumerate() {
         let supports = skill
             .support_skills
@@ -651,6 +699,7 @@ pub fn load_planner_text(
             first_interval_level(&skill.level_interval),
             supports,
         ));
+        spans.push(StepSpan::new(None, &skill.level_interval));
     }
     for (index, slot) in raw.inventory_slots.iter().enumerate() {
         let mut lines = slot
@@ -682,7 +731,12 @@ pub fn load_planner_text(
                 level: clamp_level(first_interval_level(&slot.level_interval)),
             },
         ));
+        spans.push(StepSpan::new(
+            Some(slot.inventory_id.clone().unwrap_or_default()),
+            &slot.level_interval,
+        ));
     }
+    link_swaps(&mut steps, &spans);
     let mut seen = HashSet::new();
     let passive_ids: Vec<String> = raw
         .passives

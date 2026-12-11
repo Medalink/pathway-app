@@ -138,13 +138,6 @@ export function gemSteps(snap) {
     .sort((a, b) => a.step.level - b.step.level);
 }
 
-function gemRows(all, count) {
-  const due = all.filter((entry) => entry.due).reverse();
-  const upcoming = all.filter((entry) => !entry.due);
-  const dueRows = due.slice(0, upcoming.length ? count - 1 : count);
-  return [...dueRows, ...upcoming.slice(0, count - dueRows.length)];
-}
-
 export function supportNames(step) {
   return (step.supports ?? []).map((support) => support.name).filter(Boolean);
 }
@@ -161,11 +154,11 @@ export const WIDGETS = [
 
 const DEFAULT_POSITIONS = {
   where: { x: 1, y: 9 },
-  xp: { x: 1, y: 25 },
+  xp: { x: 0.5, y: 9 },
   donow: { x: 1, y: 45 },
-  next: { x: 82, y: 40 },
-  gems: { x: 1, y: 62 },
-  item: { x: 82, y: 53 },
+  next: { x: 94, y: 42 },
+  gems: { x: 0.5, y: 66 },
+  item: { x: 84, y: 52 },
   vendor: { x: 38, y: 2 },
 };
 
@@ -180,7 +173,7 @@ const TOP_STRIP_POSITIONS = {
 };
 
 export const PRESETS = {
-  edges: { label: "Edges (Default)", opacity: 40, positions: DEFAULT_POSITIONS, widgets: { where: true, xp: true, donow: true, next: true, gems: true, item: true, vendor: true } },
+  edges: { label: "Edges (Default)", opacity: 0, positions: DEFAULT_POSITIONS, widgets: { where: false, xp: true, donow: false, next: true, gems: true, item: true, vendor: true } },
   top: { label: "Top Strip", opacity: 35, positions: TOP_STRIP_POSITIONS, widgets: { where: true, xp: true, donow: false, next: false, gems: false, item: false, vendor: true } },
   minimal: { label: "Minimal", opacity: 25, positions: DEFAULT_POSITIONS, widgets: { where: true, xp: true, donow: false, next: false, gems: false, item: false, vendor: false } },
   ghost: { label: "Transparent Text", opacity: 0, positions: DEFAULT_POSITIONS, widgets: { where: true, xp: true, donow: true, next: false, gems: true, item: false, vendor: true } },
@@ -198,7 +191,7 @@ export function applyPreset(config, key) {
 
 export function applyOverlayStyle(container, cfg) {
   if (!container || !cfg) return;
-  const opacity = Math.max(0, Math.min(100, Number(cfg.opacity ?? 40)));
+  const opacity = Math.max(0, Math.min(100, Number(cfg.opacity ?? 0)));
   const scale = Math.max(75, Math.min(150, Number(cfg.fontScale ?? 100))) / 100;
   container.style.setProperty("--alpha", opacity / 100);
   container.style.setProperty("--ov-scale", String(scale));
@@ -212,6 +205,53 @@ export function applyOverlayStyle(container, cfg) {
   if (typeof cfg.accentColor === "string" && /^#[0-9a-fA-F]{6}$/.test(cfg.accentColor)) {
     container.style.setProperty("--ov-accent", cfg.accentColor);
   }
+}
+
+const CLICKABLE_WIDGETS = new Set(["gems", "next", "item"]);
+
+export function ignoresClicks(id, placement) {
+  return placement?.ignoreClicks ?? !CLICKABLE_WIDGETS.has(id);
+}
+
+export const tips = new WeakMap();
+
+function tipped(node, render) {
+  tips.set(node, render);
+  return node;
+}
+
+function tipHead(frame, title, sub) {
+  return h("div", { class: "pw-tip-head", dataset: { frame } }, h("b", null, title), sub ? h("span", null, sub) : null);
+}
+
+function stepTip(step) {
+  const frame = step.kind === "item" ? "rare" : step.kind === "passive" ? "normal" : "gem";
+  const sub = step.kind === "item" ? [step.sub, step.label].filter(Boolean).join(" · ") : step.kind === "passive" ? step.label : "Skill gem";
+  return [
+    tipHead(frame, step.title, sub),
+    h("div", { class: "pw-tip-body" },
+      h("p", { class: "pw-tip-req" }, "Level ", h("b", null, String(step.level))),
+      step.replaces ? h("p", { class: "pw-tip-swap" }, artIcon(step.replaces.artKey, "pw-tip-icon"), h("span", null, "Replaces ", h("b", null, step.replaces.title))) : null,
+      step.supports?.length ? h("ul", { class: "pw-tip-links" }, ...step.supports.map((support) => h("li", null, artIcon(support.artKey, "pw-tip-icon"), support.name))) : null,
+      step.mods?.length ? h("ul", { class: "pw-tip-mods" }, ...step.mods.map((mod) => h("li", null, mod))) : null),
+  ];
+}
+
+function supportTip(support, step) {
+  return [
+    tipHead("gem", support.name, "Support gem"),
+    h("div", { class: "pw-tip-body" }, h("p", { class: "pw-tip-req" }, "Link to ", h("b", null, step.title))),
+  ];
+}
+
+function itemTip(grade) {
+  const tone = grade.verdict === "Upgrade" ? "success" : grade.verdict === "Low match" ? "danger" : "pending";
+  return [
+    tipHead(RARITY_HEADER[grade.rarity] ?? "normal", grade.name || grade.base, grade.name && grade.base !== grade.name ? grade.base : null),
+    h("div", { class: "pw-tip-body" },
+      h("p", { class: "pw-tip-verdict", dataset: { tone } }, `${grade.verdict} ${grade.scorePct}%`),
+      h("ul", { class: "pw-tip-mods" }, ...(grade.matchedMods ?? []).map((mod) => h("li", { dataset: { matched: String(mod.matched) } }, mod.matched ? mod.actual || mod.target : `Missing: ${mod.target}`)))),
+  ];
 }
 
 export function withWidget(config, id, patch) {
@@ -257,14 +297,13 @@ function xpContent(snap) {
   const have = finite(run.projectedXpInLevel) ? run.projectedXpInLevel : null;
   const ratio = needed > 0 && have != null ? Math.min(1, Math.max(0, have / needed)) : 0;
   const rate = finite(run.xpPerHour) ? `${compact(run.xpPerHour)} XP/h` : "-";
-  const band = finite(run.safeRangeMin) && finite(run.safeRangeMax) ? `Full experience ${run.safeRangeMin} to ${run.safeRangeMax}` : null;
   const penalty = penaltyText(run);
   return [
-    h("p", { class: "pw-label" }, `Level ${level}`),
-    h("p", { class: "pw-title" }, rate),
-    h("div", { class: "pw-bar", style: { "--p": ratio } }, h("i")),
-    band || penalty ? h("p", { class: "pw-meta" }, [band, penalty].filter(Boolean).join(" · ")) : null,
-    h("p", { class: "pw-meta" }, `Next level in ${duration(run.ttlSecs)}`),
+    h("div", { class: "pw-xp" },
+      h("span", { class: "pw-xp-level" }, String(level)),
+      h("div", { class: "pw-xp-track" },
+        h("div", { class: "pw-xp-bar", style: { "--p": ratio } }, h("i")),
+        h("p", { class: "pw-xp-meta" }, h("b", null, rate.replace(" XP/h", "/h")), ` · ${duration(run.ttlSecs)}`, penalty ? h("span", { class: "pw-xp-penalty" }, ` · ${penalty}`) : null))),
   ];
 }
 
@@ -283,38 +322,99 @@ function donowContent(snap) {
 function nextContent(snap) {
   const { upcoming } = stepLists(snap);
   const step = upcoming[0];
-  return [
-    h("p", { class: "pw-label" }, "Up next"),
-    step ? h("p", { class: "pw-title" }, step.title) : row("Nothing planned"),
-    step ? h("p", { class: "pw-meta" }, `Level ${step.level} · ${step.label}`) : null,
-  ];
+  if (!step) return [];
+  return [h("ul", { class: "pw-strip" }, stepTile(step, false))];
+}
+
+const artCache = new Map();
+
+function cachedArt(key, load) {
+  if (!artCache.has(key)) artCache.set(key, load().catch(() => null));
+  return artCache.get(key);
+}
+
+function artTile(url, className) {
+  const tile = h("span", { class: className, "aria-hidden": "true" });
+  url?.then((src) => {
+    if (!src || !tile.isConnected) return;
+    const img = h("img", { class: className, src, alt: "" });
+    img.addEventListener("error", () => img.replaceWith(tile), { once: true });
+    tile.replaceWith(img);
+  });
+  return tile;
+}
+
+let bundledIcons = null;
+
+export async function bundledArtUrl(key) {
+  bundledIcons ??= fetch("art/icons/index.json").then((reply) => (reply.ok ? reply.json() : {})).catch(() => ({}));
+  const file = (await bundledIcons)[key];
+  return file ? `art/icons/${file}.webp` : null;
+}
+
+export function artIcon(key, className) {
+  return artTile(key ? cachedArt(key, async () => (await tauriInvoke("read_local_art", { key }).catch(() => null)) ?? bundledArtUrl(key)) : null, className);
+}
+
+async function passiveIconUrl(graphId) {
+  const { loadTreeModel, treeSpriteUrl } = await import("./tree-loader.js");
+  const model = await loadTreeModel();
+  const index = model?.bySkill.get(graphId);
+  const icon = index === undefined ? null : model.nodes[index].icon;
+  return icon ? treeSpriteUrl(model, icon, 96) : null;
+}
+
+function stepArt(step, className) {
+  if (step.kind !== "passive") return artIcon(step.artKey, className);
+  const id = step.passiveGraphId;
+  return artTile(Number.isFinite(id) ? cachedArt(`passive:${id}`, () => passiveIconUrl(id)) : null, className);
+}
+
+const STRIP_DUE_MAX = 6;
+
+function socket(step, className) {
+  return h("span", { class: className }, stepArt(step, "pw-socket-art"));
+}
+
+function replacedTip(step) {
+  const old = step.replaces;
+  return [tipHead(step.kind === "item" ? "rare" : "gem", old.title, "Swap out"), h("div", { class: "pw-tip-body" }, h("p", { class: "pw-tip-req" }, "Replaced by ", h("b", null, step.title), " at level ", h("b", null, String(step.level))))];
+}
+
+function stepTile(step, due) {
+  const main = tipped(socket(step, "pw-socket"), () => stepTip(step));
+  return h("li", { class: "pw-step", "aria-label": step.title, dataset: { due: String(due), kind: step.kind } },
+    step.replaces ? h("span", { class: "pw-step-swap" }, tipped(socket(step.replaces, "pw-socket pw-socket-old"), () => replacedTip(step)), h("span", { class: "pw-step-arrow" }), main) : main,
+    due ? null : h("span", { class: "pw-step-chip" }, String(step.level)),
+    step.supports?.length ? h("span", { class: "pw-step-supports" }, ...step.supports.map((support) => tipped(h("span", { class: "pw-support" }, artIcon(support.artKey, "pw-socket-art")), () => supportTip(support, step)))) : null);
 }
 
 function gemsContent(snap) {
-  const all = gemSteps(snap);
-  const shown = gemRows(all, gemCount(snap?.overlay));
-  const emptyText = snap?.activeBuild ? "No more gems planned" : "Select a build to see its gems";
+  const { due, upcoming } = stepLists(snap);
+  const now = [...due].sort((a, b) => a.level - b.level);
+  const shownNow = now.slice(0, STRIP_DUE_MAX);
+  const next = upcoming.filter((step) => step.kind === "skill").slice(0, gemCount(snap?.overlay));
+  if (!shownNow.length && !next.length) return [row(snap?.activeBuild ? "No more gems planned" : "Select a build to see its gems")];
   return [
-    h("p", { class: "pw-label" }, "Upcoming gems"),
-    shown.length
-      ? h("ul", { class: "pw-list pw-gems" }, shown.map(({ step, due }) => {
-          const supports = supportNames(step);
-          return h("li", { dataset: { due: String(due) } },
-            h("span", null, h("b", null, due ? "Now" : `Lv ${step.level}`), ` ${step.title}`),
-            supports.length ? h("span", { class: "pw-meta" }, `+ ${supports.join(", ")}`) : null);
-        }))
-      : row(emptyText),
-    all.length > shown.length ? h("p", { class: "pw-meta" }, `${all.length - shown.length} more`) : null,
+    h("ul", { class: "pw-strip" },
+      ...shownNow.map((step) => stepTile(step, true)),
+      now.length > shownNow.length ? h("li", { class: "pw-step-more" }, `+${now.length - shownNow.length}`) : null,
+      ...next.map((step) => stepTile(step, false))),
   ];
 }
 
+const RARITY_HEADER = { Normal: "normal", Magic: "magic", Rare: "rare", Unique: "unique" };
+
 function itemContent(snap) {
   const grade = snap?.lastGradedItem;
-  if (!grade) return [h("p", { class: "pw-label" }, "Item check"), row("Copy an item with Ctrl+C")];
+  if (!grade) return [];
+  const tone = grade.verdict === "Upgrade" ? "success" : grade.verdict === "Low match" ? "danger" : "pending";
   return [
-    h("p", { class: "pw-label" }, `Item check · ${grade.verdict}`),
-    h("p", { class: "pw-title" }, `${grade.name || grade.base} ${grade.scorePct}%`),
-    h("ul", { class: "pw-list" }, (grade.matchedMods ?? []).slice(0, 3).map((mod) => h("li", { dataset: { matched: String(mod.matched) } }, mod.matched ? mod.actual || mod.target : `Missing: ${mod.target}`))),
+    tipped(h("div", { class: "pw-item-head", dataset: { rarity: RARITY_HEADER[grade.rarity] ?? "normal" } },
+      h("b", null, grade.name || grade.base),
+      grade.name && grade.base !== grade.name ? h("span", null, grade.base) : null), () => itemTip(grade)),
+    h("p", { class: "pw-item-verdict", dataset: { tone } }, `${grade.verdict} ${grade.scorePct}%`),
+    h("ul", { class: "pw-item-mods" }, (grade.matchedMods ?? []).slice(0, 3).map((mod) => h("li", { dataset: { matched: String(mod.matched) } }, mod.matched ? mod.actual || mod.target : mod.target))),
   ];
 }
 

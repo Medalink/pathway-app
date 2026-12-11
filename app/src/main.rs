@@ -137,6 +137,7 @@ fn main() {
             commands::set_overlay_config,
             commands::set_overlay_visible,
             commands::set_overlay_edit_mode,
+            commands::set_overlay_cursor_capture,
             commands::export_vetting_report,
             commands::read_local_art,
             commands::update_info,
