@@ -489,7 +489,14 @@ function buildMap() {
   for (const part of map.querySelectorAll(".jx-map-part")) part.remove();
   game.parts.forEach((part, index) => {
     const span = part.to - part.from + 1;
-    const node = h("div", { class: "jx-map-part", dataset: { alt: String(index % 2) }, style: { "--l": part.from, "--span": span } }, h("b", null, part.name), h("span", null, `${part.from} to ${part.to}`));
+    const short = part.acts?.length === 1 ? String(part.acts[0]) : part.name;
+    const node = h(
+      "div",
+      { class: "jx-map-part", title: `${part.name} · ${part.from} to ${part.to}`, dataset: { alt: String(index % 2) }, style: { "--l": part.from, "--span": span } },
+      h("b", { class: "jx-map-name" }, part.name),
+      h("b", { class: "jx-map-short", "aria-hidden": "true" }, short),
+      h("span", null, `${part.from} to ${part.to}`),
+    );
     if (part.artKey) {
       loadArt(part.artKey).then((url) => {
         if (url) node.prepend(h("img", { src: url, alt: "" }));

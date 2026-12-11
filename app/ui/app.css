@@ -414,6 +414,15 @@ body { margin: 0; background: var(--sd-canvas); overflow: hidden; }
 .jx-map { position: relative; block-size: 54px; background: var(--sd-tone-0); border-block-end: 1px solid color-mix(in oklab, var(--sd-fg) 8%, transparent); cursor: pointer; touch-action: none; user-select: none; overflow: hidden; }
 .jx-map-part { position: absolute; inset-block: 0; inset-inline-start: calc((var(--l) - 1) * 1%); inline-size: calc(var(--span) * 1%); padding: 6px 10px 0; display: flex; flex-direction: column; align-items: flex-start; gap: 0; overflow: hidden; white-space: nowrap; }
 .jx-map-part[data-alt="1"] { background: var(--sd-tone-1); }
+.jx-map-part { container-type: inline-size; }
+.jx-map-short { display: none; }
+@container (max-width: 56px) {
+  .jx-map-part > span { display: none; }
+}
+@container (max-width: 38px) {
+  .jx-map-name { display: none; }
+  .jx-map-short { display: block; }
+}
 .jx-map-part img { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: cover; object-position: center 30%; filter: brightness(0.52) saturate(0.8); }
 .jx-map-part b, .jx-map-part span { position: relative; text-shadow: 0 1px 2px var(--sd-canvas); }
 .jx-map-part b { font-size: var(--text-base); font-weight: var(--font-weight-semibold); }
