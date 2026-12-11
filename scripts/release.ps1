@@ -14,6 +14,8 @@ param(
     [string]$From,
     [string]$Version,
     [string]$AppSha,
+    [switch]$Automatic,
+    [string]$SettingsFile,
     [switch]$DryRun,
     [string]$Root,
     [string]$AppRepo = 'Medalink/wayofexile-app',
@@ -27,6 +29,9 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+if ($Automatic -and ($Lane -ne 'beta' -or -not $AppSha -or $Version -or $From -or $DryRun)) {
+    throw 'Use -Automatic only with -Lane beta -AppSha <40-hex> and automatic versioning.'
+}
 
 $FirstVersion = '0.0.1'
 $TimestampUrl = 'http://timestamp.acs.microsoft.com'
@@ -54,8 +59,8 @@ function Get-Gh([string[]]$Arguments) { Invoke-Tool 'gh' $Arguments }
 
 
 $localSettings = @{}
-$localPath = Join-Path (Split-Path $PSScriptRoot) 'release.local.json'
-if (Test-Path -LiteralPath $localPath) { $localSettings = Get-Content -Raw -LiteralPath $localPath | ConvertFrom-Json -AsHashtable }
+$localPath = if ($SettingsFile) { $SettingsFile } else { Join-Path (Split-Path $PSScriptRoot) 'release.local.json' }
+if ($SettingsFile -or (Test-Path -LiteralPath $localPath)) { $localSettings = Get-Content -Raw -LiteralPath $localPath | ConvertFrom-Json -AsHashtable }
 
 function Resolve-Setting([string]$Value, [string]$EnvName, [string]$Key) {
     if ($Value) { return $Value }
@@ -282,6 +287,26 @@ function Update-BetaFeed($Plan, [string]$ManifestPath) {
     return 'replaced'
 }
 
+function Get-VerifiedManifest($Plan) {
+    $back = Join-Path $Root "$($Plan.Version)/downloaded"
+    New-Item -ItemType Directory -Force $back | Out-Null
+    $null = Get-Gh @('release', 'download', $Plan.Tag, '-R', $AppRepo, '-D', $back, '--clobber', '-p', $Plan.InstallerName, '-p', 'SHA256SUMS.txt', '-p', 'latest.json')
+    $tagSha = (Get-Gh @('api', "repos/$AppRepo/git/ref/tags/$($Plan.Tag)", '--jq', '.object.sha'))[0].Trim()
+    if ($tagSha -ne $Plan.AppSha) { throw "Tag $($Plan.Tag) points at $tagSha, not the built commit $($Plan.AppSha)." }
+    $installer = Join-Path $back $Plan.InstallerName
+    $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $installer).Hash
+    $sums = Get-Content -LiteralPath (Join-Path $back 'SHA256SUMS.txt')
+    if ("$hash  $($Plan.InstallerName)" -notin $sums) { throw "SHA256SUMS.txt does not match the downloaded $($Plan.InstallerName)." }
+    Write-Host "downloaded installer signed by $(Assert-Signed $installer)"
+    $manifest = Join-Path $back 'latest.json'
+    $downloaded = Get-Content -Raw -LiteralPath $manifest | ConvertFrom-Json
+    $windows = $downloaded.platforms.'windows-x86_64'
+    if ($downloaded.version -ne $Plan.Version -or -not $windows.signature -or $windows.url -cne "https://github.com/$AppRepo/releases/download/$($Plan.Tag)/$($Plan.InstallerName)") {
+        throw "The downloaded latest.json does not name the signed installer for $($Plan.Tag)."
+    }
+    return $manifest
+}
+
 function Assert-Feed([string]$Url, [string]$Version) {
     $last = $null
     foreach ($try in 1..4) {
@@ -328,21 +353,34 @@ $null = Invoke-Tool 'gh' @('auth', 'status')
 if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { throw 'cargo is not on PATH.' }
 $null = Invoke-Tool 'cargo' @('tauri', '--version')
 if ($env:TEMP -like 'C:*' -or $env:TMP -like 'C:*') { throw "TEMP is on C: ($env:TEMP). Point TEMP and TMP at another drive first." }
-Assert-ToolCacheOffC
-$sign = Read-SignCommand
-Test-SignLogin
 
 Write-Step 'Reading releases'
 $releases = [object[]](Get-Releases)
 $plan = [ordered]@{ Lane = $Lane; Previous = $null; PromotedFrom = $null }
 $latestStable = Get-LatestStable $releases
+$published = $releases | Where-Object { -not $_.isDraft -and ($_.tagName -match $BetaPattern -or $_.tagName -match $StablePattern) } |
+    Sort-Object { Get-VersionOrder $_.tagName.TrimStart('v') } -Descending | Select-Object -First 1
 
 if ($Lane -eq 'beta') {
+    if ($AppSha) { Assert-OnMain $AppRepo $AppSha }
+    if ($Automatic -and $published) {
+        $tag = $published.tagName
+        $sha = Get-ReleaseSha $tag
+        if (-not $sha) { throw "Missing app commit in $tag release notes." }
+        $status = (Get-Gh @('api', "repos/$AppRepo/compare/$AppSha...$sha", '--jq', '.status'))[0].Trim()
+        if ($status -in @('identical', 'ahead')) {
+            $existing = $tag.TrimStart('v')
+            $prior = @{ Tag = $tag; AppSha = $sha; Version = $existing; InstallerName = "WayOfExile_${existing}_x64-setup.exe" }
+            $manifest = Get-VerifiedManifest $prior
+            Write-Host "$tag already covers $AppSha. Beta feed: $(Update-BetaFeed $prior $manifest)"
+            return
+        }
+        if ($status -ne 'behind') { throw "$tag and $AppSha have diverged. Check main before publishing." }
+    }
     $next = Get-NextVersion $releases
     Assert-BetaUnused $releases $next
     $plan.Next = $next
     $plan.Version = "$next-beta"
-    if ($AppSha) { Assert-OnMain $AppRepo $AppSha }
     $plan.AppSha = if ($AppSha) { $AppSha } else { Get-MainHead $AppRepo }
 }
 else {
@@ -362,6 +400,9 @@ $plan.Tag = "v$($plan.Version)"
 $plan.InstallerName = "WayOfExile_$($plan.Version)_x64-setup.exe"
 Write-Host "$Lane $($plan.Version): app $($plan.AppSha.Substring(0, 12))"
 
+Assert-ToolCacheOffC
+$sign = Read-SignCommand
+Test-SignLogin
 $out = Join-Path $Root $plan.Version
 New-Item -ItemType Directory -Force $out | Out-Null
 $work = Join-Path $Root "work\$($plan.Version)"
@@ -380,9 +421,8 @@ try {
     $null = New-UpdaterSignature $probe $pubkey
     Remove-Item -LiteralPath $probe, "$probe.sig" -Force
 
-    $newest = @($releases | Where-Object { -not $_.isDraft -and ($_.tagName -match $BetaPattern -or $_.tagName -match $StablePattern) } | Sort-Object createdAt -Descending | Select-Object -First 1)
     $baseTag = if ($Lane -eq 'release') { if ($latestStable) { $latestStable.tagName } else { $null } }
-    elseif ($newest.Count) { $newest[0].tagName }
+    elseif ($published) { $published.tagName }
     else { $null }
     $baseSha = if ($baseTag) { Get-ReleaseSha $baseTag } else { $null }
     $plan.Previous = if ($baseSha) { $baseTag } else { $null }
@@ -468,23 +508,9 @@ try {
     $null = Get-Gh @('api', '-X', 'PATCH', "repos/$AppRepo/releases/$($draft.databaseId)", '-F', 'draft=false', '-f', "make_latest=$latest")
 
     Write-Step 'Downloading it back'
-    $back = Join-Path $out 'downloaded'
-    if (Test-Path -LiteralPath $back) { Remove-Item -LiteralPath $back -Recurse -Force }
     try {
-        $null = Get-Gh @('release', 'download', $plan.Tag, '-R', $AppRepo, '-D', $back)
-        $tagSha = (Get-Gh @('api', "repos/$AppRepo/git/ref/tags/$($plan.Tag)", '--jq', '.object.sha'))[0].Trim()
-        if ($tagSha -ne $plan.AppSha) { throw "Tag $($plan.Tag) points at $tagSha, not the built commit $($plan.AppSha)." }
-        foreach ($line in (Get-Content -LiteralPath (Join-Path $back 'SHA256SUMS.txt'))) {
-            $hash, $name = $line -split '\s+', 2
-            $got = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $back $name)).Hash.ToLower()
-            if ($got -ne $hash) { throw "$name downloaded with SHA-256 $got, not $hash." }
-        }
-        $downloadedSigner = Assert-Signed (Join-Path $back $plan.InstallerName)
-        Write-Host "downloaded installer signed by $downloadedSigner"
-        $downloaded = Get-Content -Raw -LiteralPath (Join-Path $back 'latest.json') | ConvertFrom-Json
-        if ($downloaded.version -ne $plan.Version -or $downloaded.platforms.'windows-x86_64'.url -notlike "*/$($plan.InstallerName)") {
-            throw "The downloaded latest.json does not name $($plan.Version) and $($plan.InstallerName)."
-        }
+        $downloadedManifest = Get-VerifiedManifest $plan
+        if ((Get-FileHash $downloadedManifest).Hash -ne (Get-FileHash $manifestPath).Hash) { throw 'The published updater manifest differs from the signed build.' }
     }
     catch {
         $null = Get-Gh @('api', '-X', 'PATCH', "repos/$AppRepo/releases/$($draft.databaseId)", '-F', 'draft=true')

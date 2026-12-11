@@ -3,7 +3,15 @@
 `scripts/release.ps1` (PowerShell 7) builds the Windows installer, signs it, and publishes it as a GitHub release on
 `Medalink/wayofexile-app`. It has two lanes: a beta you can test, and a release that is the same commit promoted.
 
-## Cut a beta
+## Automatic betas
+
+The beta channel follows the newest commit that passed both the Windows edge build and end-to-end checks.
+The signing runner calls `scripts/release.ps1 -Lane beta -Automatic -AppSha <40-hex>` for that commit.
+It verifies the published installer before updating the feed. If a retry finds the same commit or a newer
+one already published, it verifies that release and resumes the feed update without allocating another version.
+Stable releases still require manual promotion.
+
+## Cut a beta manually
 
 ```
 pwsh scripts/release.ps1 -Lane beta
@@ -51,6 +59,8 @@ Versions come from tags only. No committed file holds one:
 
 This repository is public, so no path, key or host is committed. Each setting comes from its parameter, then its
 environment variable, then `release.local.json` in the repository root (ignored by git):
+
+For a clean checkout, pass `-SettingsFile <path>` to read the release PC's existing settings file.
 
 | Parameter | Environment variable | `release.local.json` key | Meaning |
 | --- | --- | --- | --- |
