@@ -57,6 +57,10 @@ export function h(tag, props, ...kids) {
   return node;
 }
 
+export function choiceItem(lines) {
+  return h("li", null, lines.flatMap((line, index) => (index ? [h("br", null), line] : [line])));
+}
+
 export function errorText(err) {
   if (typeof err === "string") return err;
   return err?.message ?? String(err);

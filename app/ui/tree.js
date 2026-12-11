@@ -1,4 +1,4 @@
-import { h, finite } from "./shared.js";
+import { h, finite, choiceItem } from "./shared.js";
 import { loadTreeModel, loadTreeSheet } from "./tree-loader.js";
 import { createTreeRenderer } from "./tree-gl.js";
 import { ascendancyIdFor, attributeChoices, choiceName, classIndexFor, drawnAscendancy, nodeView } from "./tree-model.js";
@@ -106,7 +106,7 @@ export function createTreeController({ call, applySnapshot, toast }) {
     for (const base of model.nodes) {
       if (base.hidden || base.kind === "classStart" || (base.ascendancy && base.ascendancy !== shown)) continue;
       const node = nodeView(model, base.index, ascendancy);
-      if (node.name.toLowerCase().includes(q) || node.stats.some((line) => line.toLowerCase().includes(q))) searchMatches.add(node.skill);
+      if (node.name.toLowerCase().includes(q) || node.stats.some((line) => line.toLowerCase().includes(q)) || node.choices.some((lines) => lines.some((line) => line.toLowerCase().includes(q)))) searchMatches.add(node.skill);
     }
   }
 
@@ -242,14 +242,20 @@ export function createTreeController({ call, applySnapshot, toast }) {
     }
     badges.push(h("span", { class: "sd-badge", dataset: { tone: allocated ? "success" : "neutral" } }, allocated ? "Allocated" : "Not allocated"));
 
-    const stats = node.stats.length
-      ? h("ul", { class: "tr-stats" }, node.stats.map((line) => h("li", null, line)))
-      : h("p", { class: "pw-empty" }, "Travel or class start node.");
+    const stats = node.stats.length || !node.choices.length
+      ? [node.stats.length
+        ? h("ul", { class: "tr-stats" }, node.stats.map((line) => h("li", null, line)))
+        : h("p", { class: "pw-empty" }, "Travel or class start node.")]
+      : [];
+    const choices = node.choices.length
+      ? [h("b", { class: "tr-choices-head" }, "Choose one"), h("ul", { class: "tr-stats" }, node.choices.map(choiceItem))]
+      : [];
 
     box.replaceChildren(
       h("div", { class: "tr-insp-head" }, h("b", null, nodeName(node) || "Passive node")),
       h("div", { class: "tr-badges" }, ...badges),
-      stats,
+      ...stats,
+      ...choices,
       h("div", { class: "sd-actions" },
         h("button", {
           class: allocated ? "sd-btn" : "sd-btn sd-btn-primary",
@@ -438,6 +444,7 @@ export function createTreeController({ call, applySnapshot, toast }) {
           h("b", null, nodeName(node) || `Node #${node.skill}`),
           h("span", { class: "tr-tip-sub" }, sub),
           ...node.stats.slice(0, 3).map((line) => h("span", { class: "tr-tip-stat" }, line)),
+          node.choices.length ? h("span", { class: "tr-tip-stat" }, `Choose one of ${node.choices.length}`) : null,
         );
         tip.hidden = false;
       } else {

@@ -1,6 +1,6 @@
 import { init, openDialog, closeDialog, place, toast } from "./signal/signal.js";
 import {
-  WIDGETS, PRESETS, h, icon, errorText, tauriInvoke, tauriListen, num, finite, compact, duration,
+  WIDGETS, PRESETS, h, icon, choiceItem, errorText, tauriInvoke, tauriListen, num, finite, compact, duration,
   indexGame, partForRun, stepLists, primaryVendorRegex, filterAdvice, applyPreset, applyOverlayStyle, withWidget, createWidgetNode, fillWidget, placeWidgetNode, attachDrag,
 } from "./shared.js";
 import { initTitlebar } from "./titlebar.js";
@@ -243,9 +243,13 @@ function showHoverTip(spec, anchor) {
       if (step.kind === "passive") {
         const node = finite(step.passiveGraphId) ? treeCtrl.getNode(step.passiveGraphId) : null;
         const stats = node?.stats ?? [];
+        const choices = node?.choices ?? [];
         if (stats.length) {
           kids.push(h("ul", { class: "jx-hovertip-list" }, stats.slice(0, 5).map((line) => h("li", null, line))));
-        } else {
+        }
+        if (choices.length) {
+          kids.push(h("p", { class: "jx-hovertip-foot" }, `Choose one of ${choices.length}`));
+        } else if (!stats.length) {
           kids.push(h("p", { class: "jx-hovertip-foot" }, "Build passive node"));
         }
         kids.push(h("p", { class: "jx-hovertip-foot" }, "Click for details or Show on Tree"));
@@ -318,6 +322,7 @@ function fillDetail() {
   const mods = (step.mods ?? []).map((mod) => h("li", null, mod));
   const passiveNode = step.kind === "passive" && finite(step.passiveGraphId) ? treeCtrl.getNode(step.passiveGraphId) : null;
   const passiveStats = (passiveNode?.stats ?? []).map((line) => h("li", null, line));
+  const passiveChoices = (passiveNode?.choices ?? []).map(choiceItem);
   const treeBtn = step.kind === "passive" && finite(step.passiveGraphId)
     ? h("button", {
         class: "sd-btn sd-btn-ghost sd-btn-sm",
@@ -333,6 +338,7 @@ function fillDetail() {
     h("h3", null, step.title),
     h("p", null, [step.label, `level ${step.level}`, step.sub].filter(Boolean).join(" · ")),
     passiveStats.length ? h("ul", null, h("li", { class: "jx-detail-head" }, "Passive stats"), passiveStats) : null,
+    passiveChoices.length ? h("ul", null, h("li", { class: "jx-detail-head" }, "Choose one"), passiveChoices) : null,
     supports.length ? h("ul", null, h("li", { class: "jx-detail-head" }, "Linked support gems"), supports) : null,
     mods.length ? h("ul", null, h("li", { class: "jx-detail-head" }, "Wanted mods"), mods) : null,
     treeBtn,

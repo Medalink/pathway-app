@@ -104,6 +104,19 @@ function classArt(frames, className, position) {
   return frames.get(`class${className}:Class${position}`) ?? null;
 }
 
+function treeLinks(data) {
+  if (Array.isArray(data.edges)) return data.edges;
+  const links = [];
+  for (const [from, raw] of Object.entries(data.nodes ?? {})) {
+    const arcs = new Map((raw.connections ?? []).map((link) => [String(link.to), link]));
+    for (const to of raw.out ?? []) {
+      const arc = arcs.get(String(to));
+      links.push({ from, to, orbitX: arc?.orbitX, orbitY: arc?.orbitY });
+    }
+  }
+  return links;
+}
+
 export function buildTreeModel(data, atlas) {
   const { frames, sheets, line, disabled } = atlasIndex(atlas);
 
@@ -121,6 +134,7 @@ export function buildTreeModel(data, atlas) {
       key: raw.id ?? null,
       name: raw.name || "",
       stats: raw.stats ?? [],
+      choices: (raw.variantEffects ?? []).map((effect) => effect.stats ?? []).filter((lines) => lines.length),
       flavour: raw.flavourText ?? null,
       kind,
       x: raw.x,
@@ -148,7 +162,7 @@ export function buildTreeModel(data, atlas) {
   const lineWidth = line?.widthWorld ?? 43;
   const edges = [];
   const linked = new Set();
-  for (const raw of data.edges ?? []) {
+  for (const raw of treeLinks(data)) {
     const ia = bySkill.get(Number(raw.from));
     const ib = bySkill.get(Number(raw.to));
     if (ia === undefined || ib === undefined || ia === ib) continue;

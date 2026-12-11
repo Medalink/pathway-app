@@ -922,6 +922,7 @@ html[data-surface="overlay"], html[data-surface="overlay"] body { background: tr
 .tr-insp-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .tr-insp-head b { font-size: var(--text-base); color: var(--sd-fg); }
 .tr-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 4px 8px; }
+.tr-choices-head { display: block; margin-block-end: 4px; font-size: var(--text-sm); font-weight: var(--font-weight-semibold); color: var(--sd-fg-muted); }
 .tr-stats { margin: 0 0 10px; padding-inline-start: 18px; display: grid; gap: 4px; font-size: var(--text-sm); color: var(--sd-fg); }
 .tr-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; max-block-size: 16rem; overflow: hidden auto; scrollbar-width: thin; }
 .tr-node-btn {
