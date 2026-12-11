@@ -7,6 +7,7 @@ import { parseArgs } from "node:util";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import zlib from "node:zlib";
 import { EXIT_WINDOW_ON_ACTIVE_DESKTOP, js, launch, noteSlowWait } from "./cdp.mjs";
+import { devhostSmoke } from "./devhost.mjs";
 import { CHARACTER, CLASS, BUILD_NAME, POB_NAME, CHAT_MARKERS, SERVER_IP, NOTICE, AREAS, SCENES, MINUTE, stamp, logWriter, areaLines, clientLog, appendedLog, buildPlannerJson, pobXml, writeFixture, cleanEnv } from "./fixture.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "..");
@@ -537,6 +538,11 @@ async function cliLane(ctx) {
 
     const invalid = runCli(cli, ["import-build", "--out", importOut], "not-a-valid-code");
     expectEqual("invalid code exits 1", invalid.code, 1);
+  });
+
+  await check("cli: the browser dev host serves the whole UI against `wayofexile ipc`, follows Client.txt live, and knows every app command", async () => {
+    const timing = await devhostSmoke({ cli });
+    process.stdout.write(`     dev host ready in ${timing.readyMs} ms, live level-up seen at ${timing.totalMs} ms\n`);
   });
 
   await check("cli: filter inspects local + OnlineFilters and writes level-synced override without editing user filters", () => {

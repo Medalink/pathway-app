@@ -3,6 +3,8 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+mod ipc;
+
 use wayofexile_core::model::SettingsPatch;
 use wayofexile_core::{Error, Workspace};
 
@@ -13,7 +15,9 @@ const USAGE: &str = "usage:
   wayofexile import-build --out <dir> [--file <path>] [--name <name>] [--profile <name|index>]   (stdin or --file)
   wayofexile parse-item --out <dir>   (item text on stdin)
   wayofexile filter --out <dir> [--write] [--include-base]
-  wayofexile export-vetting --out <dir>";
+  wayofexile export-vetting --out <dir>
+  wayofexile ipc --out <dir>   (JSON lines on stdin/stdout for the browser dev host)
+  wayofexile ipc --list";
 
 enum CliError {
     Usage(String),
@@ -85,6 +89,7 @@ fn run(args: &[String]) -> CliResult {
         "parse-item" => parse_item(rest),
         "filter" => filter_cmd(rest),
         "export-vetting" => export_vetting(rest),
+        "ipc" => ipc::run(rest),
         other => Err(CliError::Usage(format!("unknown command {other}"))),
     }
 }

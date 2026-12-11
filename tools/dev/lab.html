@@ -23,6 +23,7 @@
     #stage::before { content: ""; position: absolute; inset: 0; background: rgb(0 0 0 / var(--dim, 0.35)); }
     #stage iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: transparent; }
     #status { color: var(--muted); }
+    aside a { color: var(--accent); }
     .widget-row { display: grid; gap: 2px; }
     .widget-row label + label { padding-inline-start: 22px; color: var(--muted); }
     #shot-drop { display: grid; gap: 6px; }
@@ -32,18 +33,21 @@
 <body>
   <aside>
     <div class="group">
-      <h2>Game moment</h2>
-      <button type="button" data-scene="farmlands">Ogham Farmlands, level 12</button>
-      <button type="button" data-scene="levelUp">Level up to 13</button>
-      <button type="button" data-scene="manor">Enter Ogham Manor (bonus)</button>
-      <button type="button" data-scene="town">Enter town (vendor)</button>
-      <button type="button" id="replay">Replay from level 12</button>
+      <h2>Game moment (writes Client.txt)</h2>
+      <button type="button" data-moment="farmlands">Enter Ogham Farmlands, level 12</button>
+      <button type="button" data-moment="levelUp">Level up</button>
+      <button type="button" data-moment="passive">Allocate two passives</button>
+      <button type="button" data-moment="manor">Enter Ogham Manor (bonus)</button>
+      <button type="button" data-moment="town">Enter town (vendor)</button>
+      <button type="button" data-moment="focusLost">Game loses focus</button>
+      <button type="button" data-moment="focusGained">Game gains focus</button>
+      <button type="button" data-moment="restart">Start over at level 11</button>
     </div>
     <div class="group">
-      <h2>Toasts</h2>
-      <button type="button" data-grade="Upgrade">Item: Upgrade</button>
-      <button type="button" data-grade="Sidegrade">Item: Sidegrade</button>
-      <button type="button" data-grade="Low match">Item: Low match</button>
+      <h2>Item grade (Ctrl+C)</h2>
+      <button type="button" data-moment="gradeUpgrade">Item: Upgrade</button>
+      <button type="button" data-moment="gradeSidegrade">Item: Sidegrade</button>
+      <button type="button" data-moment="gradeLow">Item: Low match</button>
       <button type="button" id="hotkey">Hotkey toast</button>
     </div>
     <div class="group">
@@ -73,10 +77,11 @@
       </div>
     </div>
     <p id="status"></p>
+    <a href="/" target="_blank">Main window</a>
   </aside>
   <main>
     <div id="stage"><iframe id="overlay" title="Overlay"></iframe></div>
   </main>
-  <script type="module" src="/lab/lab.js"></script>
+  <script type="module" src="/__dev/lab.js"></script>
 </body>
 </html>

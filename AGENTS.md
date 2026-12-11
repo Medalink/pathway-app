@@ -5,12 +5,12 @@ The desktop companion and CLI for Path of Exile 2 (`wayofexile.com`). This repos
 ## Layout
 
 - `crates/wayofexile-core`: log parser, non-locking `Client.txt` tailer, Build Planner (`.build`) and Path of Building 2 (`.xml`) loaders, `Ctrl+C` item grader, local event journal, website sync config contract, and embedded metadata (`data/poe2_data.json`).
-- `crates/wayofexile`: headless `wayofexile` CLI (`version`, `scan`, `status`, `parse-item`, `export-vetting`).
+- `crates/wayofexile`: headless `wayofexile` CLI (`version`, `scan`, `status`, `parse-item`, `export-vetting`, `ipc`).
 - `app/`: Tauri 2 Windows desktop app (`wayofexile-app.exe`), `fleet-updater`, Win32 file watcher, transparent click-through overlay window, and clipboard item grader.
 - `app/ui/`: static Signal Design frontend (`signal-design` MIT dist + `app.css`, `app.js`, `overlay.html`, `overlay.js`).
 - `e2e/`: end-to-end checks driving the real `wayofexile` CLI and, on Windows, the real `wayofexile-app.exe` on a hidden desktop (`e2e/hidden-desktop.ps1`), plus `e2e/art-drift.mjs` for live GGG schema drift checks.
 - `docs/spec/ipc.md`: IPC command and event contract shared by Rust and the UI.
-- `tools/overlay-lab/`: browser lab for designing the overlay (`node tools/overlay-lab/serve.mjs`, then open `http://127.0.0.1:5178/`). Pass `--backdrop <screenshot>` to design over your own game screenshot. It serves `app/ui/` unchanged, stands in for Tauri with snapshots the built CLI makes from the e2e fixture (`e2e/fixture.mjs`), replays level-up, campaign bonus, town and toast moments, and reloads on every `app/ui` edit.
+- `tools/dev/`: browser dev host for the whole UI (`cargo build -p wayofexile`, then `node tools/dev/serve.mjs`; `http://127.0.0.1:5178/` is the main window, `/overlay` the overlay lab, `--backdrop <screenshot>` designs over your own game screenshot). It serves `app/ui/` unchanged and stands in for Tauri with `wayofexile ipc` running the real core on the e2e fixture (`e2e/fixture.mjs`); game moments append real `Client.txt` lines, CSS edits swap live and other `app/ui` edits reload. `node tools/dev/commands-check.mjs` fails when `app/src/main.rs` registers a command the dev host lacks (add it to `crates/wayofexile/src/ipc.rs`).
 
 ## Rules
 
