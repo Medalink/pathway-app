@@ -913,6 +913,23 @@ pub struct DiscoveredPaths {
     pub pob_dir: Option<PathBuf>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GemGuide {
+    pub from: u8,
+    pub to: u8,
+    pub skills: Vec<BuildStep>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GemProgression {
+    pub from: u8,
+    pub to: u8,
+    pub previous: Option<GemGuide>,
+    pub next: Option<GemGuide>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSnapshot {
@@ -921,6 +938,8 @@ pub struct AppSnapshot {
     pub run: RunState,
     pub builds: Vec<BuildSummary>,
     pub active_build: Option<ActiveBuild>,
+    #[serde(default)]
+    pub gem_progression: Option<GemProgression>,
     pub progress: ProgressState,
     pub overlay: OverlayConfig,
     pub last_graded_item: Option<ItemGrade>,

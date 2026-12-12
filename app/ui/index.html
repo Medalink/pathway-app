@@ -6,6 +6,7 @@
   <title>Way of Exile</title>
   <link rel="stylesheet" href="signal/signal.css">
   <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="journey.css">
 </head>
 <body data-view="journey">
 <a class="sd-skip" href="#main">Skip to content</a>
@@ -90,7 +91,17 @@
   <main class="jx-main" id="main" tabindex="-1">
     <h1 class="sd-sr-only">Way of Exile companion for Path of Exile 2</h1>
 
-    <section class="jx-page" data-page="journey" id="journey" aria-label="Journey">
+    <section class="jx-journey" data-page="journey" id="journey" aria-label="Journey">
+      <header class="jx-guide-head" id="jx-guide-head" hidden>
+        <h2 id="jx-guide-title"></h2>
+        <span id="jx-gear-source"></span>
+        <div class="sd-btn-group" role="group" aria-label="Journey view">
+          <button class="sd-btn sd-btn-sm" id="jx-compact-btn" type="button" aria-controls="jx-compact">Compact</button>
+          <button class="sd-btn sd-btn-sm" id="jx-timeline-btn" type="button" aria-controls="jx-timeline">Timeline</button>
+        </div>
+      </header>
+      <div class="jx-compact" id="jx-compact" hidden></div>
+      <div class="jx-page" id="jx-timeline">
       <aside class="jx-stage" id="jx-stage" tabindex="0" aria-label="Where you are now">
         <img class="jx-poster" id="jx-poster" alt="" hidden>
         <section class="jx-char-gate" id="jx-char-gate" aria-labelledby="jx-char-gate-h" hidden>
@@ -258,6 +269,7 @@
         </div>
         <div class="jx-tape" id="jx-tape" tabindex="0" role="region" aria-label="Areas, skills, items, passives and time for each level, from level 1 to 100. Scroll sideways for history and what is next."></div>
         <button class="sd-btn jx-back" id="jx-back" type="button" hidden></button>
+      </div>
       </div>
     </section>
 

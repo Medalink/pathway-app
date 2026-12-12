@@ -5,6 +5,7 @@ import {
 } from "./shared.js";
 import { initTitlebar } from "./titlebar.js";
 import { initTelemetry } from "./telemetry.js";
+import { createGemJourney } from "./journey.js";
 import { createTreeController } from "./tree.js";
 import { loadTreeModel, treeSpriteUrl } from "./tree-loader.js";
 import { ascendancyIdFor } from "./tree-model.js";
@@ -69,6 +70,7 @@ let gearFormOpen = false;
 let lastGearUrl = "";
 
 const journey = $("journey");
+const gemJourney = createGemJourney(artTile, flushCenter);
 const treePage = $("tree");
 const tape = $("jx-tape");
 const detail = $("jx-detail");
@@ -1969,7 +1971,7 @@ function onState(next) {
     renderUpdater();
     return;
   }
-  const key = `${game.patch}|${(next.activeBuild?.steps ?? []).map((step) => step.id).join()}`;
+  const key = `${game.patch}|${next.activeBuild?.id}|${(next.activeBuild?.steps ?? []).map((step) => step.id).join()}`;
   if (key !== builtKey) {
     builtKey = key;
     buildRuler();
@@ -1977,6 +1979,7 @@ function onState(next) {
   }
   renderChrome();
   renderCharacters();
+  gemJourney.update(next, game);
   renderStage();
   updateRuler();
   const focus = focusTarget(next.run);
@@ -2162,6 +2165,7 @@ function bindChrome() {
   $("sb-dock-filter").addEventListener("click", () => {
     location.hash = "#journey";
     route();
+    gemJourney.showTimeline();
     const prep = $("jx-prep");
     if (prep) {
       prep.open = true;

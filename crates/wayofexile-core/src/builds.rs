@@ -11,11 +11,11 @@ use crate::error::{Error, Result};
 use crate::game_data::{GameData, Gem};
 use crate::import::{
     ImportedMaxrollBuild, extract_text_resources, format_maxroll_stat, maxroll_item_title,
-    maxroll_slot_label, suggest_vendor_regex,
+    maxroll_slot_label, parse_level_range_hint, suggest_vendor_regex, variant_family_key,
 };
 use crate::model::{
-    ActiveBuild, BuildFormat, BuildStep, BuildSummary, PassiveAttribute, ReplacedStep, RunState,
-    StepKind, SupportGemRef,
+    ActiveBuild, BuildFormat, BuildStep, BuildSummary, GemGuide, GemProgression, PassiveAttribute,
+    ReplacedStep, RunState, StepKind, SupportGemRef,
 };
 
 const MAX_WALK_DEPTH: u8 = 2;
@@ -236,6 +236,51 @@ impl BuildCatalog {
             .iter()
             .find(|(_, entry)| entry.summary.id == build_id)
             .map(|(path, _)| path.clone())
+    }
+
+    pub fn gem_progression(
+        &self,
+        active: &ActiveBuild,
+        builds: &[BuildSummary],
+    ) -> Option<GemProgression> {
+        let current = builds.iter().find(|build| build.id == active.id)?;
+        let (lo, hi) = parse_level_range_hint(&current.name)?;
+        let family = variant_family_key(&current.name, current.source_url.as_deref());
+        let mut guides = GemProgression {
+            from: lo,
+            to: hi,
+            previous: None,
+            next: None,
+        };
+        for candidate in builds {
+            let Some((from, to)) = parse_level_range_hint(&candidate.name) else {
+                continue;
+            };
+            let adjacent = if to.checked_add(1) == Some(lo) {
+                &mut guides.previous
+            } else if hi.checked_add(1) == Some(from) {
+                &mut guides.next
+            } else {
+                continue;
+            };
+            if adjacent.is_some()
+                || family.is_none()
+                || variant_family_key(&candidate.name, candidate.source_url.as_deref()) != family
+            {
+                continue;
+            }
+            if let Some(entry) = self.entries.values().find(|e| e.summary.id == candidate.id) {
+                let skills = entry
+                    .active
+                    .steps
+                    .iter()
+                    .filter(|s| s.kind == StepKind::Skill)
+                    .cloned()
+                    .collect();
+                *adjacent = Some(GemGuide { from, to, skills });
+            }
+        }
+        Some(guides)
     }
 }
 

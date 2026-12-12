@@ -1796,6 +1796,9 @@ fn split_level_range_span(lower: &str) -> Option<(usize, usize, u8, u8)> {
         } else {
             first
         }
+    } else if trimmed.starts_with('+') && first <= 100 {
+        end += tail.len() - trimmed.len() + 1;
+        100
     } else {
         first
     };

@@ -683,6 +683,12 @@ impl Workspace {
         for tree in &self.game.atlas {
             progress.atlas_counts.entry(tree.id.clone()).or_insert(0);
         }
+        let gem_progression = active_build.as_ref().and_then(|active| {
+            self.catalog
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .gem_progression(active, &builds)
+        });
         Ok(AppSnapshot {
             health,
             updater: UpdaterStatus::baseline(settings.track.as_deref()),
@@ -690,6 +696,7 @@ impl Workspace {
             run,
             builds,
             active_build,
+            gem_progression,
             progress,
             overlay: self.load_overlay()?,
             last_graded_item: store::read_json_opt(&self.paths.last_item())?,

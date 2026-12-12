@@ -1120,6 +1120,21 @@ async function appLane(ctx, lane) {
       noProblems("titlebar");
     });
 
+    await check("app: Compact previews the next gem level without changing the character or guide", async () => {
+      await app.until(`document.querySelector("#jx-compact").clientHeight > 0`, "Compact opens for a loaded build");
+      expectEqual("compact level", await app.evaluate(text(".jx-gem-level")), "11");
+      expectEqual("gear source", await app.evaluate(text("#jx-gear-source")), "Equipped gems unknown");
+      await app.evaluate(click(".jx-gem-card:last-child"));
+      expectEqual("next skill", await app.evaluate(text(".jx-gem-left b")), "Earthquake");
+      await app.evaluate(click(".jx-gem-row summary"));
+      expectTrue("support details open", await app.evaluate(`document.querySelector(".jx-gem-compare").clientHeight > 0`));
+      await app.evaluate(click(".jx-gem-card:first-child"));
+      expectEqual("current skill", await app.evaluate(text(".jx-gem-left b")), "Ice Nova");
+      await shot("journey-compact");
+      await app.evaluate(click("#jx-timeline-btn"));
+      await app.until(`document.querySelector("#jx-tape").clientWidth > 0`, "Timeline opens the full ruler");
+    });
+
     await check("app: Journey shows level 11, Freythorn, XP per hour and the five lanes", async () => {
       await app.until(`${text("#jx-level")} === "11"`, "the level numeral reads 11");
       await app.until(`${text("#jx-zone")} === "Freythorn"`, "the zone reads Freythorn");
@@ -1714,9 +1729,30 @@ async function capturePassive(overlay, shots, name) {
   await overlay.screenshot(path.join(shots, name));
 }
 
+function writeGemGuides(docs) {
+  const skill = (name, ...supports) => ({
+    id: `Metadata/Items/Gems/SkillGem${name}`,
+    support_skills: supports.map((support) => ({ id: `Metadata/Items/Gems/SupportGem${support}` })),
+  });
+  const guide = (range, skills) => fs.writeFileSync(path.join(docs, "BuildPlanner", `Traps-${range}.build`),
+    JSON.stringify({ name: `lvl ${range} - Shadow leveling guide`, skills }));
+  const unchanged = skill("FrostBomb", "StripAway");
+  guide("15-30", [
+    skill("ShrapnelTrap", "Brutality", "Rearm"), skill("FreezingTrap", "IceBite", "PrimalArmament", "MagnifiedEffectTwo"),
+    skill("Shroud", "MartialTempoTwo"), skill("FreezingMark", "Persistence"), skill("ElementalWeakness", "Persistence"), unchanged,
+  ]);
+  guide("31-51", [
+    skill("ShrapnelTrap", "BrutalityTwo", "Rearm", "ConcentratedEffect"), skill("FreezingTrap", "IceBiteTwo", "PrimalArmamentTwo", "DeepFreeze"),
+    skill("Shroud", "Conceal"), skill("FreezingMark", "Persistence", "EternalMark"), skill("ElementalWeakness", "HeightenedCurse", "Inspiration"),
+    skill("ScrapCollector", "DissipateTwo"), { ...skill("Detonate"), level_interval: [31, 100] }, unchanged,
+  ]);
+  guide("52+", [skill("ClusterTrap", "BrutalityTwo"), unchanged]);
+}
+
 async function catchUpAppLane(ctx) {
   const root = path.join(ctx.root, "app-act2");
   const fx = writeFixture(root, actTwoCatchUpLog);
+  writeGemGuides(fx.docs);
   const home = path.join(root, "home");
   fs.mkdirSync(home, { recursive: true });
   fs.writeFileSync(path.join(home, "settings.json"), JSON.stringify({ gameDir: fx.game, docsDir: fx.docs, pobDir: fx.pob, watch: true, track: "beta" }));
@@ -1782,6 +1818,43 @@ async function catchUpAppLane(ctx) {
       }
       await app.evaluate(click("#ov-visible"));
       await waitFile(() => readJson(path.join(home, "overlay.json")).visible === false, "overlay.json records the Act 2 overlay hidden");
+    });
+
+    await check("app: Compact compares adjacent guides and respects gem level requirements", async () => {
+      const advance = async (level) => {
+        const log = logWriter();
+        if (level === 30) log.at(Date.now() + 9000, "[BuildPlanner] Successfully loaded build 'Traps-15-30.build'");
+        log.at(Date.now() + level * 1000, `: ActTwoExile (Sorceress) is now level ${level}`);
+        fs.appendFileSync(fx.clientTxt, log.text());
+        await app.until(`${text(".jx-gem-level")} === "${level}"`, `Compact reaches level ${level}`);
+      };
+      await advance(30);
+      expectEqual("preview leaves current guide selected", await app.evaluate(text("#build-btn-name")), "lvl 15-30 - Shadow leveling guide");
+      expectEqual("preview shows the next guide", await app.evaluate(text(".jx-gem-bar strong")), "31–51 guide");
+      expectEqual("preview shows only the six changes available at 31", await app.evaluate(count(".jx-gem-row")), 6);
+      await advance(31);
+      expectEqual("six changes before Detonate", await app.evaluate(count(".jx-gem-row")), 6);
+      expectEqual("gem requirement delays Detonate", await app.evaluate(text(".jx-gem-card:last-child small")), "Detonate");
+      expectEqual("next gem level", await app.evaluate(text(".jx-gem-card:last-child .jx-gem-level")), "32");
+      await advance(32);
+      expectEqual("Detonate first at 32", await app.evaluate(text(".jx-gem-left b")), "Detonate");
+      expectEqual("seven guide changes", await app.evaluate(count(".jx-gem-row")), 7);
+      expectEqual("later gem requirement", await app.evaluate(text(".jx-gem-card:last-child small")), "Cluster Trap at 53");
+      await app.until(`document.querySelectorAll(".jx-gem-row img.jx-gem-main").length === 7`, "skill art resolves");
+      expectTrue("skill and action occupy one row", await app.evaluate(`[...document.querySelectorAll(".jx-gem-row summary")].every(row => {
+        const left = row.querySelector(".jx-gem-left").getBoundingClientRect();
+        const right = row.querySelector(".jx-gem-right").getBoundingClientRect();
+        return left.right < right.left && left.bottom > right.top && right.bottom > left.top;
+      })`));
+      await shot("compact-guide");
+      await app.evaluate(click(".jx-gem-bar button:last-child"));
+      expectEqual("All includes the unchanged skill", await app.evaluate(count(".jx-gem-row")), 8);
+      await app.evaluate(click(".jx-gem-row:nth-child(2) summary"));
+      expectEqual("before and after supports", await app.evaluate(`[...document.querySelectorAll(".jx-gem-row[open] .jx-gem-support")].map(g => g.textContent)`),
+        ["Brutality I", "Rearm I", "Brutality II", "Rearm I", "Concentrated Area"]);
+      await shot("compact-comparison");
+      await advance(53);
+      expectEqual("open-ended guide selected after its first level", await app.evaluate(text("#build-btn-name")), "lvl 52+ - Shadow leveling guide");
       expectEqual("catch-up app problems", app.problems, []);
       expectTrue("no window leak on active desktop", app.exitCode() !== EXIT_WINDOW_ON_ACTIVE_DESKTOP);
       const pid = app.pid;

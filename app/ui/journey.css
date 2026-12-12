@@ -1,0 +1,112 @@
+.jx-journey { display: flex; flex-direction: column; min-block-size: 0; min-inline-size: 0; }
+.jx-journey [hidden], .jx-journey[hidden] { display: none; }
+.jx-journey > .jx-page, .jx-compact { flex: 1; min-block-size: 0; }
+.jx-compact { overflow: auto; background: var(--sd-tone-0); }
+.jx-guide-head, .jx-gem-bar {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  min-block-size: 54px;
+  padding: 7px 20px;
+  border-block-end: 1px solid var(--sd-line);
+  background: var(--sd-tone-1);
+}
+.jx-guide-head h2 {
+  min-inline-size: 0;
+  margin: 0 auto 0 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 20px;
+}
+#jx-gear-source { color: var(--sd-fg-muted); font-size: 14px; }
+.jx-guide-head .sd-btn-group, .jx-gem-bar .sd-btn-group { flex: none; }
+.jx-guide-head .sd-btn, .jx-gem-bar .sd-btn { font-size: 14px; }
+.jx-journey .sd-btn-group .sd-btn[aria-pressed="true"] {
+  background: var(--sd-tone-3);
+  color: var(--sd-accent);
+  box-shadow: inset 0 -2px var(--sd-accent);
+}
+.jx-gem-bar { justify-content: space-between; min-block-size: 48px; font-size: 17px; }
+.jx-gem-cards, .jx-gem-row summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 42px minmax(0, 1fr);
+  align-items: center;
+  border-block-end: 1px solid var(--sd-line);
+}
+.jx-gem-cards { background: var(--sd-tone-2); align-items: stretch; }
+.jx-gem-card {
+  display: flex;
+  align-items: center;
+  position: relative;
+  isolation: isolate;
+  gap: clamp(14px, 2vw, 32px);
+  min-block-size: 104px;
+  padding: 10px 22px;
+  border: 0;
+  text-align: start;
+  font: inherit;
+  color: var(--sd-fg);
+  background: transparent;
+  overflow-wrap: anywhere;
+}
+button.jx-gem-card:enabled, .jx-gem-row summary { cursor: pointer; }
+.jx-gem-row:is(:hover, [open]) { background: var(--sd-tone-2); }
+button.jx-gem-card:enabled:hover { background: var(--sd-tone-3); }
+.jx-gem-card[aria-pressed="true"] { box-shadow: inset 3px 0 var(--sd-accent); }
+.jx-gem-card:focus-visible, .jx-gem-row summary:focus-visible { outline: 2px solid var(--sd-accent); outline-offset: -2px; }
+.jx-gem-card b { font-size: 24px; }
+.jx-gem-card small, .jx-gem-row small {
+  display: block;
+  margin-block-start: 3px;
+  color: var(--sd-fg-muted);
+  font-weight: 400;
+  font-size: 16px;
+  text-wrap: balance;
+}
+.jx-gem-level { flex: none; font: 600 64px/1 var(--sd-font-mono); letter-spacing: -.06em; }
+.jx-gem-card:first-child .jx-gem-level, .jx-gem-arrow { color: var(--sd-accent); }
+.jx-gem-arrow { place-self: center; font: 400 26px/1 var(--sd-font-mono); }
+.jx-gem-cards .jx-gem-arrow { font-size: 34px; }
+.jx-gem-scene {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: -1;
+  width: 52%;
+  height: 100%;
+  object-fit: cover;
+  mask-image: linear-gradient(90deg, transparent, black 85%);
+  filter: brightness(.7) saturate(.85);
+}
+.jx-gem-main, .jx-gem-link { flex: none; object-fit: contain; inline-size: 52px; block-size: 52px; }
+.jx-gem-card .jx-gem-main { margin-inline-start: auto; inline-size: 62px; block-size: 62px; }
+.jx-gem-row summary { min-block-size: 72px; gap: 0; padding: 8px 20px; list-style: none; }
+.jx-gem-row summary::before { display: none; }
+.jx-gem-left, .jx-gem-right { display: flex; align-items: center; gap: 16px; font-size: 18px; overflow-wrap: anywhere; }
+.jx-gem-right { justify-content: space-between; padding-inline-start: 22px; font-weight: 600; text-wrap: balance; }
+.jx-gem-right[data-tone="new"] { color: var(--sd-success); }
+.jx-gem-right[data-tone="same"] { color: var(--sd-fg-muted); }
+.jx-gem-icons { display: flex; flex-wrap: wrap; flex: none; max-inline-size: 40%; justify-content: end; }
+.jx-gem-link { inline-size: 42px; block-size: 42px; }
+.jx-gem-icons .jx-gem-link + .jx-gem-link { margin-inline-start: -5px; }
+.jx-gem-compare {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 42px;
+  padding: 16px 22px;
+  background: var(--sd-tone-1);
+  border-block-end: 1px solid var(--sd-line);
+  font-size: 16px;
+}
+.jx-gem-compare b { display: block; color: var(--sd-fg-muted); margin-block-end: 8px; }
+.jx-gem-support { display: flex; gap: 10px; align-items: center; }
+.jx-gem-support .jx-gem-link { inline-size: 36px; block-size: 36px; }
+@media (max-width: 850px) {
+  .jx-guide-head { flex-wrap: wrap; gap: 8px; }
+  .jx-guide-head h2 { flex: 1; }
+  .jx-gem-card { padding-inline: 12px; }
+  .jx-gem-card .jx-gem-main { inline-size: 44px; block-size: 44px; }
+  .jx-gem-right { padding-inline-start: 0; }
+  .jx-gem-icons { display: none; }
+}
