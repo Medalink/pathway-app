@@ -1,6 +1,6 @@
 import { init, openDialog, closeDialog, place, toast } from "./signal/signal.js";
 import {
-  WIDGETS, PRESETS, gemCount, h, icon, choiceItem, errorText, tauriInvoke, tauriListen, num, finite, compact, duration,
+  WIDGETS, PRESETS, GEM_ROW_LIMIT, gemCount, h, icon, choiceItem, errorText, tauriInvoke, tauriListen, num, finite, compact, duration,
   indexGame, partForRun, stepLists, primaryVendorRegex, filterAdvice, applyPreset, applyOverlayStyle, withWidget, ignoresClicks, bundledArtUrl, createWidgetNode, fillWidget, placeWidgetNode, attachDrag,
 } from "./shared.js";
 import { initTitlebar } from "./titlebar.js";
@@ -1339,6 +1339,7 @@ function buildOverlayView() {
     setText($("ov-font-scale-out"), `${fontScale}%`);
     scheduleOverlaySave({ fontScale });
   });
+  $("ov-gem-count").max = String(GEM_ROW_LIMIT);
   $("ov-gem-count").addEventListener("input", (event) => {
     const upcomingGemCount = gemCount({ upcomingGemCount: event.target.value });
     setText($("ov-gem-count-out"), String(upcomingGemCount));

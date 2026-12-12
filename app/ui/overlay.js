@@ -107,7 +107,8 @@ function trackCursor(point) {
   cursor = point;
   const widget = point && cfg && !cfg.editMode && effectiveVisible() ? clickableWidgetAt(point) : null;
   const target = widget ? tipTargetIn(widget, point) : null;
-  setCursorCapture(Boolean(target));
+  const more = widget?.querySelector(".pw-gem-more");
+  setCursorCapture(Boolean(target || (more && holds(more.getBoundingClientRect(), point))));
   showTip(target);
 }
 

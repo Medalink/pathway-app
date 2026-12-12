@@ -122,20 +122,12 @@ export function stepLists(snap) {
   return { steps, ticked, stateOf, due, upcoming, done };
 }
 
-const GEM_COUNT_RANGE = { min: 1, max: 10, fallback: 4 };
+export const GEM_ROW_LIMIT = 4;
 
 export function gemCount(cfg) {
   const value = Number(cfg?.upcomingGemCount);
-  if (!Number.isFinite(value)) return GEM_COUNT_RANGE.fallback;
-  return Math.max(GEM_COUNT_RANGE.min, Math.min(GEM_COUNT_RANGE.max, Math.round(value)));
-}
-
-export function gemSteps(snap) {
-  const { stateOf } = stepLists(snap);
-  return (snap?.activeBuild?.steps ?? [])
-    .filter((step) => step.kind === "skill" && stateOf(step) !== "done")
-    .map((step) => ({ step, due: stateOf(step) === "due" }))
-    .sort((a, b) => a.step.level - b.step.level);
+  if (!Number.isFinite(value)) return GEM_ROW_LIMIT;
+  return Math.max(1, Math.min(GEM_ROW_LIMIT, Math.round(value)));
 }
 
 export function supportNames(step) {
@@ -375,34 +367,66 @@ function freshAge(snap, step) {
 }
 
 function stepTile(step, due, age) {
-  const main = tipped(socket(step, "pw-socket"), () => stepTip(step));
-  return h("li", { class: "pw-step", "aria-label": step.title, dataset: { due: String(due), kind: step.kind, ...(age == null ? {} : { fresh: "" }) }, style: age == null ? null : { "--fresh-age": age } },
+  const tile = h("li", { class: "pw-step", "aria-label": step.title, dataset: { due: String(due), kind: step.kind, ...(age == null ? {} : { fresh: "" }) }, style: age == null ? null : { "--fresh-age": age } });
+  const main = socket(step, "pw-socket");
+  if (step.kind === "skill") {
+    tile.append(tipped(h("span", { class: "pw-gem-name" }, main, step.title), () => stepTip(step)));
+    if (step.supports?.length) tile.append(h("span", { class: "pw-step-supports" }, ...step.supports.map((support) =>
+      tipped(h("span", { class: "pw-support" }, artIcon(support.artKey, "pw-socket-art")), () => supportTip(support, step)))));
+    return tile;
+  }
+  tipped(main, () => stepTip(step));
+  tile.append(
     h("span", { class: "pw-step-chip", dataset: { due: String(due) } }, due ? "" : String(step.level)),
-    step.replaces ? h("span", { class: "pw-step-swap" }, tipped(socket(step.replaces, "pw-socket pw-socket-old"), () => replacedTip(step)), h("span", { class: "pw-step-arrow" }), main) : main,
-
-    step.supports?.length ? h("span", { class: "pw-step-supports" }, ...step.supports.map((support) => tipped(h("span", { class: "pw-support" }, artIcon(support.artKey, "pw-socket-art")), () => supportTip(support, step)))) : null);
+    step.replaces ? h("span", { class: "pw-step-swap" }, tipped(socket(step.replaces, "pw-socket pw-socket-old"), () => replacedTip(step)), h("span", { class: "pw-step-arrow" }), main) : main);
+  return tile;
 }
 
-const STRIP_DUE_MAX = 6;
+const GEAR_DUE_MAX = 6;
 const GEAR_UPCOMING_MAX = 4;
 
-function stepRows(snap, kind, upcomingMax, emptyText) {
+function gearContent(snap) {
   const { due, upcoming } = stepLists(snap);
   const swappedOut = new Set(due.filter((step) => step.replaces).map((step) => step.replaces.title));
-  const now = due.filter((step) => step.kind === kind && !swappedOut.has(step.title)).sort((a, b) => a.level - b.level);
-  const shownNow = now.slice(0, STRIP_DUE_MAX);
-  const next = upcoming.filter((step) => step.kind === kind).slice(0, upcomingMax);
-  if (!shownNow.length && !next.length) return snap?.activeBuild ? [] : [row(emptyText)];
+  const now = due.filter((step) => step.kind === "item" && !swappedOut.has(step.title)).sort((a, b) => a.level - b.level);
+  const shownNow = now.slice(0, GEAR_DUE_MAX);
+  const next = upcoming.filter((step) => step.kind === "item").slice(0, GEAR_UPCOMING_MAX);
+  if (!shownNow.length && !next.length) return snap?.activeBuild ? [] : [row("Select a build to see its gear")];
   return [
-    h("ul", { class: "pw-strip", dataset: { kind } },
+    h("ul", { class: "pw-strip", dataset: { kind: "item" } },
       ...shownNow.map((step) => stepTile(step, true, freshAge(snap, step))),
       now.length > shownNow.length ? h("li", { class: "pw-step-more" }, `+${now.length - shownNow.length}`) : null,
       ...next.map((step) => stepTile(step, false, null))),
   ];
 }
 
-const gemsContent = (snap) => stepRows(snap, "skill", gemCount(snap?.overlay), "Select a build to see its gems");
-const gearContent = (snap) => stepRows(snap, "item", GEAR_UPCOMING_MAX, "Select a build to see its gear");
+let expandedGems = null;
+
+function gemsContent(snap) {
+  const { due, upcoming } = stepLists(snap);
+  const fresh = due.filter((step) => step.kind === "skill" && snap.fresh?.ids.has(step.id));
+  const skills = fresh.length ? fresh : upcoming.filter((step) => step.kind === "skill");
+  const level = skills[0]?.level;
+  const key = JSON.stringify([snap?.activeBuild?.id, snap?.run?.characterName, level]);
+  if (expandedGems !== key) expandedGems = null;
+  if (!skills.length) return snap?.activeBuild ? [] : [row("Select a build to see its gems")];
+
+  const gems = skills.filter((step) => step.level === level);
+  const limit = gemCount(snap.overlay);
+  const list = h("ul", { class: "pw-strip", dataset: { kind: "skill" } });
+  const toggle = h("button", { type: "button", class: "pw-gem-more" });
+  function show(expanded) {
+    expandedGems = expanded ? key : null;
+    toggle.setAttribute("aria-expanded", String(expanded));
+    toggle.textContent = expanded ? "Show less" : `+${gems.length - limit} more`;
+    list.replaceChildren(...gems.slice(0, expanded ? gems.length : limit).map((step) =>
+      stepTile(step, Boolean(fresh.length), freshAge(snap, step))));
+  }
+  toggle.addEventListener("click", () => show(expandedGems !== key));
+  show(gems.length > limit && expandedGems === key);
+  return [h("div", { class: "pw-gem-tip" },
+    tipHead("gem", `Gems · Level ${level}`), list, gems.length > limit ? toggle : null)];
+}
 
 const RARITY_HEADER = { Normal: "normal", Magic: "magic", Rare: "rare", Unique: "unique" };
 
@@ -516,7 +540,7 @@ export function attachDrag(container, { canDrag, reference, snapOn, onCommit }) 
 
   container.addEventListener("pointerdown", (event) => {
     const node = event.target.closest?.(".pw-widget");
-    if (!node || !canDrag() || event.button !== 0) return;
+    if (!node || !canDrag() || event.button !== 0 || event.target.closest(".pw-gem-more")) return;
     event.preventDefault();
     const box = container.getBoundingClientRect();
     const rect = node.getBoundingClientRect();

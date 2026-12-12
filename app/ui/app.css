@@ -755,6 +755,12 @@ span.pw-socket-art { inline-size: 80%; block-size: 80%; border-radius: 50%; back
 .pw-step-supports { display: flex; align-items: center; gap: calc(4px * var(--ov-scale, 1)); padding-inline-start: calc(4px * var(--ov-scale, 1)); background: linear-gradient(90deg, rgb(201 164 92 / 0.7), rgb(201 164 92 / 0.15)) left center / 100% 2px no-repeat; }
 .pw-support { display: grid; place-items: center; inline-size: var(--sup); block-size: var(--sup); filter: drop-shadow(0 2px 3px rgb(0 0 0 / 0.85)); }
 .pw-step-more { align-self: center; font-size: calc(14px * var(--ov-scale, 1)); font-weight: var(--font-weight-semibold); color: #e9d7a6; }
+.pw-gem-tip { background: rgb(4 3 2 / 0.92); box-shadow: 0 0 0 1px #2b2215; }
+.pw-gem-tip .pw-strip { --tile: calc(28px * var(--ov-scale, 1)); --sup: calc(24px * var(--ov-scale, 1)); gap: calc(3px * var(--ov-scale, 1)); padding: calc(6px * var(--ov-scale, 1)) calc(12px * var(--ov-scale, 1)); justify-items: stretch; }
+.pw-gem-tip .pw-step { justify-content: space-between; }
+.pw-gem-name { display: flex; align-items: center; gap: calc(7px * var(--ov-scale, 1)); color: #f0f0f0; font-size: calc(16px * var(--ov-scale, 1)); }
+.pw-gem-more { display: block; inline-size: 100%; padding: calc(4px * var(--ov-scale, 1)); border: 0; border-block-start: 1px solid #463a23; background: transparent; font: inherit; font-size: calc(14px * var(--ov-scale, 1)); color: #e9d7a6; cursor: pointer; pointer-events: auto; }
+.pw-gem-more:hover { color: #fff6d8; background: #231e15; }
 .pw-ov-toast[data-tone="success"] { border-block-start-color: var(--sd-success); }
 .pw-ov-toast[data-tone="pending"] { border-block-start-color: var(--sd-pending); }
 .pw-ov-toast[data-tone="danger"] { border-block-start-color: var(--sd-danger); }
